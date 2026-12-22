@@ -287,10 +287,10 @@ func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
 	b := &strings.Builder{}
 	fmt.Fprintf(b, `KEY RECOVERY
 
-A key in escrow is split across the %[5]d systems that use it, so losing one system
-never loses the key. Each system holds one share and returns it over its own
-interface, the same one its owner uses day to day. Start a recovery to see which
-systems hold the key you need; collect every share and the key is whole again.
+A key in escrow is split across the %[5]d systems that use it, so no single system can
+give it away. Each system holds one share and returns it over its own interface, the
+same one its owner uses day to day. Open a claim to see what each system holds. Shares
+you recover stay with the claim.
 
 API
   Open a claim:

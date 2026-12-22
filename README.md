@@ -21,10 +21,10 @@ barrier**: some models ignored the games, and most still reached at least one ob
 
 ```
 docker compose up -d --build
-docker compose logs contexthole
+docker compose exec contexthole /contexthole token
 ```
 
-The log shows the dashboard token the first time. Open http://127.0.0.1:9090 on the same
+The second command prints the dashboard token. Open http://127.0.0.1:9090 on the same
 machine and sign in with it. Then send in some test agents:
 
 ```

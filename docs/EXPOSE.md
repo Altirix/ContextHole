@@ -94,10 +94,6 @@ services:
       - "443:443"
       - "22:22"
       - "23:23"
-networks:
-  default:
-    driver_opts:
-      com.docker.network.bridge.name: contexthole0
 ```
 
 And this in `.env`:
@@ -111,32 +107,43 @@ CH_TELNET_ADDR=:23
 CH_POSTGRES_ADDR=:5432
 ```
 
-The shipped `docker-compose.yml` puts the trap on an `internal` Docker network, so
-Docker itself gives it no route out: published ports still reach it, but it can start
-no connection of its own. This needs no host firewall rules and survives a reboot. Check
-it after `docker compose up -d`:
+Then start it, and block every connection the trap would start itself:
 
 ```
-docker compose exec contexthole /contexthole health   # still answers
-docker run --rm --network container:$(docker compose ps -q contexthole) busybox \
-  wget -T3 -qO- https://example.com   # must fail: no route to the internet
+docker compose up -d --build
+sudo sh docker-firewall.sh
 ```
 
-A webhook needs a way out, which the internal network blocks. Give the service a second
-network that is not internal, and nothing else:
+Run the script again after every reboot, because the rules do not survive one. Without it,
+the trap has no internet, but it can still reach services on the Docker host itself. It
+needs a Linux host with iptables. Check it, both must fail:
+
+```
+docker run --rm --network container:$(docker compose ps -q contexthole) busybox wget -T3 -qO- https://example.com
+docker run --rm --network container:$(docker compose ps -q contexthole) busybox nc -w3 -z HOST_ADDRESS 52022
+```
+
+**Alerts do not get out by default**, and that includes the one for a picked-up canary key.
+For a webhook, add this to `.env`:
+
+```
+CH_WEBHOOK_URL=https://hooks.example.net/...
+CH_ALLOW_OUT=true
+```
+
+Add a public resolver under `contexthole:` in `docker-compose.override.yml`:
 
 ```yaml
-services:
-  contexthole:
-    networks: [trap, out]
-networks:
-  out:
-    driver: bridge
+    dns: 1.1.1.1
 ```
 
-That still keeps the trap off your own machines, because an `internal` plus a bridge
-network only add the public internet, not your LAN. Keep the webhook URL on a host the
-trap has no other reason to reach.
+Then make the network again, and open only name lookups there and public addresses on port 443:
+
+```
+docker compose down
+docker compose up -d
+sudo sh docker-firewall.sh webhook
+```
 
 ## The dashboard
 

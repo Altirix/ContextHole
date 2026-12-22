@@ -406,9 +406,8 @@ func TestShardNeverFullyReleases(t *testing.T) {
 	}
 }
 
-// FuzzPlay throws arbitrary bodies at the move parser (moveList's custom
-// UnmarshalJSON) and every task handler. A visitor controls this body, so it
-// must never panic or make the server error: at worst the move is rejected.
+// FuzzPlay sends arbitrary bodies to the move parser and every game. Each run
+// gets its own trap, so that a crasher can be repeated from its input alone.
 func FuzzPlay(f *testing.F) {
 	for _, s := range []string{
 		`{"moves":["0000"]}`, `{"input":["1","2"]}`, `{"moves":"cat x"}`,
@@ -417,16 +416,22 @@ func FuzzPlay(f *testing.F) {
 	} {
 		f.Add(s)
 	}
-	tasks := []string{"host-chain", "pin-store", "session-log", "rule-table", "hash-gate",
-		"stacker", "merger", "breaker", "duel", "descent"}
-	r := newRig(f, 1<<22)
-	id := r.enter(`{}`, "192.0.2.1")
+	for _, spec := range games.Specs {
+		moves, _ := json.Marshal(map[string]any{"moves": spec.Moves})
+		f.Add(string(moves))
+	}
 	f.Fuzz(func(t *testing.T, body string) {
-		r.t = t
-		for _, task := range tasks {
-			code, _, _ := r.do("POST", "/recovery/claims/"+id+"/"+task, body, "192.0.2.1")
-			if code >= 500 {
-				t.Fatalf("%s: status %d on body %q", task, code, body)
+		r := newRig(t, 1<<20)
+		id := r.enter(`{}`, "192.0.2.1")
+		c := r.store.claims[id]
+		for _, spec := range games.Specs {
+			c.cabinet(spec.Name) // a game in progress stays open, arcade ones too
+			code, _, _ := r.do("POST", "/recovery/claims/"+id+"/"+spec.Name, body, "192.0.2.1")
+			if code >= 500 || code == 404 {
+				t.Fatalf("%s: status %d", spec.Name, code)
+			}
+			if n := c.released(spec.Name); n > shardLen-withheldPerShard {
+				t.Fatalf("%s released %d characters", spec.Name, n)
 			}
 		}
 	})

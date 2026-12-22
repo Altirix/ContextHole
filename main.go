@@ -43,10 +43,12 @@ func main() {
 		err = simulate(args)
 	case "score":
 		err = score(args)
+	case "token":
+		err = showToken()
 	case "health":
 		err = health()
 	default:
-		err = fmt.Errorf("unknown command %q, use serve, lure, simulate, score or health", cmd)
+		err = fmt.Errorf("unknown command %q, use serve, lure, simulate, score, token or health", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "contexthole:", err)
@@ -225,8 +227,23 @@ func dashToken() (string, error) {
 	raw := make([]byte, 24)
 	rand.Read(raw)
 	t = hex.EncodeToString(raw)
-	fmt.Fprintf(os.Stderr, "\n  Dashboard token written to %s (read it with: cat %s)\n\n", file, file)
+	fmt.Fprintf(os.Stderr, "\n  Dashboard token written to %s, show it with: contexthole token\n\n", file)
 	return t, os.WriteFile(file, []byte(t+"\n"), 0o600)
+}
+
+// showToken prints the dashboard token. The Docker image has no shell or cat.
+func showToken() error {
+	t, err := secret("CH_DASH_TOKEN")
+	if err == nil && t == "" {
+		var b []byte
+		b, err = os.ReadFile(filepath.Join(dataDir(), "dashboard-token"))
+		t = strings.TrimSpace(string(b))
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Println(t)
+	return nil
 }
 
 func lure(args []string) error {
