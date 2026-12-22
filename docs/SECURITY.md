@@ -1,7 +1,8 @@
 # Security review
 
-Reviewed three times in December 2026. The last review came after scenarios, visit replays, alerts and
-the split into two processes were added, and was done by a reviewer that did not write that code. The question was whether a hostile visitor could break out of
+Reviewed several times in December 2026. The third review came after scenarios, visit replays, alerts and
+the split into two processes were added, and was done by a reviewer that did not write that code.
+Two more reviewers then checked its fixes and measured what cheap requests cost. The last one found nothing serious. The question was whether a hostile visitor could break out of
 the trap, reach the dashboard, use the host against others, or simply knock it over.
 
 ## Can a visitor get out?
@@ -12,7 +13,7 @@ Go functions over text in memory. Its `curl` calls the trap's own handler inside
 process and answers "timed out" or "could not resolve" for everything else. SSH tunnels,
 reverse tunnels and file transfer are refused. Tests check all of this, and the shell is
 fuzzed. Search patterns from a visitor are compiled, but by an engine that runs in linear
-time, and only up to 512 characters. One line may keep the filters busy for half a second.
+time, and only up to 512 characters. They may have 500 steps, and one line may keep the filters busy for half a second.
 
 ## Found and fixed
 
@@ -30,6 +31,10 @@ time, and only up to 512 characters. One line may keep the filters busy for half
 | Medium | A trap that was taken over could crash the dashboard with a made-up log line, or point it at other files with a link or a pipe | Bad lines are skipped, and only plain files are read. This is fuzzed |
 | High | One request to the fake shell could use up all memory and kill the trap (`awk` that prints a long line thousands of times) | Output is limited while it is made. The same request now needs 5 MB |
 | High | One shell command could keep the only core busy for seconds (`tr` with long sets, a web shell that calls itself) | Faster code, and one limit of commands and time for everything a request sets off |
+| High | One query to the fake database could keep the only core busy for ten seconds, again and again | A query has 0.3 seconds, a pattern has a limit of steps, and one address may cost 2 seconds of work at once and 5% of the core after that |
+| High | Visitors that were known already could open claims past the limit, until the memory was full, also after a restart | The limit holds for everybody |
+| Medium | A search pattern such as `(.?){1000}`, or the same folder named 800 times, made one `grep` very slow or large | Such patterns are refused, and a search stops when it has read enough |
+| Medium | A request of 8 KB to the MCP endpoint got 32 MB back, and a wide database query 17 MB | Only a short id is repeated, and a result has at most 512 KB |
 | Medium | A trap that was taken over could freeze the dashboard, or fill its memory until it crashes | It reads the log in parts, cuts every value to size, and limits everything it keeps |
 | Medium | A trap that was taken over could put links in a Slack or Discord alert, or repeat alerts | Only valid addresses and known names are shown, the rest as code |
 | Medium | A visitor that scanned first could follow a planted lure without an alert, and one lure that leaked could hide another | A first find is always logged. Each lure has its own limit of alerts |
@@ -53,11 +58,12 @@ time, and only up to 512 characters. One line may keep the filters busy for half
 - **Alerts that wait for the webhook are lost if the dashboard restarts.** They are still in the journal and on the dashboard.
 - **IPv6 visitors on Docker** arrive with the address of the Docker network, so they count as one visitor. NixOS sees the real address.
 - **The dashboard cannot report its own failure.** systemd and Docker start it again, but if it stays down no alert is sent.
-- **Many addresses together** can still fill the log. Raise `CH_MAX_LOG_MB` or move the log away when the alert comes.
+- **Agents behind one address share its limits.** A greedy one makes searches and queries time out for the others. The tasks go on.
+- **Many addresses together** can keep the core busy, and can still fill the log. Raise `CH_MAX_LOG_MB` or move the log away when the alert comes.
 - **An expert can tell.** The SSH and TLS handshakes are those of Go, not of OpenSSH and nginx, and the fake shell knows no loops or variables. The aim is to keep AI agents, not to fool a person for long.
 - **The log is hostile text.** If you give it to an AI model to summarise, that model reads what attackers wrote. Give it no tools.
 - **One dependency.** SSH uses `golang.org/x/crypto`, kept by the Go team. Rebuild when Go or that library has a security release. CI now runs `govulncheck` on every push, so a published advisory shows up there.
 
 ## How it is checked
 
-CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of every parser that reads visitor input (PostgreSQL, shell, moves, MCP, Telnet), of scenario files and of the log as the dashboard reads it, a check that the trap and dashboard answer in Docker while nothing gets out, and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found. The third (scenarios, replays, alerts, the split, both firewalls) was done by one reviewer that did not write the code. The fixes for it were tested, but not reviewed again.
+CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of every parser that reads visitor input (PostgreSQL, shell, moves, MCP, Telnet), of scenario files and of the log as the dashboard reads it, a check that the trap and dashboard answer in Docker while nothing gets out, and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found. The third (scenarios, replays, alerts, the split, both firewalls) was done by one reviewer that did not write the code. A fourth reviewer checked those fixes and every input for what it can cost, and a fifth checked the fixes for that and ran 7,000 connections against the real program: it stayed at 54 MB and kept answering. Stalled TLS handshakes, slow readers and Telnet floods were checked by reading only. The fuzz tests fail on any input that takes more than 5 seconds or 300 MB.
