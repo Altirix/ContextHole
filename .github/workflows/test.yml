@@ -34,6 +34,7 @@ jobs:
           cache: false
       - run: go test ./internal/trap -run x -fuzz FuzzDatabase -fuzztime 90s
       - run: go test ./internal/trap -run x -fuzz FuzzShell -fuzztime 90s
+      - run: go test ./internal/trap -run x -fuzz FuzzPlay -fuzztime 90s
 
   nix:
     runs-on: ubuntu-latest

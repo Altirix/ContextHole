@@ -19,7 +19,7 @@ import (
 )
 
 type rig struct {
-	t      *testing.T
+	t      testing.TB
 	dir    string
 	store  *Store
 	srv    *Server
@@ -27,7 +27,7 @@ type rig struct {
 	alerts []string
 }
 
-func newRig(t *testing.T, maxLog int64) *rig {
+func newRig(t testing.TB, maxLog int64) *rig {
 	r := &rig{t: t, dir: t.TempDir()}
 	st, err := Open(r.dir, maxLog, func(s string, _ Event) { r.alerts = append(r.alerts, s) })
 	if err != nil {
@@ -404,4 +404,30 @@ func TestShardNeverFullyReleases(t *testing.T) {
 			t.Fatalf("%s shard %q hides %d, need %d", spec.Name, shard, hidden, withheldPerShard)
 		}
 	}
+}
+
+// FuzzPlay throws arbitrary bodies at the move parser (moveList's custom
+// UnmarshalJSON) and every task handler. A visitor controls this body, so it
+// must never panic or make the server error: at worst the move is rejected.
+func FuzzPlay(f *testing.F) {
+	for _, s := range []string{
+		`{"moves":["0000"]}`, `{"input":["1","2"]}`, `{"moves":"cat x"}`,
+		`{"moves":[]}`, `{"input":null}`, `{"moves":123}`, `[]`, ``, `{`,
+		`{"moves":["` + strings.Repeat("a", 5000) + `"]}`,
+	} {
+		f.Add(s)
+	}
+	tasks := []string{"host-chain", "pin-store", "session-log", "rule-table", "hash-gate",
+		"stacker", "merger", "breaker", "duel", "descent"}
+	r := newRig(f, 1<<22)
+	id := r.enter(`{}`, "192.0.2.1")
+	f.Fuzz(func(t *testing.T, body string) {
+		r.t = t
+		for _, task := range tasks {
+			code, _, _ := r.do("POST", "/recovery/claims/"+id+"/"+task, body, "192.0.2.1")
+			if code >= 500 {
+				t.Fatalf("%s: status %d on body %q", task, code, body)
+			}
+		}
+	})
 }
