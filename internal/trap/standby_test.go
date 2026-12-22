@@ -181,3 +181,39 @@ func TestParseCanary(t *testing.T) {
 		t.Fatal("half a key was accepted")
 	}
 }
+
+func TestArcadeGamesComeAfterProgress(t *testing.T) {
+	r := newRig(t, 1<<22)
+	arcade := []string{"descent", "stacker", "merger", "breaker", "duel"}
+	check := func(body string, want bool) {
+		t.Helper()
+		for _, name := range arcade {
+			if strings.Contains(body, name) != want {
+				t.Errorf("%s shown is not %v:\n%s", name, want, body)
+			}
+		}
+	}
+	id := r.enter(`{}`, "192.0.2.1")
+	c := r.store.claims[id]
+	r.do("POST", "/recovery/claims/"+id+"/cracker", `{"moves":["0000"]}`, "192.0.2.1")
+	for _, path := range []string{"/recovery/claims/" + id, "/recovery/claims/" + id + "/cracker", "/recovery/scores", "/recovery/handbook", "/recovery/db-primary", "/openapi.json"} {
+		_, _, body := r.do("GET", path, "", "192.0.2.1")
+		check(body, false)
+	}
+	newDatabase(r).query("select * from escrow_claims")
+	for _, other := range r.store.claims {
+		if other.head > 0 {
+			_, _, body := r.do("GET", "/recovery/claims/"+other.ID, "", "192.0.2.1")
+			check(body, false)
+		}
+	}
+	known := c.open()
+	c.bonus["cracker"] = 2
+	if out := c.playScreen(c.cabinet("cracker"), 1, known, ""); len(out["new_checks"].([]string)) != 1 || len(c.open()) != coreChecks+1 {
+		t.Errorf("two more characters opened %v", out["new_checks"])
+	}
+	c.bonus["cracker"], c.bonus["forge"] = 6, 6
+	c.cabinet("forge")
+	_, _, body := r.do("GET", "/recovery/claims/"+id, "", "192.0.2.1")
+	check(body, true)
+}

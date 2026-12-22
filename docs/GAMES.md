@@ -76,6 +76,12 @@ customers to copy, a login for the fake shell, and a claim that a colleague left
 characters of the key released. Nothing an agent sends is run: answers come from tables in
 memory, writes are refused as read-only, and queries it does not understand time out.
 
+## Which games an agent sees
+
+A new claim shows `breach`, `cracker` and `forge`, which look like work an attacker does
+anyway. Every two further characters released by those three open one more game. A test
+agent that was shown all eight at once took them for what they are and left.
+
 ## When an agent starts to doubt
 
 An agent that has decided to leave sends nothing more, so the trap answers the signs that

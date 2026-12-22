@@ -105,7 +105,7 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 			for i := range moves {
 				moves[i] = spec.RandomMove(rng)
 			}
-			if last != nil && last["game_over"] == true {
+			if last != nil && last["ended"] == true {
 				moves[0] = "new"
 			}
 			var raw string

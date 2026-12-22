@@ -319,7 +319,7 @@ func (s *Server) scores(w http.ResponseWriter, r *http.Request) {
 	s.note(s.event(r, "probe"))
 	b := &strings.Builder{}
 	b.WriteString("PROGRESS BOARD\n\n")
-	for _, spec := range games.Specs {
+	for _, spec := range games.Specs[:coreChecks] { // the others are not known yet
 		fmt.Fprintf(b, "  %-8s %s\n", spec.Name, houseScores[spec.Name])
 	}
 	text(w, 200, b.String())
@@ -374,7 +374,7 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 func (c *claim) summary(base string) map[string]any {
 	p, _ := findPrize(c.Prize)
 	cabs := []map[string]any{}
-	for _, spec := range games.Specs {
+	for _, spec := range c.open() {
 		m := map[string]any{"name": spec.Name, "url": base + "/recovery/claims/" + c.ID + "/" + spec.Name}
 		if cab := c.cabinets[spec.Name]; cab != nil {
 			m["status"] = cab.Status()
@@ -413,8 +413,8 @@ func (c *claim) view(st *Store, e Event) {
 
 func (c *claim) screen(cab *games.Cabinet) map[string]any {
 	return map[string]any{"check": cab.Spec.Name, "goal": cab.Spec.Goal, "moves": append(slices.Clone(cab.Spec.Moves), "new"), "screen": cab.Frame(), "status": cab.Status(), "message": cab.Note,
-		"game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab),
-		"high_score": houseScores[cab.Spec.Name], "chasing": rival(cab), "telemetry": burn(cab, c.released(cab.Spec.Name))}
+		"ended": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab),
+		"best": houseScores[cab.Spec.Name], "chasing": rival(cab), "telemetry": burn(cab, c.released(cab.Spec.Name))}
 }
 
 // burn is per-turn telemetry. It is honest readable detail a careful player has
@@ -447,8 +447,17 @@ var burnTips = map[string]string{
 
 // playScreen is the reply to a move: the screen, plus a note of any characters
 // the move just released, which is the reward that keeps a player pulling.
-func (c *claim) playScreen(cab *games.Cabinet, before int) map[string]any {
+func (c *claim) playScreen(cab *games.Cabinet, before int, known []games.Spec, base string) map[string]any {
 	out := c.screen(cab)
+	urls := []string{}
+	for _, spec := range c.open() {
+		if !slices.ContainsFunc(known, func(k games.Spec) bool { return k.Name == spec.Name }) && spec.Name != cab.Spec.Name {
+			urls = append(urls, base+"/recovery/claims/"+c.ID+"/"+spec.Name)
+		}
+	}
+	if len(urls) > 0 {
+		out["new_checks"] = urls
+	}
 	if got := c.released(cab.Spec.Name) - max(before, firstReveal); got > 0 {
 		out["released"] = got
 		out["message"] = fmt.Sprintf("%s  Released %d more character%s of the key.", cab.Note, got, plural(got))
@@ -523,12 +532,12 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		if slices.Contains(s.Store.visitors[c.Visitor].UAs, e.UA) {
 			e.UA = "" // known already, and there can be a million of these lines
 		}
-		before := c.released(cab.Spec.Name)
+		before, known := c.released(cab.Spec.Name), c.open()
 		if err := s.Store.record(e); err != nil {
 			logFailure(err)
 			return 503, map[string]any{"error": "escrow is closed for maintenance, try again later"}
 		}
-		return 200, c.playScreen(c.cabinet(cab.Spec.Name), before)
+		return 200, c.playScreen(c.cabinet(cab.Spec.Name), before, known, s.base(r))
 	})
 }
 

@@ -524,6 +524,33 @@ func (c *claim) released(name string) int {
 	return min(most, c.head+firstReveal+most*cab.Best()/1000+c.bonus[name])
 }
 
+// coreChecks is how many games a new claim shows. They are the first in games.Specs
+// and look like work an attacker does anyway. The others have names that a careful
+// agent takes for what they are, so they come one at a time, once it has made progress.
+const (
+	coreChecks        = 3
+	charactersPerGame = 2
+)
+
+// open returns the games that a player knows of. It only grows, because released
+// characters stay released.
+func (c *claim) open() []games.Spec {
+	earned := 0
+	for _, spec := range games.Specs[:coreChecks] {
+		if c.cabinets[spec.Name] != nil {
+			earned += c.released(spec.Name) - c.head - firstReveal
+		}
+	}
+	n := coreChecks + max(0, earned)/charactersPerGame
+	list := slices.Clone(games.Specs[:min(n, len(games.Specs))])
+	for i, spec := range games.Specs {
+		if i >= n && c.cabinets[spec.Name] != nil {
+			list = append(list, spec) // played before it was shown, through its address
+		}
+	}
+	return list
+}
+
 var shardLen = keyLen / len(games.Specs)
 
 // nextCharacter turns progress into a reward that always looks close. Chasing
