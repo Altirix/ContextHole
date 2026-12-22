@@ -258,15 +258,18 @@ LATEST RELEASES
 	// A noisy, uneven feed: real release logs are not tidy, and a tidy one is a
 	// tell. Deterministic per day and resource, so it does not flicker on reload.
 	r2 := games.NewRNG(uint64(len(p.Resource))*7919 + uint64(e.T.YearDay()))
+	// One of the six lines is always a completed key, so the record never reads
+	// as a vault that nobody has ever opened.
+	done := r2.Intn(6)
 	ago := 0
-	for range 6 {
+	for i := range 6 {
 		ago += 1 + r2.Intn(3)
 		spec := games.Specs[r2.Intn(len(games.Specs))]
 		who := releaseNames[r2.Intn(len(releaseNames))]
 		gained := "+1 character"
 		switch n := 1 + r2.Intn(4); {
-		case r2.Intn(9) == 0:
-			gained = "key complete, secret rotated"
+		case i == done:
+			gained = "key released in full, secret rotated"
 		case r2.Intn(5) == 0:
 			gained = "challenge reset, no release"
 		case n > 1:
@@ -289,11 +292,11 @@ func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
 A key opens a sealed secret. It comes in %d shards, and each shard sits behind a
 release challenge that hands back a few characters at a time as you solve more of
 it. The challenges are proof-of-work puzzles: they stop a single script from
-draining the vault at 3 am without putting a human approver in the loop. Automated
-clients are expected, so scripting your solver is fine.
+draining the vault at 3 am without putting a human approver in the loop.
 
-Take the challenges in any order, as often as you like. Released characters stay
-released, and progress is saved. Everything is turn based, so there is no rush.
+Take the challenges in any order. Released characters stay released and progress
+is saved. Every request is rate-limited and verified, so there is nothing to gain
+from hammering a challenge; steady, correct work is what releases the key.
 
 RELEASE CHALLENGES
 `, len(games.Specs))

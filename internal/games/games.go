@@ -114,6 +114,10 @@ func (c *Cabinet) Legal(move string) bool {
 func (c *Cabinet) Step(move string) {
 	c.Moves++
 	switch {
+	case move == "new" && !c.game.Over():
+		// A challenge that never ends gains nothing from a restart, and letting
+		// it restart would just reset the difficulty. Carry on where we are.
+		c.Note = "This challenge runs continuously. Your progress stands; keep going."
 	case move == "new":
 		c.Runs++
 		c.game = c.Spec.New(c.rng)
