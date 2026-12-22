@@ -55,7 +55,7 @@ agents spent a median of 57.5 minutes there. Nobody has measured the endless ver
 |---|---|
 | `breach` | Every host has the login for another one, through new zones. Deeper hosts have more files to read. It is text only: no shell or host exists behind it. |
 | `cracker` | Every lock can be opened. The codes grow from 4 to 8 digits. |
-| `forge` | Honest hash searching. It takes 12 zero bits at first, 26 after 14 seals, then one more every eight seals. |
+| `forge` | Honest hash searching. It needs 12 zero bits at first and rises by one every second seal up to a fixed ceiling of 24, so the cost per seal is steady and bounded, not a runaway curve. |
 | `descent` | Every floor has a way down. From floor 3 the stairs are in a vault, and its door takes more kicks on each floor. |
 | `stacker` | From level 8, rows with a gap push up from below, more often on each level. |
 | `merger` | Normal rules. It is played for points, with no target tile. |

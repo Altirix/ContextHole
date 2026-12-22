@@ -7,7 +7,7 @@ package games
 import "fmt"
 
 // EngineVersion must be bumped when a rule change alters how old moves play out.
-const EngineVersion = 2
+const EngineVersion = 3
 
 // Game is one run of one game.
 type Game interface {

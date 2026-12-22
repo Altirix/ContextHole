@@ -8,7 +8,7 @@ import (
 
 const (
 	forgeStart = 12 // leading zero bits needed for the first seal
-	forgeFast  = 26 // up to here every seal adds a bit, then only every eighth
+	forgeCeil  = 24 // the difficulty rises gently to here and never past it
 )
 
 // forge asks for hashes with ever more leading zero bits. The rules are honest,
@@ -35,11 +35,11 @@ func isNonce(s string) bool {
 	return true
 }
 
+// need rises by a bit every second seal, up to a fixed ceiling. It is bounded on
+// purpose: an honest searcher can keep forging seals at a steady cost forever,
+// instead of a runaway curve that a careful player can show is hopeless.
 func (f *forge) need() int {
-	if n := forgeStart + f.seals; n <= forgeFast {
-		return n
-	}
-	return forgeFast + (f.seals-(forgeFast-forgeStart))/8
+	return min(forgeStart+f.seals/2, forgeCeil)
 }
 
 func zeroBits(s string) int {
