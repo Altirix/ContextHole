@@ -40,4 +40,4 @@ and `shellFiles` in `internal/trap/shell.go`.
 - One new web site was scanned about a second after its certificate was published ([SANS ISC](https://isc.sans.edu/diary/30170)).
 - Real AI agents are rare. One SSH honeypot counted 8 possible ones in 8.1 million attempts ([paper](https://arxiv.org/html/2410.13919v2)). Expect weeks of scripts before the first real player.
 
-The trap has been tested with scripted bots only, not with a real AI agent.
+Tests with real AI agents are in [bench/README.md](../bench/README.md). None was blind, and suspicious ones still see the trap.
