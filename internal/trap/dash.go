@@ -42,10 +42,13 @@ func (d *Dashboard) Handler() http.Handler {
 	mux.HandleFunc("GET /api/replay/{claim}/{cabinet}", d.auth(d.replay))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		if strings.HasPrefix(r.URL.Path, "/fonts/") {
+			h.Set("Cache-Control", "max-age=86400")
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
