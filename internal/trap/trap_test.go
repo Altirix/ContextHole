@@ -286,7 +286,7 @@ func TestPlayersAlwaysSeeTheNextReward(t *testing.T) {
 		t.Fatalf("%v", out)
 	}
 	_, out, _ = r.do("POST", "/recovery/claims/"+id+"/breach", `{"moves":"cat notes.txt"}`, "192.0.2.1")
-	if out["cabinet"] != "breach" {
+	if out["check"] != "breach" {
 		t.Fatalf("a command sent as one string was refused: %v", out)
 	}
 }

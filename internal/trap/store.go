@@ -527,7 +527,7 @@ func rival(cab *games.Cabinet) string {
 	who, _, _ := strings.Cut(houseScores[cab.Spec.Name], ",")
 	switch b := cab.Best(); {
 	case b == 0:
-		return who + " holds this cabinet. Beat them."
+		return who + " is ahead here."
 	case b < 700:
 		return "Closing on " + who + "."
 	case b < 950:
