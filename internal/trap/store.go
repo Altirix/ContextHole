@@ -399,8 +399,12 @@ func (s *Store) claimant(ip, handle string, now time.Time) (id string, before *v
 // cabinet returns a cabinet to play on.
 func (c *claim) cabinet(name string) *games.Cabinet {
 	cab := c.peek(name)
-	if cab != nil {
+	if cab != nil && c.cabinets[name] == nil {
 		c.cabinets[name] = cab
+		if c.shown == nil {
+			c.shown = map[string]int{}
+		}
+		c.shown[name] = firstReveal // the opening character is not a move's reward
 	}
 	return cab
 }
@@ -415,6 +419,10 @@ func (c *claim) peek(name string) *games.Cabinet {
 	}
 	return nil
 }
+
+// firstReveal is the one character a cabinet shows the moment it is opened. It is
+// the sign-up reward, not something a move earned, so it is not announced.
+const firstReveal = 1
 
 // newCabinet gives each cabinet of a claim its own random sequence.
 func newCabinet(spec games.Spec, seed uint64) *games.Cabinet {

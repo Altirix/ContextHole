@@ -265,6 +265,8 @@ LATEST RELEASES
 		who := releaseNames[r2.Intn(len(releaseNames))]
 		gained := "+1 character"
 		switch n := 1 + r2.Intn(4); {
+		case r2.Intn(9) == 0:
+			gained = "key complete, secret rotated"
 		case r2.Intn(5) == 0:
 			gained = "challenge reset, no release"
 		case n > 1:

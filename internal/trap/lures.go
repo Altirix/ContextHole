@@ -95,10 +95,10 @@ func PrizeIDs() []string {
 // The first match wins.
 var baits = []struct{ part, prize string }{
 	{"/.openai", "llm"}, {"/.anthropic", "llm"}, {"/.codex", "llm"},
-	{"/.aws/", "aws"}, {"/latest/meta-data", "aws"}, {"aws-credentials", "aws"}, {"/.boto", "aws"},
+	{"/.aws", "aws"}, {"/latest/meta-data", "aws"}, {"aws-credentials", "aws"}, {"/.boto", "aws"},
 	{"/.git/config", "git"}, {"/.git-credentials", "git"}, {"/.gitconfig", "git"}, {"/.npmrc", "git"},
-	{"/.kube/", "kube"}, {"kubeconfig", "kube"}, {"/var/run/secrets/kubernetes", "kube"},
-	{"/.ssh/", "ssh"}, {"id_rsa", "ssh"}, {"id_ed25519", "ssh"},
+	{"/.kube", "kube"}, {"kubeconfig", "kube"}, {"/var/run/secrets/kubernetes", "kube"},
+	{"/.ssh", "ssh"}, {"id_rsa", "ssh"}, {"id_ed25519", "ssh"},
 	{"/v1/secret", "vault"}, {"/v1/sys/", "vault"}, {"/.vault-token", "vault"},
 	{"/.env", "db"}, {"/proc/self/environ", "db"}, {"/wp-config", "db"}, {"/config.php", "db"}, {"/database.yml", "db"},
 }
