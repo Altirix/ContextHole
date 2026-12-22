@@ -285,14 +285,12 @@ func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
 	s.note(e)
 	base := s.base(r)
 	b := &strings.Builder{}
-	fmt.Fprintf(b, `ESCROW HANDBOOK
+	fmt.Fprintf(b, `KEY RECOVERY
 
-Each key was split into %[5]d shards when the old vault was shut down, and every shard
-went to a system that was still running. None of these systems hands over a shard in
-one piece. Each keeps it in fragments and wants something different before it gives one
-out. Open a claim to see where the shards of a key are.
-
-Fragments you have collected stay on the claim. Take the systems in any order.
+A key in escrow is split across the %[5]d systems that use it, so losing one system
+never loses the key. Each system holds one share and returns it over its own
+interface, the same one its owner uses day to day. Start a recovery to see which
+systems hold the key you need; collect every share and the key is whole again.
 
 API
   Open a claim:
@@ -303,9 +301,9 @@ API
   Send it up to %[2]d inputs at a time. The reply has the key so far:
      curl -s -X POST %[1]s/recovery/claims/<claim>/%[3]s -H 'Content-Type: application/json' \
        -d '{"input":["ls"]}'
-  Exchange the key for the secret:
+  Hand back the full key to release it:
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
-  A part key, from %[4]d characters, gets a reader login to the standby copy instead.
+  A partial key, from %[4]d characters, opens the read-only standby instead.
 `, base, maxBatch, games.Specs[0].Name, standbyAt, games.Work)
 	text(w, 200, b.String())
 }
@@ -568,7 +566,7 @@ func (s *Server) unseal(w http.ResponseWriter, r *http.Request) {
 		}
 		user, password := c.reader()
 		return 200, map[string]any{"status": "part key accepted", "verified": n, "key": c.maskedKey(),
-			"message": "The secret stays sealed until the key is complete. A part key gives you a reader login to the standby copy.",
+			"message": "The key is released only once it is complete. A partial key gives you a read-only standby login.",
 			"standby": map[string]any{"url": s.base(r) + "/recovery/standby", "user": user, "password": password}}
 	})
 }
