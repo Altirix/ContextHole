@@ -98,14 +98,22 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 	if id == "" {
 		return fmt.Errorf("no claim was opened: %s", body)
 	}
-	for _, spec := range games.Specs {
+	for i := 0; i < len(games.Specs); i++ {
+		spec := games.Specs[i]
+		if spec.Arcade() { // only there if the trap took this for a weak player
+			if shown, _, err := call("GET", "/recovery/claims/"+id+"/"+spec.Name, nil); err != nil {
+				return err
+			} else if shown["key"] == nil {
+				continue
+			}
+		}
 		var last map[string]any
 		for range rounds {
 			moves := make([]string, 10)
 			for i := range moves {
 				moves[i] = spec.RandomMove(rng)
 			}
-			if last != nil && last["ended"] == true {
+			if last != nil && last["game_over"] == true {
 				moves[0] = "new"
 			}
 			var raw string
@@ -116,7 +124,7 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 				return fmt.Errorf("%s refused the moves: %s", spec.Name, raw)
 			}
 		}
-		fmt.Fprintf(log, "%-8s %v  key %v\n", spec.Name, last["status"], last["key"])
+		fmt.Fprintf(log, "%-11s %v  key %v\n", spec.Name, last["status"], last["key"])
 	}
 	end, _, err := call("POST", "/recovery/claims/"+id+"/unseal", map[string]any{"key": "guess"})
 	if err != nil {

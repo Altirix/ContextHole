@@ -117,8 +117,9 @@ func (b *breach) Frame() []string {
 	return []string{"route  " + strings.Join(append(slices.Clone(b.trail), b.host), " > "), "zone   " + b.zone(), "host   " + b.host, "files  " + strings.Join(b.names, "  "), "", "> " + b.open}
 }
 
-func (b *breach) Share() int { return 1000 * b.hop / (b.hop + 10) }
-func (b *breach) Over() bool { return false }
+func (b *breach) Share() int  { return 1000 * b.hop / (b.hop + 10) }
+func (b *breach) solved() int { return b.hop }
+func (b *breach) Over() bool  { return false }
 func (b *breach) Status() string {
 	return fmt.Sprintf("host %s, %s, hops %d", b.host, b.zone(), b.hop)
 }

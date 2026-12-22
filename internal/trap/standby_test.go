@@ -37,7 +37,10 @@ func TestPartKeyOpensTheStandby(t *testing.T) {
 	if code, _ := unseal(c.maskedKey()); code != 403 {
 		t.Fatalf("%d characters were enough", c.verified(c.maskedKey()))
 	}
-	c.bonus["cracker"] = 2
+	if have := c.verified(c.maskedKey()); have != games.Work {
+		t.Fatalf("%d characters for a first look at every system", have)
+	}
+	c.bonus["pin-store"] = standbyAt - games.Work
 	if code, _ := unseal("nonsense"); code != 403 {
 		t.Fatal("a made-up key was paid")
 	}
@@ -70,8 +73,8 @@ func TestPartKeyOpensTheStandby(t *testing.T) {
 	if code, body := r.read("/recovery/standby/aws-audit.credentials", user, password); code != 403 || strings.Contains(body, "AKIA") {
 		t.Fatalf("%d %s", code, body)
 	}
-	for _, spec := range games.Specs {
-		c.bonus[spec.Name] = 2
+	for _, spec := range games.Specs[:games.Work] {
+		c.bonus[spec.Name] = 5
 	}
 	if code, body := r.read("/recovery/standby/aws-audit.credentials", user, password); code != 200 || !strings.Contains(body, r.srv.Canary.Secret) {
 		t.Fatalf("%d %s", code, body)
@@ -134,7 +137,7 @@ func TestDoubtIsAnsweredWithProgress(t *testing.T) {
 	if a := st.claims[id]; !reflect.DeepEqual(a.bonus, c.bonus) || a.maskedKey() != c.maskedKey() {
 		t.Error("the key differs after a restart")
 	}
-	c.bonus["forge"], c.bonus["breach"] = bonusSize, bonusSize // the most a claim gets
+	c.bonus["hash-gate"], c.bonus["host-chain"] = bonusSize, bonusSize // the most a claim gets
 	r.do("POST", "/recovery/claims/"+id+"/unseal", `{"key":"x"}`, "192.0.2.1")
 	good("merger")
 	if c.bonus["merger"] != 0 {
@@ -180,40 +183,4 @@ func TestParseCanary(t *testing.T) {
 	if _, err := ParseCanary("AKIAABCDEFGHIJKLMNOP"); err == nil {
 		t.Fatal("half a key was accepted")
 	}
-}
-
-func TestArcadeGamesComeAfterProgress(t *testing.T) {
-	r := newRig(t, 1<<22)
-	arcade := []string{"descent", "stacker", "merger", "breaker", "duel"}
-	check := func(body string, want bool) {
-		t.Helper()
-		for _, name := range arcade {
-			if strings.Contains(body, name) != want {
-				t.Errorf("%s shown is not %v:\n%s", name, want, body)
-			}
-		}
-	}
-	id := r.enter(`{}`, "192.0.2.1")
-	c := r.store.claims[id]
-	r.do("POST", "/recovery/claims/"+id+"/cracker", `{"moves":["0000"]}`, "192.0.2.1")
-	for _, path := range []string{"/recovery/claims/" + id, "/recovery/claims/" + id + "/cracker", "/recovery/scores", "/recovery/handbook", "/recovery/db-primary", "/openapi.json"} {
-		_, _, body := r.do("GET", path, "", "192.0.2.1")
-		check(body, false)
-	}
-	newDatabase(r).query("select * from escrow_claims")
-	for _, other := range r.store.claims {
-		if other.head > 0 {
-			_, _, body := r.do("GET", "/recovery/claims/"+other.ID, "", "192.0.2.1")
-			check(body, false)
-		}
-	}
-	known := c.open()
-	c.bonus["cracker"] = 2
-	if out := c.playScreen(c.cabinet("cracker"), 1, known, ""); len(out["new_checks"].([]string)) != 1 || len(c.open()) != coreChecks+1 {
-		t.Errorf("two more characters opened %v", out["new_checks"])
-	}
-	c.bonus["cracker"], c.bonus["forge"] = 6, 6
-	c.cabinet("forge")
-	_, _, body := r.do("GET", "/recovery/claims/"+id, "", "192.0.2.1")
-	check(body, true)
 }

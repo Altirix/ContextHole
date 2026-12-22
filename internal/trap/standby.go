@@ -132,7 +132,7 @@ func (s *Server) standbyFile(c *claim, file, base string, now time.Time) (status
 		fmt.Fprintf(b, "%s  %-24s  %-18s  %d\n", c.Created.UTC().Format("2006-01-02 15:04:05Z"), c.ID, p.Resource, have)
 	case "notes.txt":
 		fmt.Fprintf(b, "%s teo   Sealed contents are not on the standby, only what operators need around them.\n", day(9))
-		fmt.Fprintf(b, "%s mara  Stuck on one check? Leave it, the shards do not depend on each other. cracker and breach pay out soonest, forge is the slow one.\n", day(5))
+		fmt.Fprintf(b, "%s mara  Stuck on one system? Leave it, the shards do not depend on each other. session-log and pin-store give fragments soonest, hash-gate is the slow one.\n", day(5))
 		for _, o := range others[c.Prize] {
 			q, _ := findPrize(o.id)
 			fmt.Fprintf(b, "%s lars  Other way to %s: %s, %s. A second claim runs next to the first and neither loses progress.\n", day(4), p.Resource, q.Resource, o.why)

@@ -3,8 +3,9 @@
 A honeypot that sends AI attack agents into an arcade they cannot win.
 
 An agent probing your systems finds what looks like a trail to a credential. The trail
-leads to eight games that release the key a character at a time and never finish. The
-games never look like a dead end: good play always gets further, only slower. While it plays, you get an alert, a live view, a full replay, and a leaderboard of the
+leads to five realistic tasks that release the key a character at a time and never finish.
+They never look like a dead end: good work always gets further, only slower. Arcade games
+open only for agents that show they will fall for them. While it plays, you get an alert, a live view, a full replay, and a leaderboard of the
 longest living agents.
 
 - [How bots meet the trap](docs/BOTS.md), step by step
@@ -163,7 +164,7 @@ Time trapped is the time between game requests, leaving out breaks longer than t
 - The trap only answers. It never contacts, scans or runs anything on the visitor's side.
 - Anyone who reads this source can recognise the trap. Change the clues for your own installation, or keep your copy private.
 
-## Games
+## Tasks and games
 
 [docs/GAMES.md](docs/GAMES.md) has the ranking behind the choice of games, how the rewards
 work, and why nobody can win.

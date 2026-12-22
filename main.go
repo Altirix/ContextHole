@@ -123,8 +123,14 @@ func serve() error {
 		return fmt.Errorf("CH_CANARY_AWS: %w", err)
 	}
 
+	shellPort := ""
+	if ssh := list("CH_SSH_ADDR", ""); len(ssh) > 0 {
+		if _, shellPort, err = net.SplitHostPort(ssh[0]); err != nil {
+			return fmt.Errorf("CH_SSH_ADDR: %w", err)
+		}
+	}
 	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies, Canary: canary,
-		Shell: len(list("CH_SSH_ADDR", "")) > 0, Database: len(list("CH_POSTGRES_ADDR", "")) > 0}
+		Shell: shellPort != "", SSHPort: shellPort, Database: len(list("CH_POSTGRES_ADDR", "")) > 0}
 	private := &trap.Dashboard{Store: store, Token: token}
 	limits := &trap.Limits{Proxies: proxies}
 	web, panel := newServer(public.Handler()), newServer(private.Handler())

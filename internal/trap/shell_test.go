@@ -39,7 +39,7 @@ func TestShellLeadsToTheGame(t *testing.T) {
 	var claim string
 	for claim = range r.store.claims {
 	}
-	run(`curl -sX POST http://escrow.internal/recovery/claims/`+claim+`/cracker -d '{"moves":["0123"]}'`, `"screen"`)
+	run(`curl -sX POST http://escrow.internal/recovery/claims/`+claim+`/session-log -d '{"input":["0123abcd"]}'`, `"output"`)
 	if v := r.store.visitors[r.store.claims[claim].Visitor]; v.Moves != 1 || v.Operator != "zed" || v.Prize != "db" {
 		t.Errorf("%+v", v)
 	}

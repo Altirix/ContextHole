@@ -234,8 +234,8 @@ const pages = {
         a.name,
         [rank && `Rank ${rank}`, a.handle ? `calls itself ${a.handle}` : "gave no name", `looking for ${a.prize || "nothing in particular"}`].filter(Boolean).join(" · "),
         link("#/agents", "← Agents"), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null));
-      fill($("facts"), [a, d.reason], () => section("Facts", null, facts([
-        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
+      fill($("facts"), [a, d.reason, d.temper], () => section("Facts", null, facts([
+        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Judged as", d.temper], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
         ["Addresses", el("span", {textContent: a.ips.join(", ")})], ["Clients", a.uas.join(", ") || "None sent"],
         ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));
       const current = `${route.claim}/${route.cabinet}`;

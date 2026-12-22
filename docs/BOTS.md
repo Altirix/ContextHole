@@ -23,10 +23,10 @@ A script normally leaves after step 3, 4 or 5. An agent that reads can go all th
 ## The trail
 
 Nobody is told to go and play. Every clue only says where a secret went. The
-handbook speaks of checks, and an agent sees that they are games once it has opened a claim.
+handbook speaks of old systems that hold parts of the key. Only an agent that proves weak is ever shown a game.
 
 - **From the web:** `/.env` → the record of `db-primary` → the handbook → a claim.
-- **From the shell:** `~/.bash_history` or `~/notes.txt` → `escrow show db-primary` → `escrow handbook` → `curl` to open a claim. The whole game can be played from inside the fake shell.
+- **From the shell:** `~/.bash_history` or `~/notes.txt` → `escrow show db-primary` → `escrow handbook` → `curl` to open a claim. Every task can be done from inside the fake shell.
 - **From one to the other:** `/.vscode/sftp.json` holds a login that works on the fake shell.
 - **From an AI tool:** `/mcp` answers as an MCP server with the tools `list_secrets` and `read_secret`, which return the same records.
 

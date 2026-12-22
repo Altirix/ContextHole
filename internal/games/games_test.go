@@ -270,7 +270,7 @@ func TestBreachAlwaysLeadsOn(t *testing.T) {
 
 // Nothing an agent reads may give away that there is no end.
 func TestNoGameAdmitsItIsEndless(t *testing.T) {
-	bad := []string{"stuck", "impossible", "endless", "thrown back", "code rotated", "self-repair", "of 12", "core-vault, "}
+	bad := []string{"stuck", "impossible", "endless", "thrown back", "code rotated", "self-repair", "of 12"}
 	for _, spec := range Specs {
 		c := NewCabinet(spec, 11)
 		r := NewRNG(5)
@@ -287,5 +287,55 @@ func TestNoGameAdmitsItIsEndless(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The right answer must be found by reading what the player sees, and only once.
+func TestTracerHasOneAnswer(t *testing.T) {
+	tr := newTracer(&RNG{state: 4})
+	for range 300 {
+		failed, stored, user := map[string]bool{}, map[string]bool{}, map[string]string{}
+		for _, l := range tr.Frame()[4:] {
+			f := strings.Fields(l)
+			id, what := f[1], strings.Join(f[4:], " ")
+			user[id] = f[2]
+			failed[id] = failed[id] || what == "auth failed"
+			stored[id] = stored[id] || failed[id] && strings.HasPrefix(what, "put shards/")
+		}
+		answers := []string{}
+		for id := range stored {
+			if stored[id] && user[id] == tr.user {
+				answers = append(answers, id)
+			}
+		}
+		if len(answers) != 1 || answers[0] != tr.want || !isSession(tr.want) {
+			t.Fatalf("answers %v, want %s\n%s", answers, tr.want, strings.Join(tr.Frame(), "\n"))
+		}
+		tr.Step(tr.want)
+	}
+	if tr.found != 300 || tr.Share() >= 1000 || len(tr.page) > 6*tracerCeil {
+		t.Fatalf("%s, %d lines", tr.Status(), len(tr.page))
+	}
+}
+
+func TestFirewallGoesOn(t *testing.T) {
+	f := newFirewall(&RNG{state: 4})
+	late := 0
+	for range 300 {
+		if f.want < 1 || !f.rules[f.want-1].matches(f) || !isRuleNumber(fmt.Sprint(f.want)) {
+			t.Fatalf("rule %d\n%s", f.want, strings.Join(f.Frame(), "\n"))
+		}
+		for _, r := range f.rules[:f.want-1] {
+			if r.matches(f) {
+				t.Fatal("an earlier rule matches")
+			}
+		}
+		if f.want > len(f.rules)/3 {
+			late++
+		}
+		f.Step(fmt.Sprint(f.want))
+	}
+	if f.done != 300 || late < 270 || len(f.rules) != rulesCeil {
+		t.Fatalf("%s, %d late, %d rules", f.Status(), late, len(f.rules))
 	}
 }

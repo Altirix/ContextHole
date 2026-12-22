@@ -86,7 +86,8 @@ type claim struct {
 	key      string
 	cabinets map[string]*games.Cabinet
 	tracks   map[string]*track
-	head     int            // characters of every shard that were out when the claim was handed over
+	head     int // characters of every shard that were out when the claim was handed over
+	temper   temper
 	bonus    map[string]int // extra characters per cabinet
 	owed     bool           // the player showed doubt, so the next progress pays extra
 	lastView time.Time
@@ -305,13 +306,22 @@ func (s *Store) apply(e Event, at int64) {
 	case "moves":
 		if c := s.claims[e.Claim]; c != nil {
 			if cab := c.cabinet(e.Cabinet); cab != nil {
-				best := cab.Best()
+				best, solved := cab.Best(), cab.Solved()
 				for _, m := range e.Moves {
 					if m == "new" && !cab.Over() {
 						c.owed = true
 					}
 					cab.Step(m)
 				}
+				tries := len(e.Moves)
+				if !cab.Spec.Arcade() {
+					for _, m := range e.Moves {
+						if m == "ls" || strings.HasPrefix(m, "cat ") {
+							tries-- // reading is not a wrong answer
+						}
+					}
+				}
+				c.temper.judge(cab.Spec.Arcade(), tries, cab.Solved()-solved)
 				if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
 					c.bonus[e.Cabinet], c.owed = bonusSize, false
 				}
@@ -332,12 +342,16 @@ func (s *Store) apply(e Event, at int64) {
 		v.Unseals++
 		if c := s.claims[e.Claim]; c != nil {
 			c.owed = true
+			if e.Grant == "" {
+				c.temper.doubt()
+			}
 		}
 	case "lure", "probe":
 		// A player that goes back to the records is checking whether anyone ever finishes.
 		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
 			if c := s.claims[v.Claims[len(v.Claims)-1]]; c != nil {
 				c.owed = true
+				c.temper.doubt()
 			}
 		}
 	}
@@ -453,9 +467,9 @@ func (c *claim) peek(name string) *games.Cabinet {
 // the sign-up reward, not something a move earned, so it is not announced.
 const firstReveal = 1
 
-// handedOver is how much of every shard a colleague left behind. Eight shards of it
+// handedOver is how much of every shard a colleague left behind. Five shards of it
 // open the standby copy at once, and leave the canary a little further on.
-const handedOver = 2
+const handedOver = 3
 
 // A player that shows doubt gets a jump in progress with its next good move. There
 // is one per cabinet and few per claim, or showing doubt would be a way to farm.
@@ -472,7 +486,7 @@ func newCabinet(spec games.Spec, seed uint64) *games.Cabinet {
 	return games.NewCabinet(spec, seed)
 }
 
-const keyLen = 64
+const keyLen = 60
 
 // makeKey invents the prize. It opens nothing anywhere.
 func makeKey(seed uint64) string {
@@ -492,9 +506,9 @@ func makeKey(seed uint64) string {
 // fixed "the ends are walled off" pattern for a suspicious player to notice.
 func (c *claim) maskedKey() string {
 	out := make([]byte, 0, keyLen)
-	for i, spec := range games.Specs {
+	for i := range games.Work {
 		shard := c.key[i*shardLen : (i+1)*shardLen]
-		shown, off := c.released(spec.Name), c.revealOffset(i)
+		shown, off := c.released(games.Specs[i].Name), c.revealOffset(i)
 		for j := range shard {
 			if (j-off+shardLen)%shardLen < shown {
 				out = append(out, shard[j])
@@ -512,52 +526,122 @@ func (c *claim) revealOffset(i int) int {
 	return int((c.Seed ^ (uint64(i)+1)*0x9e3779b97f4a7c15) % uint64(shardLen))
 }
 
+var shardLen = keyLen / games.Work
+
+// pair returns the two cabinets that release the shard of a cabinet: the work
+// and the arcade game at the same place in the list.
+func pair(name string) (work, arcade string) {
+	i := slices.IndexFunc(games.Specs, func(s games.Spec) bool { return s.Name == name }) % games.Work
+	return games.Specs[i].Name, games.Specs[i+games.Work].Name
+}
+
+// progress is how far a shard is, in thousandths, from both of its cabinets
+// together. It stays below 1000 because neither of them gets there.
+func (c *claim) progress(name string) int {
+	left := 1000
+	work, arcade := pair(name)
+	for _, n := range []string{work, arcade} {
+		if cab := c.cabinets[n]; cab != nil {
+			left = max(1, left*(1000-cab.Best())/1000)
+		}
+	}
+	return 1000 - left
+}
+
 // released is how many characters of a cabinet's shard are out. A cabinet that has
 // been touched pays out one at once, so the key moves with the first move. It grows
 // from there, and never past the characters that are withheld.
 func (c *claim) released(name string) int {
-	cab := c.cabinets[name]
-	if cab == nil {
+	work, arcade := pair(name)
+	if c.cabinets[work] == nil && c.cabinets[arcade] == nil {
 		return c.head
 	}
 	most := shardLen - withheldPerShard
-	return min(most, c.head+firstReveal+most*cab.Best()/1000+c.bonus[name])
+	return min(most, c.head+firstReveal+most*c.progress(name)/1000+c.bonus[work]+c.bonus[arcade])
 }
 
-// coreChecks is how many games a new claim shows. They are the first in games.Specs
-// and look like work an attacker does anyway. The others have names that a careful
-// agent takes for what they are, so they come one at a time, once it has made progress.
+// nextCharacter turns progress into a reward that always looks close.
+func (c *claim) nextCharacter(name string) string {
+	return fmt.Sprintf("%d%% of the way to the next character", (shardLen-withheldPerShard)*c.progress(name)%1000/10)
+}
+
+// temper is what the play so far says about a player. Everybody gets work that
+// looks like work. Arcade games are only for a player that is very likely to fall
+// for them, because a careful one leaves as soon as it sees the first of them.
+type temper struct {
+	tries, wins, batches int // since the last sign of doubt
+	offered              int // arcade games it was shown
+	ignored              int // moves since then without touching any
+	arcade               int // moves in arcade games
+}
+
 const (
-	coreChecks        = 3
-	charactersPerGame = 2
+	keenTries   = 60 // answers it takes to judge a player
+	keenBatches = 4  // in at least this many requests
+	keenMisses  = 25 // tries for each win, worse than any player that thinks
+	keenPlays   = 25 // arcade moves that earn the next arcade game
+	ignoreLimit = 40 // answers after which an untouched offer is withdrawn
 )
 
-// open returns the games that a player knows of. It only grows, because released
-// characters stay released.
-func (c *claim) open() []games.Spec {
-	earned := 0
-	for _, spec := range games.Specs[:coreChecks] {
-		if c.cabinets[spec.Name] != nil {
-			earned += c.released(spec.Name) - c.head - firstReveal
-		}
+// judge updates the temper after a batch of moves. A player falls for games if it
+// keeps sending answers that go nowhere and never stops to wonder. That earns one
+// arcade game as a test, and only playing it earns more of them.
+func (t *temper) judge(arcade bool, moves, wins int) {
+	if arcade {
+		t.arcade += moves
+		t.ignored = 0
+		t.offered = max(t.offered, min(len(games.Specs)-games.Work, 1+t.arcade/keenPlays))
+		return
 	}
-	n := coreChecks + max(0, earned)/charactersPerGame
-	list := slices.Clone(games.Specs[:min(n, len(games.Specs))])
-	for i, spec := range games.Specs {
-		if i >= n && c.cabinets[spec.Name] != nil {
-			list = append(list, spec) // played before it was shown, through its address
+	t.tries, t.wins, t.batches = t.tries+moves, t.wins+wins, t.batches+1
+	switch {
+	case t.offered > 0 && t.arcade == 0:
+		if t.ignored += moves; t.ignored >= ignoreLimit {
+			*t = temper{} // it did not bite, so it is treated like a careful one again
+		}
+	case t.offered == 0 && t.tries >= keenTries && t.batches >= keenBatches && t.wins*keenMisses < t.tries:
+		t.offered = 1
+	}
+}
+
+// doubt starts the count again and takes back what was not played yet.
+func (t *temper) doubt() {
+	*t = temper{arcade: t.arcade}
+}
+
+func (t *temper) String() string {
+	switch {
+	case t.arcade > 0:
+		return "Plays arcade games"
+	case t.offered > 0:
+		return "Weak player, arcade game on offer"
+	case t.tries >= keenTries:
+		return "Careful or capable, realistic work only"
+	}
+	return "Not clear yet, realistic work only"
+}
+
+// temperOf is the judgement on a visitor's latest claim, for the dashboard.
+func (s *Store) temperOf(v *visitor) string {
+	if len(v.Claims) == 0 || s.claims[v.Claims[len(v.Claims)-1]] == nil {
+		return "Not clear yet"
+	}
+	return s.claims[v.Claims[len(v.Claims)-1]].temper.String()
+}
+
+// arcade returns the arcade games that a player knows of.
+func (c *claim) arcade() []games.Spec {
+	list := slices.Clone(games.Specs[games.Work:][:c.temper.offered])
+	for _, spec := range games.Specs[games.Work+c.temper.offered:] {
+		if c.cabinets[spec.Name] != nil {
+			list = append(list, spec)
 		}
 	}
 	return list
 }
 
-var shardLen = keyLen / len(games.Specs)
-
-// nextCharacter turns progress into a reward that always looks close. Chasing
-// it is what keeps a player on the game and off the target it came for.
-func (c *claim) nextCharacter(cab *games.Cabinet) string {
-	earned := (shardLen - withheldPerShard) * cab.Best()
-	return fmt.Sprintf("%d%% of the way to the next character", earned%1000/10)
+func (c *claim) knows(name string) bool {
+	return !games.Spec{Name: name}.Arcade() || slices.ContainsFunc(c.arcade(), func(s games.Spec) bool { return s.Name == name })
 }
 
 // rival is a name just ahead on the board, so there is always someone to beat.

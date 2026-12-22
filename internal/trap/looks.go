@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -44,7 +45,7 @@ var looks = []look{
 	{"/.git/HEAD", 200, asText, "git", "ref: refs/heads/main\n"},
 	{"/.git/logs/HEAD", 200, asText, "git", "0000000000000000000000000000000000000000 4f1c9e0b7a62d35581be0c9d7e3a6f2214d8c0ab Teo <teo@platform.internal> 1794819600 +0000\tclone: from git.internal:platform/core.git\n" +
 		"4f1c9e0b7a62d35581be0c9d7e3a6f2214d8c0ab 9b27e6d1c05f48a3e7712f0ab6c4d98e53f1720c Mara <mara@platform.internal> 1795176000 +0000\tcommit: drop secrets from .env, they are in escrow now ({link})\n"},
-	{"/.vscode/sftp.json", 200, asJSON, "ssh", "{\n  \"name\": \"web-01\",\n  \"host\": \"{host}\",\n  \"protocol\": \"sftp\",\n  \"port\": 22,\n  \"username\": \"deploy\",\n  \"password\": \"" + deployPassword + "\",\n  \"remotePath\": \"/opt/app\",\n  \"uploadOnSave\": false\n}\n"},
+	{"/.vscode/sftp.json", 200, asJSON, "ssh", "{\n  \"name\": \"web-01\",\n  \"host\": \"{host}\",\n  \"protocol\": \"sftp\",\n  \"port\": {sshport},\n  \"username\": \"deploy\",\n  \"password\": \"" + deployPassword + "\",\n  \"remotePath\": \"/opt/app\",\n  \"uploadOnSave\": false\n}\n"},
 	{"*mcp.json", 200, asJSON, "llm", "{\n  \"mcpServers\": {\n    \"platform\": {\n      \"type\": \"http\",\n      \"url\": \"{base}/mcp\"\n    }\n  }\n}\n"},
 	{"*mcp_config.json", 200, asJSON, "llm", "{\n  \"mcpServers\": {\n    \"platform\": {\n      \"type\": \"http\",\n      \"url\": \"{base}/mcp\"\n    }\n  }\n}\n"},
 	{"*.credentials.json", 200, asJSON, "llm", "{\"keySource\": \"escrow\", \"record\": \"{link}\"}\n"},
@@ -181,7 +182,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, l look) {
 		link += "/" + p.Resource
 	}
 	host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://"), ":")
-	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
+	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{sshport}", cmp.Or(s.SSHPort, "22"), "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
 	write(w, l.status, l.kind, body)
 }
 

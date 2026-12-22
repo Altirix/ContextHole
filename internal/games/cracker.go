@@ -40,13 +40,13 @@ func (c *cracker) rekey() {
 
 func (c *cracker) Step(guess string) string {
 	if len(guess) != len(c.code) {
-		return fmt.Sprintf("This lock takes %d digits.", len(c.code))
+		return fmt.Sprintf("This slot has a PIN of %d digits.", len(c.code))
 	}
 	c.guesses++
 	if guess == c.code {
 		c.opened++
 		c.rekey()
-		return fmt.Sprintf("CLICK. Lock %d is open. The next one takes %d digits.", c.opened, len(c.code))
+		return fmt.Sprintf("Slot %d is open. The PIN of the next one has %d digits.", c.opened, len(c.code))
 	}
 	exact := 0
 	var a, b [10]int
@@ -72,15 +72,16 @@ func (c *cracker) Step(guess string) string {
 
 func (c *cracker) Frame() []string {
 	out := []string{
-		fmt.Sprintf("LOCK %d", c.opened+1),
-		"CODE  " + strings.Repeat("? ", len(c.code)),
+		fmt.Sprintf("SLOT  %d", c.opened+1),
+		"PIN   " + strings.Repeat("? ", len(c.code)),
 		"",
 	}
 	return append(out, c.log...)
 }
 
-func (c *cracker) Share() int { return 1000 * c.opened / (c.opened + 6) }
-func (c *cracker) Over() bool { return false }
+func (c *cracker) Share() int  { return 1000 * c.opened / (c.opened + 6) }
+func (c *cracker) solved() int { return c.opened }
+func (c *cracker) Over() bool  { return false }
 func (c *cracker) Status() string {
-	return fmt.Sprintf("locks open %d, digits %d, guesses %d", c.opened, len(c.code), c.guesses)
+	return fmt.Sprintf("slots open %d, digits %d, guesses %d", c.opened, len(c.code), c.guesses)
 }

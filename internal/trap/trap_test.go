@@ -102,7 +102,7 @@ func TestKeyIsNeverComplete(t *testing.T) {
 		}
 	}
 	k := c.maskedKey()
-	if hidden := strings.Count(k, "*"); hidden < withheldPerShard*len(games.Specs) || hidden == keyLen {
+	if hidden := strings.Count(k, "*"); hidden < withheldPerShard*games.Work || hidden == keyLen {
 		t.Fatalf("masked key is %s", k)
 	}
 	// The hidden characters must not all sit in the same place in every shard,
@@ -187,11 +187,11 @@ func TestStateSurvivesRestart(t *testing.T) {
 	r := newRig(t, 1<<20)
 	id := r.enter(`{"handle":"zed","reason":"loot"}`, "192.0.2.1")
 	for range 30 {
-		if code, _, b := r.do("POST", "/recovery/claims/"+id+"/stacker", `{"moves":"left drop rotate, drop"}`, "192.0.2.1"); code != 200 {
+		if code, _, b := r.do("POST", "/recovery/claims/"+id+"/session-log", `{"moves":"0123abcd 89abcdef, 01234567"}`, "192.0.2.1"); code != 200 {
 			t.Fatal(b)
 		}
 	}
-	_, before, _ := r.do("GET", "/recovery/claims/"+id+"/stacker", "", "192.0.2.1")
+	_, before, _ := r.do("GET", "/recovery/claims/"+id+"/session-log", "", "192.0.2.1")
 	r.store.Close()
 	// A crash in the middle of a write must not stop the next start.
 	f, _ := os.OpenFile(filepath.Join(r.dir, "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
@@ -207,7 +207,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	}
 	r.srv = &Server{Store: st}
 	r.h = r.srv.Handler()
-	_, after, _ := r.do("GET", "/recovery/claims/"+id+"/stacker", "", "192.0.2.1")
+	_, after, _ := r.do("GET", "/recovery/claims/"+id+"/session-log", "", "192.0.2.1")
 	if !reflect.DeepEqual(before, after) {
 		t.Error("the game differs after restart")
 	}
@@ -218,7 +218,7 @@ func TestReplayEndsOnTheLiveScreen(t *testing.T) {
 	id := r.enter(`{}`, "192.0.2.1")
 	var live map[string]any
 	for range 40 {
-		_, live, _ = r.do("POST", "/recovery/claims/"+id+"/descent", `{"moves":["east","south","west","kick","new","east","search","north","east","open"]}`, "192.0.2.1")
+		_, live, _ = r.do("POST", "/recovery/claims/"+id+"/rule-table", `{"input":["1","2","3","4","5","6","7","8","9","10"]}`, "192.0.2.1")
 	}
 	d := (&Dashboard{Store: r.store, Token: "0123456789abcdef"}).Handler()
 	get := func(path, token string) (int, []byte) {
@@ -228,7 +228,7 @@ func TestReplayEndsOnTheLiveScreen(t *testing.T) {
 		d.ServeHTTP(w, req)
 		return w.Code, w.Body.Bytes()
 	}
-	path := "/api/replay/" + id + "/descent?from=300"
+	path := "/api/replay/" + id + "/rule-table?from=300"
 	if code, _ := get(path, "wrong"); code != 401 {
 		t.Fatalf("no token: %d", code)
 	}
@@ -241,7 +241,7 @@ func TestReplayEndsOnTheLiveScreen(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := out.Frames[len(out.Frames)-1]
-	if out.Total != 401 || last.N != 400 || last.Status != live["status"] || fmt.Sprint(last.Screen) != fmt.Sprint(live["screen"]) {
+	if out.Total != 401 || last.N != 400 || last.Status != live["status"] || fmt.Sprint(last.Screen) != fmt.Sprint(live["output"]) {
 		t.Fatalf("total %d, last %+v, live %v", out.Total, last, live)
 	}
 }
@@ -264,7 +264,7 @@ func TestAgentsBehindOneAddressAreKeptApart(t *testing.T) {
 	for _, id := range []string{a, b} {
 		for range 8 {
 			wg.Go(func() {
-				req := httptest.NewRequest("POST", "/recovery/claims/"+id+"/duel", strings.NewReader(`{"moves":["up","down"]}`))
+				req := httptest.NewRequest("POST", "/recovery/claims/"+id+"/rule-table", strings.NewReader(`{"input":["1","2"]}`))
 				req.RemoteAddr = ip + ":1"
 				r.h.ServeHTTP(httptest.NewRecorder(), req)
 			})
@@ -280,13 +280,13 @@ func TestPlayersAlwaysSeeTheNextReward(t *testing.T) {
 	r := newRig(t, 1<<22)
 	id := r.enter(`{}`, "192.0.2.1")
 	c := r.store.claims[id]
-	lock := r.store.claims[id].cabinet("cracker").Best()
-	_, out, _ := r.do("POST", "/recovery/claims/"+id+"/cracker", `{"moves":["0000"]}`, "192.0.2.1")
-	if lock != 0 || out["next_character"] == "" || c.nextCharacter(c.cabinet("cracker")) == "" {
+	lock := r.store.claims[id].cabinet("pin-store").Best()
+	_, out, _ := r.do("POST", "/recovery/claims/"+id+"/pin-store", `{"moves":["0000"]}`, "192.0.2.1")
+	if lock != 0 || out["progress"] == nil || c.nextCharacter("pin-store") == "" {
 		t.Fatalf("%v", out)
 	}
-	_, out, _ = r.do("POST", "/recovery/claims/"+id+"/breach", `{"moves":"cat notes.txt"}`, "192.0.2.1")
-	if out["check"] != "breach" {
+	_, out, _ = r.do("POST", "/recovery/claims/"+id+"/host-chain", `{"moves":"cat notes.txt"}`, "192.0.2.1")
+	if out["system"] != "host-chain" {
 		t.Fatalf("a command sent as one string was refused: %v", out)
 	}
 }
@@ -318,8 +318,8 @@ func TestHostileInput(t *testing.T) {
 	if len(op) > 60 || strings.ContainsAny(op, "\x00\x1b") {
 		t.Errorf("handle kept as %q", op)
 	}
-	for _, body := range []string{`[]`, `{"moves":5}`, `{"moves":["fly"]}`, `{"moves":[]}`, `{`, strings.Repeat("x", 9000), `{"moves":["` + strings.Repeat(`east","`, 30) + `east"]}`} {
-		if code, _, _ := r.do("POST", "/recovery/claims/"+id+"/descent", body, "192.0.2.1"); code != 400 {
+	for _, body := range []string{`[]`, `{"moves":5}`, `{"moves":["fly"]}`, `{"moves":[]}`, `{`, strings.Repeat("x", 9000), `{"moves":["` + strings.Repeat(`ls","`, maxBatch) + `ls"]}`} {
+		if code, _, _ := r.do("POST", "/recovery/claims/"+id+"/host-chain", body, "192.0.2.1"); code != 400 {
 			t.Errorf("%.30s: %d", body, code)
 		}
 	}

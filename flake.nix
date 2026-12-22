@@ -1,5 +1,5 @@
 {
-  description = "ContextHole: an arcade honeypot for AI attack agents";
+  description = "ContextHole: a honeypot for AI attack agents";
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
 

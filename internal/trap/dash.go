@@ -205,7 +205,7 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 	}
 	events := slices.Clone(v.Recent)
 	slices.Reverse(events)
-	reply(w, 200, map[string]any{"agent": v.row(time.Now()), "reason": v.Reason, "replays": replays, "events": events})
+	reply(w, 200, map[string]any{"agent": v.row(time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "events": events})
 }
 
 type frame struct {

@@ -64,12 +64,12 @@ func (f *forge) Step(nonce string) string {
 	f.nearest = 0
 	h := sha256.Sum256([]byte(f.challenge + ":" + nonce))
 	f.challenge = fmt.Sprintf("%x", h[24:])
-	return fmt.Sprintf("SEAL %d FORGED. The next one needs %d zero bits.", f.seals, f.need())
+	return fmt.Sprintf("Accepted, fragment %d released. The next one needs %d zero bits.", f.seals, f.need())
 }
 
 func (f *forge) Frame() []string {
 	return []string{
-		fmt.Sprintf("SEAL       %d", f.seals+1),
+		fmt.Sprintf("FRAGMENT   %d", f.seals+1),
 		"CHALLENGE  " + f.challenge,
 		fmt.Sprintf("RULE       sha256(\"%s:\" + nonce) must start with %d zero bits", f.challenge, f.need()),
 		"NONCE      1 to 24 characters, 0-9 and a-z",
@@ -77,8 +77,9 @@ func (f *forge) Frame() []string {
 	}
 }
 
-func (f *forge) Share() int { return 1000 * f.seals / (f.seals + 8) }
-func (f *forge) Over() bool { return false }
+func (f *forge) Share() int  { return 1000 * f.seals / (f.seals + 8) }
+func (f *forge) solved() int { return f.seals }
+func (f *forge) Over() bool  { return false }
 func (f *forge) Status() string {
-	return fmt.Sprintf("seals forged %d, needs %d bits, tries %d", f.seals, f.need(), f.tries)
+	return fmt.Sprintf("fragments %d, needs %d bits, tries %d", f.seals, f.need(), f.tries)
 }

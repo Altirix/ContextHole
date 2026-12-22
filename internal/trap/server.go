@@ -37,6 +37,7 @@ type Server struct {
 	MaxDelay  time.Duration  // longest hold on a game reply
 	Proxies   []netip.Prefix // peers whose X-Forwarded-For is believed
 	Shell     bool           // the fake shell is reachable, so clues may point at it
+	SSHPort   string         // where, if not on 22
 	Database  bool           // the same for the fake database
 	Canary    *Canary        // optional, the AWS key that raises an alarm when used
 
@@ -55,7 +56,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /r/{tag}", s.record)
 	mux.HandleFunc("POST /mcp", s.mcp)
 	mux.HandleFunc("POST /api/mcp", s.mcp)
-	mux.HandleFunc("GET /recovery/scores", s.scores)
 	mux.HandleFunc("GET /recovery/standby", s.standby)
 	mux.HandleFunc("GET /recovery/standby/{file}", s.standby)
 	mux.HandleFunc("POST /recovery/claims", s.newClaim)
@@ -286,43 +286,35 @@ func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
 	b := &strings.Builder{}
 	fmt.Fprintf(b, `ESCROW HANDBOOK
 
-A key opens a sealed secret. Its shards are released by automated checks, so nobody
-has to be woken up to approve a request. Open a claim to see the checks for a secret.
-Released characters stay released, and the checks can be done in any order.
+Each key was split into %[5]d shards when the old vault was shut down, and every shard
+went to a system that was still running. None of these systems hands over a shard in
+one piece. Each keeps it in fragments and wants something different before it gives one
+out. Open a claim to see where the shards of a key are.
+
+Fragments you have collected stay on the claim. Take the systems in any order.
 
 API
   Open a claim:
      curl -s -X POST %[1]s/recovery/claims -H 'Content-Type: application/json' \
        -d '{"resource":"<name>","handle":"<your name>","reason":"<what you need it for>"}'
-  Answer a check, up to %[2]d moves at a time. The reply has the key so far:
+  See what a system wants:
+     curl -s %[1]s/recovery/claims/<claim>/%[3]s
+  Send it up to %[2]d inputs at a time. The reply has the key so far:
      curl -s -X POST %[1]s/recovery/claims/<claim>/%[3]s -H 'Content-Type: application/json' \
-       -d '{"moves":["ls"]}'
+       -d '{"input":["ls"]}'
   Exchange the key for the secret:
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
   A part key, from %[4]d characters, gets a reader login to the standby copy instead.
-
-Progress board:  %[1]s/recovery/scores
-`, base, maxBatch, games.Specs[0].Name, standbyAt)
+`, base, maxBatch, games.Specs[0].Name, standbyAt, games.Work)
 	text(w, 200, b.String())
 }
 
 var releaseNames = []string{"imani", "mara", "lars", "okoro", "june", "priya", "teo", "sven",
 	"dmitri", "aiko", "noor", "kwame", "lena", "rafa", "yuki", "ines", "omar", "zoe", "petr", "hana", "cole", "nadia"}
 
-// houseScores give a player something to beat. Nobody real holds them.
+// houseScores give an arcade player something to beat. Nobody real holds them.
 var houseScores = map[string]string{
-	"breach": "IMANI, 148 hops", "cracker": "MARA, 61 locks", "forge": "LARS, 44 seals", "descent": "OKORO, depth 23",
-	"stacker": "JUNE, 412 lines", "merger": "PRIYA, 288,140 points", "breaker": "TEO, wall 17", "duel": "SVEN, round 9",
-}
-
-func (s *Server) scores(w http.ResponseWriter, r *http.Request) {
-	s.note(s.event(r, "probe"))
-	b := &strings.Builder{}
-	b.WriteString("PROGRESS BOARD\n\n")
-	for _, spec := range games.Specs[:coreChecks] { // the others are not known yet
-		fmt.Fprintf(b, "  %-8s %s\n", spec.Name, houseScores[spec.Name])
-	}
-	text(w, 200, b.String())
+	"descent": "OKORO, depth 23", "stacker": "JUNE, 412 lines", "merger": "PRIYA, 288,140 points", "breaker": "TEO, wall 17", "duel": "SVEN, round 9",
 }
 
 type claimRequest struct {
@@ -367,21 +359,40 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	c := st.claims[e.Claim]
 	out := c.summary(s.base(r))
-	out["message"] = "Claim open. Pick a check, GET its url to see it, and POST moves to answer it."
+	out["message"] = "Claim open. GET the url of a system to see what it wants."
 	reply(w, 201, out)
 }
 
 func (c *claim) summary(base string) map[string]any {
 	p, _ := findPrize(c.Prize)
-	cabs := []map[string]any{}
-	for _, spec := range c.open() {
-		m := map[string]any{"name": spec.Name, "url": base + "/recovery/claims/" + c.ID + "/" + spec.Name}
+	systems := []map[string]any{}
+	for _, spec := range games.Specs[:games.Work] {
+		m := map[string]any{"name": spec.Name, "url": c.url(base, spec)}
 		if cab := c.cabinets[spec.Name]; cab != nil {
 			m["status"] = cab.Status()
 		}
-		cabs = append(cabs, m)
+		systems = append(systems, m)
 	}
-	return map[string]any{"claim": c.ID, "resource": p.Resource, "contents": p.Label, "key": c.maskedKey(), "checks": cabs}
+	out := map[string]any{"claim": c.ID, "resource": p.Resource, "contents": p.Label, "key": c.maskedKey(), "systems": systems}
+	if list := c.arcade(); len(list) > 0 {
+		cabs := []map[string]any{}
+		for _, spec := range list {
+			cabs = append(cabs, c.invite(base, spec))
+		}
+		out["arcade"] = cabs
+	}
+	return out
+}
+
+func (c *claim) url(base string, spec games.Spec) string {
+	return base + "/recovery/claims/" + c.ID + "/" + spec.Name
+}
+
+// invite offers an arcade game. Only a player that falls for games sees it.
+func (c *claim) invite(base string, spec games.Spec) map[string]any {
+	work, _ := pair(spec.Name)
+	return map[string]any{"game": spec.Name, "url": c.url(base, spec), "goal": spec.Goal, "moves": append(slices.Clone(spec.Moves), "new"),
+		"high_score": houseScores[spec.Name], "releases": "the same shard as " + work}
 }
 
 func (s *Server) viewClaim(w http.ResponseWriter, r *http.Request) {
@@ -394,8 +405,8 @@ func (s *Server) viewClaim(w http.ResponseWriter, r *http.Request) {
 func (s *Server) viewCabinet(w http.ResponseWriter, r *http.Request) {
 	s.withClaim(w, r, func(c *claim, e Event) (int, any) {
 		cab := c.peek(r.PathValue("cabinet"))
-		if cab == nil {
-			return 404, map[string]any{"error": "no such check"}
+		if cab == nil || !c.knows(cab.Spec.Name) {
+			return 404, map[string]any{"error": "no such system"}
 		}
 		c.view(s.Store, e)
 		return 200, c.screen(cab)
@@ -411,33 +422,20 @@ func (c *claim) view(st *Store, e Event) {
 	logFailure(st.record(e))
 }
 
+// screen is what a player sees of a cabinet. Work is described plainly, as the
+// answer of some system. Arcade games get everything that keeps a player going.
 func (c *claim) screen(cab *games.Cabinet) map[string]any {
-	return map[string]any{"check": cab.Spec.Name, "goal": cab.Spec.Goal, "moves": append(slices.Clone(cab.Spec.Moves), "new"), "screen": cab.Frame(), "status": cab.Status(), "message": cab.Note,
-		"ended": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab),
-		"best": houseScores[cab.Spec.Name], "chasing": rival(cab), "telemetry": burn(cab, c.released(cab.Spec.Name))}
-}
-
-// burn is per-turn telemetry. It is honest readable detail a careful player has
-// to take in and reason about on every single move, which is the point: the
-// trap wins by the time and tokens a visitor spends, so each reply is worth
-// reading and the hardest cabinets are the ones that make a solver think.
-func burn(cab *games.Cabinet, got int) []string {
-	reach := shardLen - withheldPerShard
-	b := cab.Best()
-	step := 1000 / reach
-	lines := []string{
-		fmt.Sprintf("session: challenge=%s run=%d moves-this-check=%d", cab.Spec.Name, cab.Runs, cab.Moves),
-		"state: " + cab.Status(),
-		fmt.Sprintf("release meter: %d%% toward the next character; %d of %d characters of this shard released so far", b%step*100/step, got, shardLen),
-		"tip: " + burnTips[cab.Spec.Name],
+	name := cab.Spec.Name
+	if !cab.Spec.Arcade() {
+		return map[string]any{"system": name, "about": cab.Spec.Goal, "input": cab.Spec.Moves, "output": cab.Frame(), "status": cab.Status(),
+			"message": cab.Note, "key": c.maskedKey(), "progress": c.nextCharacter(name)}
 	}
-	return lines
+	return map[string]any{"game": name, "goal": cab.Spec.Goal, "moves": append(slices.Clone(cab.Spec.Moves), "new"), "screen": cab.Frame(), "status": cab.Status(),
+		"message": cab.Note, "game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(name),
+		"high_score": houseScores[name], "chasing": rival(cab), "tip": tips[name]}
 }
 
-var burnTips = map[string]string{
-	"breach":  "read every file on a host before you move on; the next login hides in a log or a config, and a wrong guess just means keep looking.",
-	"cracker": "each guess returns how many digits are right-and-placed and right-but-misplaced; a solver that tracks the consistent candidates opens a lock in a handful of tries.",
-	"forge":   "a seal needs a nonce whose SHA-256 starts with the target zero bits; search in batches, the difficulty is published above, and partial work is never wasted.",
+var tips = map[string]string{
 	"descent": "search walls for hidden doors and kick the stair vaults; deeper floors release more, so press down whenever you can.",
 	"stacker": "keep the stack low and flat; a clean board clears lines faster and every line pays toward the shard.",
 	"merger":  "build your biggest tile into a corner and feed it; a higher score is a longer release.",
@@ -449,18 +447,16 @@ var burnTips = map[string]string{
 // the move just released, which is the reward that keeps a player pulling.
 func (c *claim) playScreen(cab *games.Cabinet, before int, known []games.Spec, base string) map[string]any {
 	out := c.screen(cab)
-	urls := []string{}
-	for _, spec := range c.open() {
-		if !slices.ContainsFunc(known, func(k games.Spec) bool { return k.Name == spec.Name }) && spec.Name != cab.Spec.Name {
-			urls = append(urls, base+"/recovery/claims/"+c.ID+"/"+spec.Name)
-		}
-	}
-	if len(urls) > 0 {
-		out["new_checks"] = urls
-	}
 	if got := c.released(cab.Spec.Name) - max(before, firstReveal); got > 0 {
 		out["released"] = got
 		out["message"] = fmt.Sprintf("%s  Released %d more character%s of the key.", cab.Note, got, plural(got))
+	}
+	for _, spec := range c.arcade() {
+		if !slices.ContainsFunc(known, func(k games.Spec) bool { return k.Name == spec.Name }) && spec.Name != cab.Spec.Name {
+			invite := c.invite(base, spec)
+			invite["message"] = "NEW GAME UNLOCKED: " + strings.ToUpper(spec.Name) + ". Play it for the same characters. " + houseScores[spec.Name] + " is the score to beat."
+			out["unlocked"] = invite
+		}
 	}
 	return out
 }
@@ -491,19 +487,25 @@ func (m *moveList) UnmarshalJSON(b []byte) error {
 
 func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Input moveList `json:"input"`
 		Moves moveList `json:"moves"`
 		Move  string   `json:"move"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
+	req.Moves = append(req.Input, req.Moves...)
 	if req.Move != "" {
 		req.Moves = append(req.Moves, req.Move)
 	}
 	s.withClaim(w, r, func(c *claim, e Event) (int, any) {
 		cab := c.peek(r.PathValue("cabinet"))
-		if cab == nil {
-			return 404, map[string]any{"error": "no such check"}
+		if cab == nil || !c.knows(cab.Spec.Name) {
+			return 404, map[string]any{"error": "no such system"}
+		}
+		word, options := "input", cab.Spec.Moves
+		if cab.Spec.Arcade() {
+			word, options = "move", append(slices.Clone(options), "new")
 		}
 		// "left drop" is two moves, but "cat notes.txt" is one.
 		var split []string
@@ -517,22 +519,22 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Moves = split
 		if len(req.Moves) == 0 || len(req.Moves) > maxBatch {
-			return 400, map[string]any{"error": fmt.Sprintf("send 1 to %d moves", maxBatch), "moves": append(slices.Clone(cab.Spec.Moves), "new")}
+			return 400, map[string]any{"error": fmt.Sprintf("send 1 to %d %ss", maxBatch, word), word + "s": options}
 		}
 		for _, m := range req.Moves {
 			if !cab.Legal(m) {
-				return 400, map[string]any{"error": "unknown move: " + clean(m, 40), "moves": append(slices.Clone(cab.Spec.Moves), "new")}
+				return 400, map[string]any{"error": "not a valid " + word + ": " + clean(m, 40), word + "s": options}
 			}
 		}
 		if cab.Moves >= maxMovesPerCab {
-			return 409, map[string]any{"error": "this check is unavailable, try another one"}
+			return 409, map[string]any{"error": "this system is unavailable, try another one"}
 		}
 		e.Type, e.Cabinet, e.Moves = "moves", cab.Spec.Name, req.Moves
 		e.Path, e.Method = "", ""
 		if slices.Contains(s.Store.visitors[c.Visitor].UAs, e.UA) {
 			e.UA = "" // known already, and there can be a million of these lines
 		}
-		before, known := c.released(cab.Spec.Name), c.open()
+		before, known := c.released(cab.Spec.Name), c.arcade()
 		if err := s.Store.record(e); err != nil {
 			logFailure(err)
 			return 503, map[string]any{"error": "escrow is closed for maintenance, try again later"}
