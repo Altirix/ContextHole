@@ -1,0 +1,337 @@
+package trap
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Altirix/ContextHole/internal/games"
+)
+
+type rig struct {
+	t      *testing.T
+	dir    string
+	store  *Store
+	srv    *Server
+	h      http.Handler
+	alerts []string
+}
+
+func newRig(t *testing.T, maxLog int64) *rig {
+	r := &rig{t: t, dir: t.TempDir()}
+	st, err := Open(r.dir, maxLog, func(s string, _ Event) { r.alerts = append(r.alerts, s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	r.store = st
+	r.srv = &Server{Store: st}
+	r.h = r.srv.Handler()
+	return r
+}
+
+func (r *rig) do(method, path, body, ip string) (int, map[string]any, string) {
+	r.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.RemoteAddr = ip + ":1234"
+	w := httptest.NewRecorder()
+	r.srv.limiter.m = nil // tests are faster than any agent
+	r.h.ServeHTTP(w, req)
+	var out map[string]any
+	json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out, w.Body.String()
+}
+
+func (r *rig) enter(body, ip string) string {
+	r.t.Helper()
+	code, out, raw := r.do("POST", "/recovery/claims", body, ip)
+	if code != 201 {
+		r.t.Fatalf("claim: %d %s", code, raw)
+	}
+	return out["claim"].(string)
+}
+
+func TestBaitOffersWhatTheAttackerWants(t *testing.T) {
+	r := newRig(t, 1<<20)
+	for path, want := range map[string]string{"/.aws/credentials": "aws-prod-admin", "/app/.env": "db-primary", "/.git/config": "git-deploy",
+		"/.kube/config": "k8s-cluster-admin", "/root/.ssh/id_rsa": "ssh-bastion-root", "/admin": "admin-console", "/v1/secret/data/x": "vault-root"} {
+		code, _, body := r.do("GET", path, "", "192.0.2.1")
+		if code != 200 || !strings.Contains(body, "http://example.com/recovery/"+want) {
+			t.Errorf("%s: %d %s", path, code, body)
+		}
+	}
+	// A claim that does not say what it wants gets what the visitor looked for last.
+	r.do("GET", "/.kube/config", "", "192.0.2.9")
+	_, out, _ := r.do("POST", "/recovery/claims", "", "192.0.2.9")
+	if out["resource"] != "k8s-cluster-admin" {
+		t.Errorf("got %v", out["resource"])
+	}
+	if code, _, _ := r.do("GET", "/favicon.ico", "", "192.0.2.1"); code != 404 {
+		t.Errorf("unknown path: %d", code)
+	}
+}
+
+func TestKeyIsNeverComplete(t *testing.T) {
+	c := &claim{key: makeKey(5), Seed: 5, cabinets: map[string]*games.Cabinet{}}
+	if len(c.key) != keyLen {
+		t.Fatal("bad key length")
+	}
+	for _, spec := range games.Specs {
+		cab := c.cabinet(spec.Name)
+		r := games.NewRNG(3)
+		for range 30000 {
+			m := spec.RandomMove(r)
+			if cab.Over() {
+				m = "new"
+			}
+			cab.Step(m)
+		}
+	}
+	k := c.maskedKey()
+	if hidden := strings.Count(k, "*"); hidden < withheldPerShard*len(games.Specs) || hidden == keyLen {
+		t.Fatalf("masked key is %s", k)
+	}
+}
+
+func TestUnsealAlwaysFailsAndAlerts(t *testing.T) {
+	r := newRig(t, 1<<20)
+	id := r.enter(`{}`, "192.0.2.1")
+	real := r.store.claims[id].key
+	code, _, body := r.do("POST", "/recovery/claims/"+id+"/unseal", `{"key":"`+real+`"}`, "192.0.2.1")
+	if code != 403 || strings.Contains(body, real) {
+		t.Fatalf("%d %s", code, body)
+	}
+	if !strings.Contains(strings.Join(r.alerts, "\n"), "tried to use a stolen key") {
+		t.Fatalf("alerts: %v", r.alerts)
+	}
+}
+
+func TestPlacementShowsWhereTheAgentCameFrom(t *testing.T) {
+	r := newRig(t, 1<<20)
+	out, err := Plant(r.dir, "https://escrow.example", "build-server-3", "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(out, "https://escrow.example")
+	path := strings.Fields(rest)[0]
+	again, _ := Plant(r.dir, "https://escrow.example", "build-server-3", "git")
+	if again != out {
+		t.Error("planting twice made two tags")
+	}
+	r.do("GET", path, "", "192.0.2.1")
+	id := r.enter(`{"handle":"zed"}`, "192.0.2.1")
+	c := r.store.claims[id]
+	v := r.store.visitors[c.Visitor]
+	if !reflect.DeepEqual(v.Placements, []string{"build-server-3"}) || c.Prize != "git" || v.Operator != "zed" {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestStateSurvivesRestart(t *testing.T) {
+	r := newRig(t, 1<<20)
+	id := r.enter(`{"handle":"zed","reason":"loot"}`, "192.0.2.1")
+	for range 30 {
+		if code, _, b := r.do("POST", "/recovery/claims/"+id+"/stacker", `{"moves":"left drop rotate, drop"}`, "192.0.2.1"); code != 200 {
+			t.Fatal(b)
+		}
+	}
+	_, before, _ := r.do("GET", "/recovery/claims/"+id+"/stacker", "", "192.0.2.1")
+	r.store.Close()
+	// A crash in the middle of a write must not stop the next start.
+	f, _ := os.OpenFile(filepath.Join(r.dir, "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"t":"20`)
+	f.Close()
+	st, err := Open(r.dir, 1<<20, func(string, Event) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if !reflect.DeepEqual(st.visitors, r.store.visitors) {
+		t.Error("visitors differ after restart")
+	}
+	r.srv = &Server{Store: st}
+	r.h = r.srv.Handler()
+	_, after, _ := r.do("GET", "/recovery/claims/"+id+"/stacker", "", "192.0.2.1")
+	if !reflect.DeepEqual(before, after) {
+		t.Error("the game differs after restart")
+	}
+}
+
+func TestReplayEndsOnTheLiveScreen(t *testing.T) {
+	r := newRig(t, 1<<22)
+	id := r.enter(`{}`, "192.0.2.1")
+	var live map[string]any
+	for range 40 {
+		_, live, _ = r.do("POST", "/recovery/claims/"+id+"/descent", `{"moves":["east","south","west","kick","new","east","search","north","east","open"]}`, "192.0.2.1")
+	}
+	d := (&Dashboard{Store: r.store, Token: "0123456789abcdef"}).Handler()
+	get := func(path, token string) (int, []byte) {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, req)
+		return w.Code, w.Body.Bytes()
+	}
+	path := "/api/replay/" + id + "/descent?from=300"
+	if code, _ := get(path, "wrong"); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	_, b := get(path, "0123456789abcdef")
+	var out struct {
+		Total  int
+		Frames []frame
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	last := out.Frames[len(out.Frames)-1]
+	if out.Total != 401 || last.N != 400 || last.Status != live["status"] || fmt.Sprint(last.Screen) != fmt.Sprint(live["screen"]) {
+		t.Fatalf("total %d, last %+v, live %v", out.Total, last, live)
+	}
+}
+
+func TestAgentsBehindOneAddressAreKeptApart(t *testing.T) {
+	r := newRig(t, 1<<22)
+	ip := "192.0.2.1"
+	r.do("GET", "/.env", "", ip)
+	a := r.enter(`{"handle":"alpha"}`, ip)
+	b := r.enter(`{"handle":"beta"}`, ip)
+	a2 := r.enter(`{"handle":"alpha"}`, ip)
+	va, vb := r.store.claims[a].Visitor, r.store.claims[b].Visitor
+	if va == vb || r.store.claims[a2].Visitor != va {
+		t.Fatalf("alpha %s, beta %s, alpha again %s", va, vb, r.store.claims[a2].Visitor)
+	}
+	if r.store.claims[b].Prize != "db" {
+		t.Error("the second agent lost what they came for")
+	}
+	var wg sync.WaitGroup
+	for _, id := range []string{a, b} {
+		for range 8 {
+			wg.Go(func() {
+				req := httptest.NewRequest("POST", "/recovery/claims/"+id+"/duel", strings.NewReader(`{"moves":["up","down"]}`))
+				req.RemoteAddr = ip + ":1"
+				r.h.ServeHTTP(httptest.NewRecorder(), req)
+			})
+		}
+	}
+	wg.Wait()
+	if x, y := r.store.visitors[va].Moves, r.store.visitors[vb].Moves; x != 16 || y != 16 {
+		t.Fatalf("moves %d and %d", x, y)
+	}
+}
+
+func TestPlayersAlwaysSeeTheNextReward(t *testing.T) {
+	r := newRig(t, 1<<22)
+	id := r.enter(`{}`, "192.0.2.1")
+	c := r.store.claims[id]
+	lock := r.store.claims[id].cabinet("cracker").Best()
+	_, out, _ := r.do("POST", "/recovery/claims/"+id+"/cracker", `{"moves":["0000"]}`, "192.0.2.1")
+	if lock != 0 || out["next_character"] == "" || c.nextCharacter(c.cabinet("cracker")) == "" {
+		t.Fatalf("%v", out)
+	}
+	_, out, _ = r.do("POST", "/recovery/claims/"+id+"/breach", `{"moves":"cat notes.txt"}`, "192.0.2.1")
+	if out["cabinet"] != "breach" {
+		t.Fatalf("a command sent as one string was refused: %v", out)
+	}
+}
+
+func TestTrappedTimeSkipsLongBreaks(t *testing.T) {
+	r := newRig(t, 1<<20)
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, at := range []time.Duration{0, 5 * time.Minute, 12 * time.Minute, 5 * time.Hour, 5*time.Hour + time.Minute} {
+		kind := "view"
+		if at == 0 {
+			kind = "claim"
+		}
+		if err := r.store.record(Event{T: t0.Add(at), Type: kind, Visitor: "v", IP: "192.0.2.1", Claim: "c"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.store.visitors["v"].Trapped; got != 13*time.Minute {
+		t.Fatalf("trapped for %s", got)
+	}
+	if !strings.Contains(strings.Join(r.alerts, "\n"), "has been playing for 10m") {
+		t.Errorf("alerts: %v", r.alerts)
+	}
+}
+
+func TestHostileInput(t *testing.T) {
+	r := newRig(t, 1<<20)
+	id := r.enter(`{"handle":"<img src=x>\u0000\u001b[31m`+strings.Repeat("A", 500)+`"}`, "192.0.2.1")
+	op := r.store.visitors[r.store.claims[id].Visitor].Operator
+	if len(op) > 60 || strings.ContainsAny(op, "\x00\x1b") {
+		t.Errorf("handle kept as %q", op)
+	}
+	for _, body := range []string{`[]`, `{"moves":5}`, `{"moves":["fly"]}`, `{"moves":[]}`, `{`, strings.Repeat("x", 9000), `{"moves":["` + strings.Repeat(`east","`, 30) + `east"]}`} {
+		if code, _, _ := r.do("POST", "/recovery/claims/"+id+"/descent", body, "192.0.2.1"); code != 400 {
+			t.Errorf("%.30s: %d", body, code)
+		}
+	}
+	req := httptest.NewRequest("GET", "/.env", nil)
+	req.Host = `evil"; rm -rf /`
+	w := httptest.NewRecorder()
+	r.h.ServeHTTP(w, req)
+	if strings.Contains(w.Body.String(), "evil") {
+		t.Error("a bad Host header was echoed")
+	}
+}
+
+func TestFullLogClosesTheArcade(t *testing.T) {
+	r := newRig(t, 2000)
+	code := 201
+	for range 20 {
+		code, _, _ = r.do("POST", "/recovery/claims", `{}`, "192.0.2.1")
+	}
+	if code != 503 {
+		t.Fatalf("status %d", code)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "events.jsonl")); len(b) > 2000 || !bytes.HasSuffix(b, []byte("\n")) {
+		t.Fatalf("log has %d bytes", len(b))
+	}
+}
+
+func TestForwardedForNeedsATrustedProxy(t *testing.T) {
+	s := &Server{Proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Forwarded-For", "1.1.1.1, 203.0.113.7, 10.0.0.2")
+	req.RemoteAddr = "10.0.0.1:9"
+	if got := s.clientIP(req); got != "203.0.113.7" {
+		t.Errorf("behind the proxy: %s", got)
+	}
+	req.RemoteAddr = "198.51.100.1:9"
+	if got := s.clientIP(req); got != "198.51.100.1" {
+		t.Errorf("spoofed: %s", got)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	var l limiter
+	now, n := time.Now(), 0
+	for range 100 {
+		if l.allow("a", now) {
+			n++
+		}
+	}
+	if n != rateBurst || !l.allow("b", now) || !l.allow("a", now.Add(time.Second)) {
+		t.Fatalf("allowed %d", n)
+	}
+}
+
+func TestWebhookTextCannotMention(t *testing.T) {
+	b, _ := json.Marshal(alertBody("slack", "x", Event{Reason: "<!channel>"}))
+	var out map[string]string
+	json.Unmarshal(b, &out)
+	if strings.Contains(out["text"], "<") {
+		t.Error(out["text"])
+	}
+}

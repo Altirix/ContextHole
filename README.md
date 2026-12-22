@@ -1,0 +1,106 @@
+# ContextHole
+
+A honeypot that sends AI attack agents into an arcade they cannot win.
+
+An agent probing your systems finds what looks like a trail to a credential. The trail
+leads to eight games that release the key a character at a time and never finish. While
+it plays, you get an alert, a live view, a full replay, and a leaderboard of the
+longest living agents.
+
+The idea comes from [Tracebit's research](https://agentic.tracebit.com/agents-play-games/).
+In their tests an unwinnable game made attacks take 2.7 times as long and cost twice as
+much, and agents reached 21% fewer objectives. It is a delay and an alarm, **not a
+barrier**: some models ignored the games, and most still reached at least one objective.
+
+## Start it
+
+```
+docker compose up -d --build
+docker compose logs contexthole
+```
+
+The log shows the dashboard token the first time. Open http://127.0.0.1:9090 on the same
+machine and sign in with it. Then send in some test agents:
+
+```
+docker compose exec contexthole /contexthole simulate -agents 5
+```
+
+Without Docker, with Go 1.25 or later:
+
+```
+go build -o contexthole .
+./contexthole serve
+```
+
+## Lead agents to it
+
+**Plant lures.** A lure is a snippet you put in a place only an intruder would read. Each
+one has its own address, so the dashboard shows which system the agent was reading.
+
+```
+docker compose exec contexthole /contexthole lure -name build-server-3 -kind git -url https://escrow.example.com
+```
+
+Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin` and `vault`. Good places are an old
+`.env` file, a wiki page, an SSM parameter, a bucket or a home directory on a server.
+Running the command again with the same name and kind prints the same lure.
+
+**Send probes over.** Requests that no real user makes can go from your normal web server
+to the trap. For nginx:
+
+```
+location ~ ^/(\.env|\.git/|\.aws/|\.kube/|\.ssh/|wp-login\.php|recovery|r/) {
+    proxy_pass http://contexthole-host:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
+Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to be the proxy.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CH_PUBLIC_URL` | from the request | Address of the trap that lures point to |
+| `CH_TRAP_ADDR` | `:8080` | Where the trap listens |
+| `CH_DASH_ADDR` | `127.0.0.1:9090` | Where the dashboard listens. The Docker image uses `0.0.0.0:9090` and compose publishes it on loopback only |
+| `CH_DASH_TOKEN` | made on first start | Dashboard sign-in, at least 16 characters |
+| `CH_WEBHOOK_URL` | none | Where alerts are posted |
+| `CH_WEBHOOK_FORMAT` | `json` | `json`, `slack` or `discord` |
+| `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
+| `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
+| `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |
+| `CH_DATA` | `data` | Folder for the log, lures and token |
+
+Alerts are sent when an agent follows a planted lure, enters the arcade, tries to use a
+key, or has played for 10 minutes, 1 hour, 6 hours and 24 hours.
+
+## How agents are told apart
+
+Each claim belongs to one agent. Requests without a claim are matched by address (by /64
+for IPv6) for six hours. Agents that share an address but give different handles are
+tracked separately. If they give no handle, they are counted as one. "Came from" for the
+members of such a group is the lure that the first of them followed.
+
+Time trapped is the time between game requests, leaving out breaks longer than ten minutes.
+
+## Running it safely
+
+- Give it its own host or network segment with no route to anything real. It needs no inbound access except the trap port, and no outbound access except the webhook.
+- Never publish port 9090. Use a VPN or an SSH tunnel.
+- Do not put real credentials in lures.
+- The log holds whatever attackers send, including addresses. Treat it as sensitive.
+- The trap only answers requests. It never contacts, scans or runs anything on the visitor's side.
+- Anyone who reads this source can recognise the trap. Change the wording in `internal/trap/lures.go` and `internal/trap/server.go` for your own installation, or keep your copy private.
+
+## Games
+
+[docs/GAMES.md](docs/GAMES.md) has the ranking behind the choice of games, how the rewards
+work, and why each game cannot be won.
+
+Replays are the recorded moves played again on the same rules. If you change a game's
+rules, raise `EngineVersion` in `internal/games/games.go`, and the dashboard will mark
+older replays.

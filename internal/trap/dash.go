@@ -1,0 +1,239 @@
+package trap
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"io/fs"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Altirix/ContextHole/internal/games"
+)
+
+//go:embed web
+var webFiles embed.FS
+
+const cookieName = "contexthole"
+
+// Dashboard is the private side. It must never be reachable from the trap.
+type Dashboard struct {
+	Store *Store
+	Token string
+}
+
+func (d *Dashboard) Handler() http.Handler {
+	static, err := fs.Sub(webFiles, "web")
+	if err != nil {
+		panic(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(static))
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { text(w, 200, "ok\n") })
+	mux.HandleFunc("POST /login", d.login)
+	mux.HandleFunc("GET /api/state", d.auth(d.state))
+	mux.HandleFunc("GET /api/agents/{id}", d.auth(d.agent))
+	mux.HandleFunc("GET /api/replay/{claim}/{cabinet}", d.auth(d.replay))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (d *Dashboard) session() string {
+	m := hmac.New(sha256.New, []byte(d.Token))
+	m.Write([]byte("dashboard session"))
+	return hex.EncodeToString(m.Sum(nil))
+}
+
+func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if !same(r.PostFormValue("token"), d.Token) {
+		time.Sleep(time.Second)
+		reply(w, 401, map[string]any{"error": "wrong token"})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
+	reply(w, 200, map[string]any{"ok": true})
+}
+
+func (d *Dashboard) auth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(cookieName)
+		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if (err == nil && same(c.Value, d.session())) || (ok && same(bearer, d.Token)) {
+			next(w, r)
+			return
+		}
+		reply(w, 401, map[string]any{"error": "sign in first"})
+	}
+}
+
+type agentRow struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Handle     string    `json:"handle"`
+	Prize      string    `json:"prize"`
+	Placements []string  `json:"placements"`
+	IPs        []string  `json:"ips"`
+	UAs        []string  `json:"uas"`
+	First      time.Time `json:"first"`
+	Last       time.Time `json:"last"`
+	Playing    bool      `json:"playing"`
+	Seconds    int       `json:"seconds"`
+	Moves      int       `json:"moves"`
+	Requests   int       `json:"requests"`
+	Unseals    int       `json:"unseals"`
+}
+
+func (v *visitor) row(now time.Time) agentRow {
+	p, _ := findPrize(v.Prize)
+	return agentRow{v.ID, v.Name, v.Operator, p.Label, nonNil(v.Placements), nonNil(v.IPs), nonNil(v.UAs), v.First, v.Last,
+		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals}
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
+	now := time.Now()
+	st := d.Store
+	st.mu.Lock()
+	players, feed := []agentRow{}, []feedRow{}
+	playing, total := 0, 0
+	hits := map[string]int{}
+	for _, v := range st.visitors {
+		for _, p := range v.Placements {
+			hits[p]++
+		}
+		for _, e := range v.Recent {
+			feed = append(feed, feedRow{v.Name, e})
+		}
+		if len(v.Claims) == 0 {
+			continue
+		}
+		row := v.row(now)
+		players = append(players, row)
+		total += row.Seconds
+		if row.Playing {
+			playing++
+		}
+	}
+	if fresh, err := loadPlacements(st.dir); err == nil {
+		st.places = fresh
+	}
+	places := []map[string]any{}
+	for _, p := range st.places {
+		places = append(places, map[string]any{"name": p.Name, "prize": p.Prize, "created": p.Created, "visitors": hits[p.Name]})
+	}
+	out := map[string]any{"now": now, "visitors": len(st.visitors), "playing": playing, "total_seconds": total,
+		"log_bytes": st.size, "log_max": st.maxSize, "placements": places}
+	st.mu.Unlock()
+
+	slices.SortFunc(players, func(a, b agentRow) int {
+		if a.Seconds != b.Seconds {
+			return b.Seconds - a.Seconds
+		}
+		return b.Moves - a.Moves
+	})
+	slices.SortFunc(feed, func(a, b feedRow) int { return b.Event.T.Compare(a.Event.T) })
+	out["players_total"] = len(players)
+	out["players"] = players[:min(len(players), 200)]
+	out["feed"] = feed[:min(len(feed), 100)]
+	reply(w, 200, out)
+}
+
+type feedRow struct {
+	Name  string `json:"name"`
+	Event Event  `json:"event"`
+}
+
+func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
+	st := d.Store
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	v := st.visitors[r.PathValue("id")]
+	if v == nil {
+		reply(w, 404, map[string]any{"error": "no such agent"})
+		return
+	}
+	replays := []map[string]any{}
+	for _, id := range v.Claims {
+		c := st.claims[id]
+		for _, spec := range games.Specs {
+			steps := c.steps[spec.Name]
+			if len(steps) == 0 {
+				continue
+			}
+			cab := c.cabinets[spec.Name]
+			replays = append(replays, map[string]any{"claim": id, "cabinet": spec.Name, "moves": len(steps), "runs": cab.Runs,
+				"status": cab.Status(), "start": steps[0].T, "end": steps[len(steps)-1].T, "key": c.maskedKey()})
+		}
+	}
+	events := slices.Clone(v.Recent)
+	slices.Reverse(events)
+	reply(w, 200, map[string]any{"agent": v.row(time.Now()), "reason": v.Reason, "replays": replays, "events": events})
+}
+
+type frame struct {
+	N      int       `json:"n"`
+	T      time.Time `json:"t"`
+	Move   string    `json:"move"`
+	Screen []string  `json:"screen"`
+	Status string    `json:"status"`
+	Note   string    `json:"note"`
+	Run    int       `json:"run"`
+}
+
+// replay plays the recorded moves again on a fresh cabinet and returns a window
+// of the frames. The work happens outside the lock so it cannot stall the trap.
+func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("cabinet")
+	spec, ok := games.Find(name)
+	st := d.Store
+	st.mu.Lock()
+	c := st.claims[r.PathValue("claim")]
+	var steps []step
+	var seed uint64
+	var engine int
+	var created time.Time
+	if c != nil {
+		steps, seed, engine, created = c.steps[name], c.Seed, c.Engine, c.Created
+	}
+	st.mu.Unlock()
+	if !ok || len(steps) == 0 {
+		reply(w, 404, map[string]any{"error": "no such replay"})
+		return
+	}
+	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
+	from = min(max(from, 0), len(steps))
+	const window = 300
+	cab := newCabinet(spec, seed)
+	frames := []frame{}
+	add := func(n int, t time.Time, move string) {
+		if n >= from && n < from+window {
+			frames = append(frames, frame{n, t, move, cab.Frame(), cab.Status(), cab.Note, cab.Runs})
+		}
+	}
+	add(0, created, "")
+	for i, s := range steps[:min(len(steps), from+window)] {
+		cab.Step(s.Move)
+		add(i+1, s.T, s.Move)
+	}
+	reply(w, 200, map[string]any{"total": len(steps) + 1, "window": window, "frames": frames, "same_engine": engine == games.EngineVersion})
+}
