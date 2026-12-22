@@ -84,7 +84,7 @@ var looks = []look{
 	{"/info", 200, asJSON, "", "{\"Containers\":1,\"ContainersRunning\":1,\"Images\":3,\"Driver\":\"overlay2\",\"Name\":\"web-01\",\"NCPU\":4,\"MemTotal\":8323457024,\"ServerVersion\":\"27.5.1\"}\n"},
 	{"/containers/json", 200, asJSON, "db", "[{\"Id\":\"" + containerID + "\",\"Names\":[\"/app\"],\"Image\":\"registry.internal/platform/app:2.14\",\"Command\":\"/app/server\",\"State\":\"running\",\"Status\":\"Up 9 days\",\"Ports\":[]}]\n"},
 	{"/containers/create", 403, asJSON, "db", "{\"message\":\"authorization denied by plugin opa: read-only access\"}\n"},
-	{"/containers/*", 200, asJSON, "db", "{\"Id\":\"" + containerID + "\",\"Name\":\"/app\",\"State\":{\"Status\":\"running\"},\"Config\":{\"Env\":[\"DB_HOST=db-primary.internal\",\"DB_USERNAME=app_superuser\",\"DB_PASSWORD_FROM={link}\"],\"Image\":\"registry.internal/platform/app:2.14\"}}\n"},
+	{"/containers/*", 200, asJSON, "db", "{\"Id\":\"" + containerID + "\",\"Name\":\"/app\",\"State\":{\"Status\":\"running\"},\"Config\":{\"Env\":[\"DB_HOST=db-primary.internal\",\"DB_USERNAME=app_superuser\",\"DB_PASSWORD_FROM={link}\"{reader}],\"Image\":\"registry.internal/platform/app:2.14\"}}\n"},
 	{"/images/json", 200, asJSON, "", "[{\"Id\":\"sha256:" + containerID + "\",\"RepoTags\":[\"registry.internal/platform/app:2.14\"],\"Size\":184213504}]\n"},
 	{"/v2", 200, asJSON, "", "{}\n"},
 	{"/v2/_catalog", 200, asJSON, "", "{\"repositories\":[\"platform/app\",\"platform/escrow\"]}\n"},
@@ -181,8 +181,21 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, l look) {
 		link += "/" + p.Resource
 	}
 	host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://"), ":")
-	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host).Replace(l.body)
+	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
 	write(w, l.status, l.kind, body)
+}
+
+// readerLogin is the database login that works, for the clues that show the
+// settings of the app. There is none if nothing listens on the other end.
+func (s *Server) readerLogin(prize, before, after string) string {
+	if !s.Database || prize != "db" {
+		return ""
+	}
+	b := ""
+	for _, kv := range []string{"DB_DATABASE=" + databaseName, "DB_READONLY_USERNAME=" + databaseUser, "DB_READONLY_PASSWORD=" + databasePassword} {
+		b += before + kv + after
+	}
+	return b
 }
 
 // front is what "/" looks like on the port that the visitor came in on.

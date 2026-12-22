@@ -12,7 +12,7 @@ COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
 ENV CH_DATA=/data CH_DASH_ADDR=0.0.0.0:9090
 VOLUME /data
-EXPOSE 8080 9090 22 23 443
+EXPOSE 8080 9090 22 23 443 5432
 HEALTHCHECK CMD ["/contexthole", "health"]
 ENTRYPOINT ["/contexthole"]
 CMD ["serve"]

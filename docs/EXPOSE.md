@@ -23,8 +23,9 @@ Check that your provider allows honeypots, and use a name that does not lead to 
 | 11434 | Ollama | `CH_TRAP_ADDR` |
 | 22, 2222 | SSH, the fake shell | `CH_SSH_ADDR` |
 | 23, 2323 | Telnet, the fake shell | `CH_TELNET_ADDR` |
+| 5432 | PostgreSQL, the fake database | `CH_POSTGRES_ADDR` |
 
-Start with 22, 23, 80, 443 and 8080. One host with every port open is itself suspicious.
+Start with 22, 23, 80, 443, 5432 and 8080. One host with every port open is itself suspicious.
 
 ## NixOS
 
@@ -50,6 +51,7 @@ Then the trap:
     tls.listen = [ ":443" ];
     ssh.listen = [ ":22" ];
     telnet.listen = [ ":23" ];
+    postgres.listen = [ ":5432" ];
   };
 }
 ```
@@ -106,6 +108,7 @@ CH_TRAP_ADDR=:80,:8080
 CH_TLS_ADDR=:443
 CH_SSH_ADDR=:22
 CH_TELNET_ADDR=:23
+CH_POSTGRES_ADDR=:5432
 ```
 
 Published ports go around `ufw`. These rules stop the container from starting connections.

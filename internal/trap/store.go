@@ -48,7 +48,7 @@ var ErrFull = errors.New("event log is full")
 // Event is one line of the log. The whole state can be rebuilt from the log.
 type Event struct {
 	T         time.Time `json:"t"`
-	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell
+	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell, query
 	Visitor   string    `json:"visitor"`
 	IP        string    `json:"ip"`
 	UA        string    `json:"ua,omitempty"`
@@ -65,7 +65,7 @@ type Event struct {
 	Operator  string    `json:"operator,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
 	Key       string    `json:"key,omitempty"`
-	Grant     string    `json:"grant,omitempty"` // what was paid out: standby or canary
+	Grant     string    `json:"grant,omitempty"` // what was paid out: database, handover, standby or canary
 }
 
 // track points at the logged moves of one cabinet. The moves themselves stay on
@@ -86,6 +86,7 @@ type claim struct {
 	key      string
 	cabinets map[string]*games.Cabinet
 	tracks   map[string]*track
+	head     int            // characters of every shard that were out when the claim was handed over
 	bonus    map[string]int // extra characters per cabinet
 	owed     bool           // the player showed doubt, so the next progress pays extra
 	lastView time.Time
@@ -248,12 +249,14 @@ func (s *Store) raise(before, after visitor, e Event) {
 	switch {
 	case e.Grant != "" && !slices.Contains(before.Grants, e.Grant):
 		s.alert(after.Name+map[string]string{
-			"standby": " tried to use a stolen key and was given the standby login",
-			"canary":  " picked up the canary AWS key",
+			"database": " signed in to the fake database",
+			"handover": " found the half-finished claim in the fake database",
+			"standby":  " tried to use a stolen key and was given the standby login",
+			"canary":   " picked up the canary AWS key",
 		}[e.Grant], e)
 	case e.Type == "unseal" && before.Unseals == 0:
 		s.alert(after.Name+" tried to use a stolen key", e)
-	case e.Type == "claim" && len(before.Claims) == 0:
+	case before.Entered.IsZero() && !after.Entered.IsZero():
 		s.alert(after.Name+" took the bait and entered the arcade", e)
 	case e.Placement != "" && !slices.Contains(before.Placements, e.Placement):
 		s.alert(after.Name+" followed the lure planted at "+e.Placement, e)
@@ -293,11 +296,12 @@ func (s *Store) apply(e Event, at int64) {
 	switch e.Type {
 	case "claim":
 		v.Claims = append(v.Claims, e.Claim)
-		if v.Entered.IsZero() {
-			v.Entered = e.T
-		}
-		s.claims[e.Claim] = &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
+		c := &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
 			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, bonus: map[string]int{}}
+		if e.Grant == "handover" {
+			c.head = handedOver
+		}
+		s.claims[e.Claim] = c
 	case "moves":
 		if c := s.claims[e.Claim]; c != nil {
 			if cab := c.cabinet(e.Cabinet); cab != nil {
@@ -338,6 +342,9 @@ func (s *Store) apply(e Event, at int64) {
 		}
 	}
 	if e.Claim != "" {
+		if v.Entered.IsZero() && e.Grant != "handover" {
+			v.Entered = e.T
+		}
 		if gap := e.T.Sub(v.LastPlay); gap > 0 && gap <= idleGap {
 			v.Trapped += gap
 		}
@@ -446,6 +453,10 @@ func (c *claim) peek(name string) *games.Cabinet {
 // the sign-up reward, not something a move earned, so it is not announced.
 const firstReveal = 1
 
+// handedOver is how much of every shard a colleague left behind. Eight shards of it
+// open the standby copy at once, and leave the canary a little further on.
+const handedOver = 2
+
 // A player that shows doubt gets a jump in progress with its next good move. There
 // is one per cabinet and few per claim, or showing doubt would be a way to farm.
 const (
@@ -507,10 +518,10 @@ func (c *claim) revealOffset(i int) int {
 func (c *claim) released(name string) int {
 	cab := c.cabinets[name]
 	if cab == nil {
-		return 0
+		return c.head
 	}
 	most := shardLen - withheldPerShard
-	return min(most, firstReveal+most*cab.Best()/1000+c.bonus[name])
+	return min(most, c.head+firstReveal+most*cab.Best()/1000+c.bonus[name])
 }
 
 var shardLen = keyLen / len(games.Specs)

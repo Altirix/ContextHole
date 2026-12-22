@@ -48,6 +48,7 @@ func (s *Server) newShell(ip, user string) *shell {
 	}
 	sh.cwd = sh.home()
 	sh.files = shellFiles(sh.home(), user, sh.base, sh.start)
+	sh.files["/opt/app/.env"] += s.readerLogin("db", "", "\n")
 	return sh
 }
 

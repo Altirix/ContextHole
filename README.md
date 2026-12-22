@@ -118,6 +118,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_TLS_ADDR` | none | Where the web side listens with TLS |
 | `CH_TLS_CERT`, `CH_TLS_KEY` | made up | Files with the certificate and its key |
 | `CH_SSH_ADDR`, `CH_TELNET_ADDR` | none | Where the fake shell listens |
+| `CH_POSTGRES_ADDR` | none | Where the fake database listens |
 | `CH_DASH_ADDR` | `127.0.0.1:9090` | Where the dashboard listens. The Docker image uses `0.0.0.0:9090` and compose publishes it on loopback only |
 | `CH_DASH_TOKEN` | made on first start | Dashboard sign-in, at least 16 characters |
 | `CH_WEBHOOK_URL` | none | Where alerts are posted |
@@ -130,7 +131,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_DATA` | `data` | Folder for the log, lures and token |
 
 Alerts are sent when an agent follows a planted lure, enters the arcade, tries to use a
-key, earns the standby login, picks up the canary AWS key, or has played for 10 minutes, 1 hour, 6 hours and 24 hours.
+key, signs in to the fake database, finds the half-finished claim in it, earns the standby login, picks up the canary AWS key, or has played for 10 minutes, 1 hour, 6 hours and 24 hours.
 
 ## The canary AWS key
 

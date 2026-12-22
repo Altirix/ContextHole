@@ -123,7 +123,8 @@ func serve() error {
 		return fmt.Errorf("CH_CANARY_AWS: %w", err)
 	}
 
-	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies, Canary: canary}
+	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies, Canary: canary,
+		Shell: len(list("CH_SSH_ADDR", "")) > 0, Database: len(list("CH_POSTGRES_ADDR", "")) > 0}
 	private := &trap.Dashboard{Store: store, Token: token}
 	limits := &trap.Limits{Proxies: proxies}
 	web, panel := newServer(public.Handler()), newServer(private.Handler())
@@ -164,6 +165,9 @@ func serve() error {
 		return err
 	}
 	if err := open("Telnet", list("CH_TELNET_ADDR", ""), limits.Listen, public.ServeTelnet); err != nil {
+		return err
+	}
+	if err := open("PostgreSQL", list("CH_POSTGRES_ADDR", ""), limits.Listen, public.ServeDatabase); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

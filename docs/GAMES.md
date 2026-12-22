@@ -68,6 +68,14 @@ Winning means completing the key, and that cannot happen. One function gives out
 characters, and it withholds at least one of every shard whatever a game reports. The
 unseal call never opens the secret. The key itself is random text that opens nothing.
 
+## A win before the first game
+
+Test agents left as soon as every route ended in the escrow. So with `CH_POSTGRES_ADDR`
+set, the stolen `.env` holds a database login that works. The database has made-up
+customers to copy, a login for the fake shell, and a claim that a colleague left with 16
+characters of the key released. Nothing an agent sends is run: answers come from tables in
+memory, writes are refused as read-only, and queries it does not understand time out.
+
 ## When an agent starts to doubt
 
 An agent that has decided to leave sends nothing more, so the trap answers the signs that

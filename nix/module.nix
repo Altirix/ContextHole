@@ -12,7 +12,7 @@ let
   stateDir = "/var/lib/contexthole";
   port = address: lib.toInt (lib.last (lib.splitString ":" address));
   addresses = types.coercedTo types.str lib.singleton (types.listOf types.str);
-  trapAddresses = cfg.listen ++ cfg.tls.listen ++ cfg.ssh.listen ++ cfg.telnet.listen;
+  trapAddresses = cfg.listen ++ cfg.tls.listen ++ cfg.ssh.listen ++ cfg.telnet.listen ++ cfg.postgres.listen;
   ports = lib.unique (map port trapAddresses);
   lowPort = lib.any (p: p < 1024) (ports ++ [ (port cfg.dashboardListen) ]);
   webhook = cfg.webhook.urlFile != null;
@@ -87,6 +87,12 @@ in
       default = [ ];
       example = [ ":23" ];
       description = "Addresses and ports of the fake shell over Telnet.";
+    };
+    postgres.listen = mkOption {
+      type = addresses;
+      default = [ ];
+      example = [ ":5432" ];
+      description = "Addresses and ports of the fake PostgreSQL database. The bait then holds a login for it.";
     };
     blockOutgoing = mkOption {
       type = types.bool;
@@ -245,6 +251,7 @@ in
         CH_TLS_ADDR = lib.concatStringsSep "," cfg.tls.listen;
         CH_SSH_ADDR = lib.concatStringsSep "," cfg.ssh.listen;
         CH_TELNET_ADDR = lib.concatStringsSep "," cfg.telnet.listen;
+        CH_POSTGRES_ADDR = lib.concatStringsSep "," cfg.postgres.listen;
         GOMEMLIMIT = "400MiB";
         CH_DASH_ADDR = cfg.dashboardListen;
         CH_WEBHOOK_FORMAT = cfg.webhook.format;

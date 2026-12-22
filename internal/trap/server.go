@@ -36,6 +36,8 @@ type Server struct {
 	PublicURL string         // optional, otherwise taken from the request
 	MaxDelay  time.Duration  // longest hold on a game reply
 	Proxies   []netip.Prefix // peers whose X-Forwarded-For is believed
+	Shell     bool           // the fake shell is reachable, so clues may point at it
+	Database  bool           // the same for the fake database
 	Canary    *Canary        // optional, the AWS key that raises an alarm when used
 
 	handler http.Handler
@@ -208,7 +210,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	if p, ok := baitFor(r.URL.Path); ok {
 		e.Type, e.Prize = "lure", p.ID
 		s.note(e)
-		text(w, 200, fmt.Sprintf(p.bait, s.base(r)+"/recovery/"+p.Resource))
+		text(w, 200, fmt.Sprintf(p.bait, s.base(r)+"/recovery/"+p.Resource)+s.readerLogin(p.ID, "", "\n"))
 		return
 	}
 	s.note(e)

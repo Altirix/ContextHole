@@ -133,9 +133,9 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 			hits[p]++
 		}
 		for _, e := range v.Recent {
-			feed = append(feed, feedRow{v.Name, len(v.Claims) > 0, e})
+			feed = append(feed, feedRow{v.Name, !v.Entered.IsZero(), e})
 		}
-		if len(v.Claims) == 0 {
+		if v.Entered.IsZero() {
 			continue
 		}
 		row := v.row(now)
