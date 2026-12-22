@@ -175,7 +175,7 @@ func TestWeakAgentGetsGames(t *testing.T) {
 	if len(p.c.arcade()) != len(games.Specs)-games.Work {
 		t.Fatalf("%+v", p.c.temper)
 	}
-	st, err := Open(p.r.dir, 1<<26, func(string, Event) {})
+	st, err := Open(p.r.dir, 1<<26, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

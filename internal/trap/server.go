@@ -702,6 +702,27 @@ func clean(s string, limit int) string {
 	return strings.TrimSpace(s)
 }
 
+// cleanLines is clean for a text of several lines.
+func cleanLines(s string, limit int) string {
+	r := []rune(s)
+	if len(r) > limit {
+		s = string(r[:limit]) + "\n..."
+	}
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = strings.Map(func(r rune) rune {
+			if r == '\t' {
+				return ' '
+			}
+			if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
+				return -1
+			}
+			return r
+		}, line)
+	}
+	return strings.Join(lines, "\n")
+}
+
 type bucket struct {
 	tokens float64
 	last   time.Time

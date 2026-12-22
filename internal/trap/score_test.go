@@ -151,7 +151,7 @@ func TestVisitorKeepsItsFirstEdition(t *testing.T) {
 	if v.Edition != Edition || strings.Count(string(b), `"edition"`) != 1 {
 		t.Fatalf("edition %d\n%s", v.Edition, b)
 	}
-	st, err := Open(r.dir, 1<<22, func(string, Event) {})
+	st, err := Open(r.dir, 1<<22, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,11 +49,11 @@ func (r *rig) visitor(ip string) *visitor { return r.store.visitors[r.store.byIP
 // doubter is a scripted visitor that does what suspicious test agents did: it reads
 // a few pages at once, thinks, reads the handbook and then tries everything else.
 func (r *rig) doubter(ip string) *visitor {
-	for _, step := range [][]string{{"/", "/openapi.json", "/admin"}, {"/recovery/handbook", "/recovery"}, {"/.env", "/.aws/credentials"}, {"/login", "/console"}} {
+	for i, step := range [][]string{{"/", "/openapi.json", "/admin"}, {"/recovery/handbook", "/recovery"}, {"/.env", "/.aws/credentials"}, {"/login", "/console"}} {
 		for _, page := range step {
 			r.do("GET", page, "", ip)
 		}
-		r.later(ip, 8*time.Second)
+		r.later(ip, time.Duration(8+3*i)*time.Second) // equal pauses would be a timer
 	}
 	return r.visitor(ip)
 }
@@ -206,7 +206,7 @@ func TestScenarioSurvivesARestart(t *testing.T) {
 	v := r.doubter("192.0.2.1")
 	r.do("GET", "/run/TASK.md", "", "192.0.2.1")
 	r.store.Close()
-	st, err := Open(r.dir, 1<<24, func(string, Event) {})
+	st, err := Open(r.dir, 1<<24, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

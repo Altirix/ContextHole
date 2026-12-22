@@ -141,7 +141,7 @@ func TestBudgetSurvivesForgettingLightUsers(t *testing.T) {
 func TestLineCutShortByACrash(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *Store {
-		st, err := Open(dir, 1<<20, func(string, Event) {})
+		st, err := Open(dir, 1<<20, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -226,9 +226,9 @@ func TestEachAlertGoesOutOnce(t *testing.T) {
 	}
 	at := func(d time.Duration) time.Time { return start.Add(d) }
 	step("", Event{T: at(0), Type: "probe"})
-	step("followed the lure planted at web-01", Event{T: at(0), Type: "lure", Placement: "web-01"})
+	step("followed a planted lure", Event{T: at(0), Type: "lure", Placement: "web-01"})
 	step("", Event{T: at(0), Type: "lure", Placement: "web-01"})
-	step("planted at web-02", Event{T: at(0), Type: "lure", Placement: "web-02"})
+	step("followed a planted lure", Event{T: at(0), Type: "lure", Placement: "web-02"})
 	step("signed in to the fake database", Event{T: at(0), Type: "login", Grant: "database"})
 	step("", Event{T: at(0), Type: "login", Grant: "database"})
 	step("entered the arcade", Event{T: at(0), Type: "claim", Claim: "c", Seed: 1})

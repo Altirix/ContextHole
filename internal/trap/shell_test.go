@@ -91,7 +91,7 @@ func FuzzShell(f *testing.F) {
 		`grep -E '((a*)*)*b|\\' -r /`, "sort /etc/passwd | uniq -c | sort -rn &>/tmp/y", "rm -rf /tmp ~ .", "sh -c 'sh /nope 2>&1' >&2"} {
 		f.Add(s)
 	}
-	st, err := Open(f.TempDir(), 1<<30, func(string, Event) {})
+	st, err := Open(f.TempDir(), 1<<30, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

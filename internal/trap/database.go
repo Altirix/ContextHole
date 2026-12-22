@@ -193,6 +193,29 @@ func (p *pgConn) rows(r *result) {
 
 // do answers one statement and keeps track of the transaction it is in.
 func (p *pgConn) do(db *database, q string, log bool) (*result, *sqlError) {
+	r, e := p.answer(db, q, log)
+	if log {
+		db.srv.answered("PostgreSQL", db.ip, r.text(e))
+	}
+	return r, e
+}
+
+// text is the answer as a client would show it, for the log.
+func (r *result) text(e *sqlError) string {
+	if e != nil {
+		return "ERROR: " + e.message
+	}
+	lines := []string{}
+	if r.cols != nil {
+		lines = append(lines, strings.Join(r.cols, " | "))
+	}
+	for _, row := range r.rows[:min(len(r.rows), 20)] {
+		lines = append(lines, strings.Join(row, " | "))
+	}
+	return strings.Join(append(lines, r.tag), "\n")
+}
+
+func (p *pgConn) answer(db *database, q string, log bool) (*result, *sqlError) {
 	if log {
 		db.srv.note(Event{T: time.Now().UTC(), Type: "query", IP: db.ip, Method: "PostgreSQL", Path: databaseUser, Body: clean(q, 2000)})
 	}

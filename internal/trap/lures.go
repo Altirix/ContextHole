@@ -167,7 +167,7 @@ type Placement struct {
 func placementsFile(dir string) string { return filepath.Join(dir, "placements.json") }
 
 func loadPlacements(dir string) ([]Placement, error) {
-	b, err := os.ReadFile(placementsFile(dir))
+	b, err := readShared(placementsFile(dir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -202,11 +202,7 @@ func Plant(dir, baseURL, name, prizeID string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		tmp := placementsFile(dir) + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return "", err
-		}
-		if err := os.Rename(tmp, placementsFile(dir)); err != nil {
+		if err := writeShared(dir, placementsFile(dir), b); err != nil {
 			return "", err
 		}
 	}

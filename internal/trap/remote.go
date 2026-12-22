@@ -50,6 +50,25 @@ func (s *Server) typed(proto, ip, user, line string) {
 	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: ip, Method: proto, Path: clean(user, 60), Body: clean(line, 2000)})
 }
 
+// maxAnswer is how much of an answer is kept, in characters. It has to be enough to
+// follow a visit, and the log has to last.
+const maxAnswer = 1000
+
+// answered logs what the fake shell or database said, so that the dashboard can replay
+// it. It is no act of the visitor and counts for nothing.
+func (s *Server) answered(proto, ip, text string) {
+	e := Event{T: time.Now().UTC(), Type: "answer", IP: ip, Method: proto, Body: cleanLines(text, maxAnswer)}
+	st := s.Store
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	v := st.visitors[st.visitorFor(ip, "", e.T)]
+	if e.Body == "" || v == nil || v.Requests > maxEventsPerVis {
+		return
+	}
+	e.Visitor = v.ID
+	logFailure(st.record(e))
+}
+
 // remote accepts connections and gives each one its own goroutine. A crash in one
 // of them must not take the trap down.
 func (s *Server) remote(l net.Listener, handle func(net.Conn, string)) error {
@@ -171,6 +190,7 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, ip, us
 					sh.stderr = ch.Stderr()
 				}
 				out, _ := sh.run(cmd.Line)
+				s.answered("SSH", ip, out)
 				io.WriteString(ch, out)
 			} else {
 				s.talk(ch, sh, "SSH", user, pty)
@@ -224,6 +244,7 @@ func (s *Server) talk(rw io.ReadWriter, sh *shell, proto, user string, echo bool
 			time.Sleep(2 * time.Second)
 		}
 		out, exit := sh.run(line)
+		s.answered(proto, sh.ip, out)
 		if !say(out) || exit {
 			return
 		}

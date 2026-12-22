@@ -21,7 +21,7 @@ barrier**: some models ignored the games, and most still reached at least one ob
 
 ```
 docker compose up -d --build
-docker compose exec contexthole /contexthole token
+docker compose exec panel /contexthole token
 ```
 
 The second command prints the dashboard token. Open http://127.0.0.1:9090 on the same
@@ -60,7 +60,7 @@ Then turn it on in the configuration of a host. This assumes that `inputs` is in
 After a rebuild, read the dashboard token and send in test agents:
 
 ```
-sudo cat /var/lib/contexthole/dashboard-token
+sudo contexthole token
 sudo contexthole simulate -agents 5
 ```
 
@@ -75,11 +75,17 @@ go build -o contexthole .
 ./contexthole serve
 ```
 
+`serve` runs the trap and the dashboard in one process, which is fine to try it out. On a
+server, `contexthole trap` and `contexthole panel` run as two users, as Docker and the NixOS
+module do. The dashboard then only reads the trap's log, so whoever gets into the trap finds
+neither its token nor your webhook.
+
 ## The dashboard
 
 - **Overview** starts with what needs you: a planted lure that was followed means someone was reading that system.
 - **Agents** is the leaderboard, longest living first. Filters are in the address, so a view can be bookmarked. Press `/` to search.
-- **An agent's page** has every game it played. The replay carries on live while the agent does.
+- **An agent's page** replays the whole visit step by step, on the web, in the shell and in the database, with what the fake shell and database answered. Each task has a replay of its own. Both carry on live while the agent does.
+- **Daily** adds up each of the last 14 days.
 - **Scores** shows how well the trap held each visitor, who is likely an AI agent and who a script, and compares editions of the bait.
 - **Activity** is the latest events outside the games.
 - **Planted lures** shows which lures were followed, when and by whom.
@@ -124,6 +130,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_DASH_ADDR` | `127.0.0.1:9090` | Where the dashboard listens. The Docker image uses `0.0.0.0:9090` and compose publishes it on loopback only |
 | `CH_DASH_TOKEN` | made on first start | Dashboard sign-in, at least 16 characters |
 | `CH_WEBHOOK_URL` | none | Where alerts are posted |
+| `CH_ALERTS` | `agent,canary,lure,trap` | Which alerts are posted, see below |
 | `CH_WEBHOOK_FORMAT` | `json` | `json`, `slack` or `discord` |
 | `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead |
 | `CH_CANARY_AWS`, `CH_CANARY_AWS_FILE` | none | A canary AWS key, see below |
@@ -131,10 +138,21 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
 | `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |
-| `CH_DATA` | `data` | Folder for the log, lures and token |
+| `CH_DATA` | `data` | Folder of the trap, with the log and the lures |
+| `CH_PANEL_DATA` | the same | Folder of the dashboard, with its token |
 
-Alerts are sent when an agent follows a planted lure, enters the arcade, tries to use a
-key, signs in to the fake database, finds the half-finished claim in it, earns the standby login, picks up the canary AWS key, or has played for 10 minutes, 1 hour, 6 hours and 24 hours.
+Nothing is posted without a webhook. With one, `CH_ALERTS` picks what is worth an interruption:
+
+| Kind | Sent when |
+|---|---|
+| `agent` | a visitor is likely an AI agent, once for each |
+| `canary` | the canary AWS key was picked up |
+| `lure` | a planted lure was followed, so somebody is reading that system |
+| `trap` | the trap stopped for a minute or came back, its log is 80% full or cannot be read |
+| `play` | an agent opened a claim, got into the fake database, tried a key, or stayed for 10 minutes, 1, 6 and 24 hours. Off by default |
+
+The dashboard sends them, so nothing is sent while the dashboard itself is down. It catches up
+with what it missed when it is back. All alerts are also in its own log.
 
 ## The canary AWS key
 
@@ -164,8 +182,13 @@ of the key and tried it, at a pace that leaves time to read. Without following a
 is a likely script. The rest is unclear. The name a client gives itself does not count,
 because it is easy to fake. A person at the keyboard looks like an agent too.
 
-A visitor that sends a few requests at once and then goes quiet, at least three times, also
-counts as a likely AI agent once it has followed a clue. That is how a model works.
+Most agents show it within five requests. They read a page, think for some seconds, and then
+ask at once for several things that it named. A claim with a reason after such a pause counts
+too. The agent's page lists what gave it away and at which request. If the pauses turn out to
+be equal, they came from a timer and the visitor is unclear again. Of seven logged test
+agents, five were told by their fifth request, one by its eighth, and one that began with a
+scan of 25 pages right after it. A person or a crawler that pauses like that is mistaken for
+an agent.
 
 **Scenarios.** Extra clues can appear for visitors that behave in a certain way.
 [SCENARIOS.md](docs/SCENARIOS.md) shows how to write one. The Scores page compares the

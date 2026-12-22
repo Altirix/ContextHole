@@ -179,7 +179,9 @@ const pages = {
         when(p.last), el("a", {className: "btn", href: `#/agents/${p.agent}`, textContent: "Open agent", "aria-label": `Open agent ${p.agent_name}`})]);
       if (s.log_bytes > s.log_max * 0.9) needs.unshift([badge("danger", "✕", "Log almost full"),
         el("div", {}, "New games stop when the event log is full", el("span", {className: "sub", textContent: "Raise CH_MAX_LOG_MB, or archive events.jsonl."})), "", ""]);
-      fill($("needs"), [followed, s.log_bytes > s.log_max * 0.9], () => section(["Needs you", needs.length ? el("span", {className: "badge warn", textContent: needs.length}) : null].filter(Boolean), null,
+      if (s.trap_down) needs.unshift([badge("danger", "✕", "Trap stopped"),
+        el("div", {}, "The trap is not running, so nothing is caught", el("span", {className: "sub", textContent: "Its log says why. Everything here is from before."})), new Date(s.pulse).getFullYear() > 2000 ? when(s.pulse) : "", ""]);
+      fill($("needs"), [followed, s.log_bytes > s.log_max * 0.9, s.trap_down], () => section(["Needs you", needs.length ? el("span", {className: "badge warn", textContent: needs.length}) : null].filter(Boolean), null,
         table("needs", [["", "w-badge"], [""], ["", "right"], ["", "right"]], needs, "Nothing needs you. A planted lure that is followed shows here for 7 days.", 5)));
       fill($("hole"), [s.players.slice(0, shaftLimit).map(p => [p.id, p.playing, p.unseals, p.seconds]), s.playing, s.players_total, s.total_seconds, s.moves, s.placements, s.log_bytes], () => hole(s, followed));
       fill($("top"), s.players.slice(0, 5), () => section("Longest living agents", link("#/agents", "All agents"), agentTable("top", s.players.slice(0, 5), ranksOf(), true)));
@@ -243,6 +245,20 @@ const pages = {
     },
   },
 
+  days: {
+    title: "Daily",
+    build: () => [region("head"), region("list")],
+    update() {
+      const days = state.days, t = days[0];
+      const said = t.requests ? `Today so far: ${plural(t.visitors, "new visitor")}, ${plural(t.agents, "likely AI agent")}, ${plural(t.claims, "claim")} opened.` : "Nobody has come by today.";
+      fill($("head"), said, () => pageHead("Daily", said));
+      fill($("list"), days, () => section("Last 14 days", el("span", {className: "hint", textContent: "Days begin at midnight UTC"}),
+        table("days", [["Day"], ["Visitors", "right"], ["AI agents", "right"], ["Claims", "right"], ["Tried a key", "right"], ["Canary key", "right"], ["Lures", "right"], ["Longest"]],
+          days.map(d => [el("span", {className: "name", textContent: d.day}), ...[d.visitors, d.agents, d.claims, d.keys, d.canary, d.lures].map(n => n ? n.toLocaleString() : "–"),
+            d.who_id ? el("div", {}, agentLink(d.who_id, d.who), el("span", {className: "sub", textContent: span(d.longest)})) : "–"]))));
+    },
+  },
+
   lures: {
     title: "Planted lures",
     build: () => [region("head"), region("list"), section("Plant another", null, el("div", {className: "equip"},
@@ -276,33 +292,56 @@ const pages = {
         [rank && `Rank ${rank}`, a.handle ? `calls itself ${a.handle}` : "gave no name", `looking for ${a.prize || "nothing in particular"}`].filter(Boolean).join(" · "),
         link("#/agents", "← Agents"), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null));
       fill($("facts"), [a, d.reason, d.temper], () => section("Facts", null, facts([
-        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}))], ["Judged as", d.temper], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
+        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}), a.told_at > 0 && el("span", {className: "sub", textContent: `Told after ${plural(a.told_at, "request")}`}), ...a.evidence.map(x => el("span", {className: "sub", textContent: x})))], ["Judged as", d.temper], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
         ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Last seen doing", a.score.last], ["Bait", edition(a.edition)], ["First impression", a.opening || "usual"], ["Scenario", a.scenario ? el("div", {}, a.held ? `${a.scenario}, kept without it to compare` : a.scenario, el("span", {className: "sub", textContent: `Because: ${a.signal}`}), !a.held && el("span", {className: "sub", textContent: a.found ? "Read one of the clues" : "Has not read a clue yet"})) : "None"], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
         ["Addresses", el("span", {textContent: a.ips.join(", ")})], ["Clients", a.uas.join(", ") || "None sent"],
         ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));
-      const current = `${route.claim}/${route.cabinet}`;
-      if (!route.cabinet && d.replays.length) {
-        const r = d.replays.reduce((x, y) => y.end > x.end ? y : x); // the latest game
-        history.replaceState(null, "", `#/agents/${id}/${r.claim}/${r.cabinet}`);
-        readRoute();
-        return this.update();
-      }
-      fill($("replays"), [d.replays, current], () => section("Games played", el("span", {className: "hint", textContent: "Pick one to watch"}), d.replays.length
-        ? el("div", {className: "replay-pick"}, ...d.replays.map(r => {
+      const whole = !route.claim || route.claim === "visit", current = whole ? "" : `${route.claim}/${route.cabinet}`;
+      fill($("replays"), [d.replays, d.steps, current], () => section("Replay", el("span", {className: "hint", textContent: "The whole visit, or one task"}),
+        el("div", {className: "replay-pick"}, visitCard(id, d.steps, whole), ...d.replays.map(r => {
           const c = el("a", {href: `#/agents/${id}/${r.claim}/${r.cabinet}`}, el("span", {textContent: r.cabinet}),
             el("small", {textContent: `${plural(r.moves, "move")}, ${plural(r.runs, "run")}`}), el("small", {textContent: r.status}));
           c.dataset.key = `replay ${r.claim} ${r.cabinet}`;
           if (`${r.claim}/${r.cabinet}` === current) c.setAttribute("aria-current", "true");
           return c;
-        }))
-        : el("div", {className: "card empty", textContent: "This agent has not played yet."})));
-      fill($("events"), d.events, () => section("Requests outside the games", null, table("events", [["When"], ["Event", "w-badge"], ["Request"], ["Sent"]],
-        d.events.map(e => [when(e.t), eventState(e), el("span", {textContent: `${e.method} ${e.path}`}), e.body || e.key || e.reason || "–"]), "None.", 10)));
+        }))));
+      if (steps.id !== id) steps = {id, page: 0, key: "", rows: []};
+      const key = `${steps.page} ${d.steps}`;
+      if (steps.key !== key && d.steps) {
+        const rows = (await api(`api/visit/${encodeURIComponent(id)}?from=${steps.page * stepsPerPage}`)).frames;
+        if (route.id !== id) return;
+        Object.assign(steps, {key, rows});
+      }
+      fill($("events"), [steps.key, steps.rows.length], () => stepTable(id, d.steps));
+      if (whole && d.steps) await openReplay({url: `api/visit/${encodeURIComponent(id)}`, title: "visit", moves: d.steps - 1, start: Number(route.cabinet) || 0}, a.name);
       const r = d.replays.find(r => `${r.claim}/${r.cabinet}` === current);
-      if (r) await openReplay(r, a.name);
+      if (r) await openReplay({url: `api/replay/${encodeURIComponent(r.claim)}/${encodeURIComponent(r.cabinet)}`, title: r.cabinet, moves: r.moves, start: 0}, a.name);
     },
   },
 };
+
+// Every step of a visit, in the order it happened.
+const stepsPerPage = 300;
+let steps = {id: "", page: 0, key: "", rows: []};
+const stepState = {moves: () => badge("ok", "▸", "Task"), claim: states.entered, view: () => badge("", "○", "Claim"), unseal: states.key, login: states.login, shell: states.shell,
+  answer: () => badge("", "‹", "Answer"), query: () => badge("", "$", "Database"), standby: states.standby, scenario: () => badge("warn", "◆", "Scenario"), lure: states.bait};
+function visitCard(id, n, current) {
+  const c = el("a", {href: `#/agents/${id}/visit`}, el("span", {textContent: "whole visit"}), el("small", {textContent: plural(n, "step")}), el("small", {textContent: "web, shell, database and tasks"}));
+  c.dataset.key = "replay visit";
+  if (current) c.setAttribute("aria-current", "true");
+  return c;
+}
+function stepTable(id, total) {
+  const turn = by => { steps.page += by; render().catch(() => {}); };
+  const pager = total > stepsPerPage && el("div", {className: "controls"},
+    el("button", {className: "btn", type: "button", textContent: "Earlier", disabled: !steps.page, onclick: () => turn(-1)}),
+    el("button", {className: "btn", type: "button", textContent: "Later", disabled: (steps.page + 1) * stepsPerPage >= total, onclick: () => turn(1)}));
+  return section("Step by step", el("span", {className: "hint", textContent: "Pick a step to see it above"}),
+    table("events", [["Pause", "right"], ["Kind", "w-badge"], ["What happened"], ["", "right"]], steps.rows.map(s => [
+      s.gap >= 0.1 ? s.gap < 60 ? `${s.gap.toFixed(1)} s` : span(Math.round(s.gap)) : "–",
+      (stepState[s.type] || states.probe)(), link(`#/agents/${id}/visit/${s.n}`, s.note, "step"),
+      s.type === "moves" ? link(`#/agents/${id}/${s.claim}/${s.cabinet}`, "Watch the task") : ""]), "Nothing was logged.", 50), ...(pager ? [pager] : []));
+}
 
 function lureTable(places) {
   const rows = [...places].sort((a, b) => (b.last || "").localeCompare(a.last || "")).map(p => [
@@ -342,7 +381,7 @@ function stopReplay() {
 }
 function playerBox() {
   const button = (id, text, onclick, cls = "") => el("button", {id, type: "button", className: `btn ${cls}`, textContent: text, onclick});
-  const speed = el("select", {id: "speed"}, ...[4, 12, 40, 200].map(n => el("option", {value: n, textContent: `${n} moves/s`, selected: n === 12})));
+  const speed = el("select", {id: "speed"}, ...[1, 4, 12, 40, 200].map(n => el("option", {value: n, textContent: `${n} per second`, selected: n === 4})));
   return el("div", {id: "player", hidden: true},
     el("div", {className: "window equip"},
       el("div", {className: "window-bar"}, el("span", {id: "window-title", className: "window-title"}), el("span", {id: "position"})),
@@ -351,12 +390,16 @@ function playerBox() {
     el("input", {id: "scrub", type: "range", min: 0, value: 0, "aria-label": "Position in replay", oninput: e => seek(Number(e.target.value))}),
     el("div", {className: "controls"},
       button("toggle", "Play", toggle, "primary"), button("back", "Back one", () => rp && seek(rp.pos - 1)), button("next", "Forward one", () => rp && seek(rp.pos + 1)),
-      button("latest", "Latest move", () => { if (rp) { rp.pos = rp.total - 1; rp.playing = true; run(); } }), el("label", {}, "Speed", speed)),
+      button("latest", "Latest", () => { if (rp) { rp.pos = rp.total - 1; rp.playing = true; run(); } }), el("label", {}, "Speed", speed)),
     el("p", {id: "stale-rules", className: "error", hidden: true, textContent: "This game was recorded with older rules, so the replay may differ from what the agent saw."}));
 }
 
 async function openReplay(r, name) {
-  const url = `api/replay/${encodeURIComponent(r.claim)}/${encodeURIComponent(r.cabinet)}`;
+  const url = r.url;
+  if (rp?.url === url && rp.start !== r.start) {
+    rp.start = r.start;
+    seek(r.start);
+  }
   if (rp?.url === url) {
     // More moves came in. Forget the unfinished page, and carry on if we were at the end.
     if (r.moves + 1 > rp.total) {
@@ -367,10 +410,10 @@ async function openReplay(r, name) {
     return;
   }
   stopReplay();
-  const mine = rp = {url, pages: new Map(), pos: 0, total: r.moves + 1, size: 300, playing: true};
+  const mine = rp = {url, pages: new Map(), start: r.start, pos: r.start, total: r.moves + 1, size: 300, playing: !r.start};
   await draw(mine);
   if (rp !== mine) return;
-  $("window-title").textContent = `${name}@${r.cabinet}`;
+  $("window-title").textContent = `${name}@${r.title}`;
   $("player").hidden = false;
   run();
 }
@@ -388,10 +431,11 @@ async function draw(p) {
   const f = p.pages.get(Math.floor(p.pos / p.size))?.[p.pos % p.size];
   if (!f) return;
   $("screen").textContent = f.screen.join("\n");
-  $("note").textContent = f.n ? `${f.move}: ${f.note}` : "Start of the game";
+  const step = f.type !== undefined; // of a whole visit, where every frame is something that happened
+  $("note").textContent = step ? f.note : f.n ? `${f.move}: ${f.note}` : "Start of the game";
   $("scrub").max = p.total - 1;
   $("scrub").value = p.pos;
-  $("position").textContent = `Move ${f.n.toLocaleString()} of ${(p.total - 1).toLocaleString()} · ${f.status} · ${clock(f.t)}`;
+  $("position").textContent = `${step ? `Step ${(f.n + 1).toLocaleString()} of ${p.total.toLocaleString()}` : `Move ${f.n.toLocaleString()} of ${(p.total - 1).toLocaleString()}`} · ${f.status} · ${clock(f.t)}`;
   $("toggle").textContent = p.playing ? "Pause" : "Play";
 }
 // At the last move the player keeps waiting, and goes on when the agent does.

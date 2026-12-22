@@ -46,6 +46,7 @@ func (d *Dashboard) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", d.logout)
 	mux.HandleFunc("GET /api/state", d.auth(d.state))
 	mux.HandleFunc("GET /api/agents/{id}", d.auth(d.agent))
+	mux.HandleFunc("GET /api/visit/{id}", d.auth(d.visit))
 	mux.HandleFunc("GET /api/replay/{claim}/{cabinet}", d.auth(d.replay))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -143,6 +144,8 @@ type agentRow struct {
 	Held       bool      `json:"held"`
 	Signal     string    `json:"signal"`
 	Found      bool      `json:"found"`
+	Evidence   []string  `json:"evidence"`
+	ToldAt     int       `json:"told_at"`
 
 	sceneSeconds, sceneRequests int
 }
@@ -153,7 +156,7 @@ func (s *Store) row(v *visitor, now time.Time) agentRow {
 	p, _ := findPrize(v.Prize)
 	return agentRow{v.ID, v.Name, v.Operator, p.Label, nonNil(v.Placements), nonNil(v.IPs), nonNil(v.UAs), v.First, v.Last,
 		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score, v.Opening,
-		v.Scenario, v.Held, v.Signal, v.Found, int((v.Active - v.sceneAfter).Seconds()), v.Requests - v.sceneFrom}
+		v.Scenario, v.Held, v.Signal, v.Found, nonNil(v.Evidence), v.ToldAt, int((v.Active - v.sceneAfter).Seconds()), v.Requests - v.sceneFrom}
 }
 
 func nonNil(s []string) []string {
@@ -202,7 +205,9 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		places = append(places, row)
 	}
 	out := map[string]any{"now": now, "visitors": len(st.visitors), "playing": playing, "total_seconds": total, "moves": moves,
-		"log_bytes": st.size, "log_max": st.maxSize, "placements": places}
+		"log_bytes": st.size, "log_max": st.maxSize, "placements": places, "days": st.lastDays(now),
+		"trap_down": st.follows && now.Sub(st.pulse) > pulseLate, "pulse": st.pulse}
+	loaded := st.Scenarios
 	st.mu.Unlock()
 
 	slices.SortFunc(players, func(a, b agentRow) int {
@@ -212,8 +217,8 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		return b.Moves - a.Moves
 	})
 	slices.SortFunc(feed, func(a, b feedRow) int { return b.Event.T.Compare(a.Event.T) })
-	out["editions"], out["scored"], out["scenarios"] = editions(all), scored(all), scenarios(st.Scenarios, all)
-	out["openings"], out["enough"] = openings(st.Scenarios, all), enough
+	out["editions"], out["scored"], out["scenarios"] = editions(all), scored(all), scenarios(loaded, all)
+	out["openings"], out["enough"] = openings(loaded, all), enough
 	out["players_total"] = len(players)
 	out["players"] = players[:min(len(players), 200)]
 	out["feed"] = feed[:min(len(feed), 100)]
@@ -411,7 +416,7 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 	}
 	events := slices.Clone(v.Recent)
 	slices.Reverse(events)
-	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "events": events})
+	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "events": events, "steps": len(v.at)})
 }
 
 type frame struct {
@@ -439,6 +444,7 @@ func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
 	if c != nil && c.tracks[name] != nil {
 		t, seed, engine, created = *c.tracks[name], c.Seed, c.Engine, c.Created
 	}
+	log := st.log
 	st.mu.Unlock()
 	if !ok || t.n == 0 {
 		reply(w, 404, map[string]any{"error": "no such replay"})
@@ -460,7 +466,7 @@ func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
 		if n >= from+window {
 			break
 		}
-		e, err := st.batch(at)
+		e, err := readEvent(log, at)
 		if err != nil {
 			slog.Error("could not read the log", "err", err)
 			reply(w, 500, map[string]any{"error": "the log could not be read"})
@@ -468,7 +474,9 @@ func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, m := range e.Moves {
 			n++
-			cab.Step(m)
+			if cab.Legal(m) {
+				cab.Step(m)
+			}
 			add(n, e.T, m)
 		}
 	}

@@ -5,7 +5,7 @@ the reasons, the other ports and the NixOS way.
 
 ## 1. Rent it
 
-- The smallest size is enough: 1 GB of memory, 20 GB of disk.
+- 2 GB of memory and 20 GB of disk are enough.
 - Check that the provider allows honeypots. Abuse mail about your address is normal.
 - Use an account, SSH key and name that nothing else of yours uses. Never add the server to a VPN or tunnel, and keep no GitHub login on it.
 - In the provider's firewall, allow incoming TCP on 22, 23, 80, 443, 5432, 8080 and 52022, and nothing else. This firewall is also your off switch.
@@ -57,7 +57,7 @@ your own name or address in `CH_PUBLIC_URL`.
 ```
 sh docker-firewall.sh install
 docker compose up -d --build
-docker compose exec contexthole /contexthole token
+docker compose exec panel /contexthole token
 ```
 
 The last line prints the dashboard token. Open the dashboard through SSH from your PC, then

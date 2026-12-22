@@ -580,14 +580,14 @@ func (s *Server) scenePage(ip, page, base string) (string, bool) {
 }
 
 // open puts the first impression in place of the usual one.
-func (sc *Scenario) open(page, body string) string {
+func (sc *Scenario) open(page, body string, fill func(string) string) string {
 	if text, ok := sc.page[page]; ok {
-		return text
+		return fill(text)
 	}
 	if text, ok := sc.page["intro"]; ok && page == "/recovery/handbook" {
 		title, rest, _ := strings.Cut(body, "\n\n")
 		if _, api, ok := strings.Cut(rest, "\nAPI\n"); ok {
-			return title + "\n\n" + text + "\nAPI\n" + api
+			return title + "\n\n" + fill(text) + "\nAPI\n" + api
 		}
 	}
 	return body
@@ -602,7 +602,7 @@ func (s *Server) withScene(ip, page, base, body string) string {
 	v := st.visitors[st.byIP[ipKey(ip)]]
 	if v != nil && v.Opening != "" {
 		if sc := st.loaded(v.Opening); sc != nil {
-			body = st.fill(sc.open(page, body), v, base, time.Now().UTC())
+			body = sc.open(page, body, func(text string) string { return st.fill(text, v, base, time.Now().UTC()) })
 		}
 	}
 	sc := st.scene(v)

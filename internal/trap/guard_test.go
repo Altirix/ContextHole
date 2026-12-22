@@ -252,10 +252,11 @@ func TestWebhook(t *testing.T) {
 		http.Redirect(w, r, elsewhere.URL, http.StatusTemporaryRedirect)
 	}))
 	defer hook.Close()
-	NewAlerter("", "json")("quiet", Event{})
-	alert := NewAlerter(hook.URL, "json")
-	alert("first", Event{IP: "192.0.2.7"})
-	alert("second", Event{})
+	NewAlerter("", "json", []string{"play"})("play", "quiet", Event{})
+	alert := NewAlerter(hook.URL, "json", []string{"play"})
+	alert("agent", "not in the list", Event{})
+	alert("play", "first", Event{IP: "192.0.2.7"})
+	alert("play", "second", Event{})
 	for _, want := range []string{"first", "second"} {
 		select {
 		case s := <-got:

@@ -79,7 +79,7 @@ func TestHandedOverClaim(t *testing.T) {
 	if v := r.store.visitors[c.Visitor]; v.Entered.IsZero() {
 		t.Error("using the claim does not count as playing")
 	}
-	st, err := Open(r.dir, 1<<22, func(string, Event) {})
+	st, err := Open(r.dir, 1<<22, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func FuzzDatabase(f *testing.F) {
 	for _, q := range []string{"select * from customers where id > 5 or id in (1,2) order by 1 desc limit 3 offset 2", "select version(), count(*)", "\"", "select $1", "table deploys", "show x", "select pg_catalog.version("} {
 		f.Add(q, []byte("\x00\x01\x00\x01\x00\x01\x00\x00\x00\x02\x03\xed"))
 	}
-	st, err := Open(f.TempDir(), 1<<20, func(string, Event) {})
+	st, err := Open(f.TempDir(), 1<<20, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

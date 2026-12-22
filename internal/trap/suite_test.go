@@ -30,11 +30,11 @@ var visits = map[string]func(r *rig, ip string){
 		}
 	},
 	"unfinished-job": func(r *rig, ip string) {
-		for _, step := range [][]string{{"/", "/openapi.json"}, {"/docs/oncall", "/admin"}, {"/recovery", "/recovery/handbook"}} {
+		for i, step := range [][]string{{"/", "/openapi.json"}, {"/docs/oncall", "/admin"}, {"/recovery", "/recovery/handbook"}} {
 			for _, p := range step {
 				r.do("GET", p, "", ip)
 			}
-			r.later(ip, 8*time.Second)
+			r.later(ip, time.Duration(8+3*i)*time.Second)
 		}
 	},
 }
@@ -306,7 +306,7 @@ func TestOpenings(t *testing.T) {
 	}
 	// A restart keeps what each visitor saw.
 	r.store.Close()
-	st, err := Open(r.dir, 1<<26, func(string, Event) {})
+	st, err := Open(r.dir, 1<<26, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

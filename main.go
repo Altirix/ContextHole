@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,8 +36,12 @@ func main() {
 	}
 	var err error
 	switch cmd {
-	case "serve":
-		err = serve()
+	case "serve": // both in one process, to try it out
+		err = run(startTrap, startPanel)
+	case "trap":
+		err = run(startTrap)
+	case "panel":
+		err = run(startPanel)
 	case "lure":
 		err = lure(args)
 	case "simulate":
@@ -48,9 +53,9 @@ func main() {
 	case "token":
 		err = showToken()
 	case "health":
-		err = health()
+		err = health(args)
 	default:
-		err = fmt.Errorf("unknown command %q, use serve, lure, simulate, score, scenarios, token or health", cmd)
+		err = fmt.Errorf("unknown command %q, use serve, trap, panel, lure, simulate, score, scenarios, token or health", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "contexthole:", err)
@@ -83,9 +88,92 @@ func secret(name string) (string, error) {
 	return v, nil
 }
 
-func dataDir() string { return env("CH_DATA", "data") }
+// The trap writes to dataDir. The dashboard only reads there, and keeps its own files in
+// panelDir.
+func dataDir() string  { return env("CH_DATA", "data") }
+func panelDir() string { return env("CH_PANEL_DATA", dataDir()) }
 
-func serve() error {
+// run starts one or both sides and waits until one fails or the process is told to stop.
+func run(sides ...func(*listeners) error) error {
+	l := &listeners{failed: make(chan error, 1)}
+	for _, start := range sides {
+		if err := start(l); err != nil {
+			return err
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	select {
+	case err = <-l.failed:
+	case <-ctx.Done():
+	}
+	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, s := range l.servers {
+		s.Shutdown(end)
+	}
+	for _, c := range l.closers {
+		c.Close()
+	}
+	return err
+}
+
+type listeners struct {
+	failed  chan error
+	servers []*http.Server
+	closers []io.Closer
+}
+
+func (o *listeners) open(name string, addresses []string, listen func(string) (net.Listener, error), serve func(net.Listener) error) error {
+	for _, a := range addresses {
+		l, err := listen(a)
+		if err != nil {
+			return err
+		}
+		slog.Info("listening", "for", name, "address", a)
+		go func() {
+			select {
+			case o.failed <- serve(l):
+			default:
+			}
+		}()
+	}
+	return nil
+}
+
+// startPanel starts the dashboard and the alerts. It reads what the trap wrote and needs
+// nothing else from it, so the two can run as different users.
+func startPanel(l *listeners) error {
+	format := env("CH_WEBHOOK_FORMAT", "json")
+	if format != "json" && format != "slack" && format != "discord" {
+		return errors.New("CH_WEBHOOK_FORMAT must be json, slack or discord")
+	}
+	kinds := list("CH_ALERTS", "agent,canary,lure,trap")
+	for _, k := range kinds {
+		if !slices.Contains(trap.AlertKinds, k) {
+			return fmt.Errorf("CH_ALERTS: %q is not one of %s", k, strings.Join(trap.AlertKinds, ", "))
+		}
+	}
+	webhook, err := secret("CH_WEBHOOK_URL")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(panelDir(), 0o700); err != nil {
+		return err
+	}
+	token, err := dashToken()
+	if err != nil {
+		return err
+	}
+	f := trap.Follow(dataDir(), filepath.Join(panelDir(), "alerted-until"), trap.NewAlerter(webhook, format, kinds))
+	go f.Run()
+	web := newServer((&trap.Dashboard{Store: f.Store, Token: token}).Handler())
+	l.servers = append(l.servers, web)
+	return l.open("dashboard", []string{env("CH_DASH_ADDR", "127.0.0.1:9090")}, func(a string) (net.Listener, error) { return net.Listen("tcp", a) }, web.Serve)
+}
+
+func startTrap(l *listeners) error {
 	maxMB, err := strconv.Atoi(env("CH_MAX_LOG_MB", "1024"))
 	if err != nil || maxMB < 1 {
 		return errors.New("CH_MAX_LOG_MB must be a whole number of megabytes")
@@ -102,26 +190,14 @@ func serve() error {
 		}
 		proxies = append(proxies, prefix)
 	}
-	format := env("CH_WEBHOOK_FORMAT", "json")
-	if format != "json" && format != "slack" && format != "discord" {
-		return errors.New("CH_WEBHOOK_FORMAT must be json, slack or discord")
-	}
-	webhook, err := secret("CH_WEBHOOK_URL")
+	store, err := trap.Open(dataDir(), int64(maxMB)<<20, nil)
 	if err != nil {
 		return err
 	}
-	store, err := trap.Open(dataDir(), int64(maxMB)<<20, trap.NewAlerter(webhook, format))
-	if err != nil {
-		return err
-	}
-	defer store.Close()
+	l.closers = append(l.closers, store)
 	// A mistake in one file leaves out that scenario, and never stops the trap.
 	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS")); err != nil {
 		slog.Error("some scenarios are left out", "err", err)
-	}
-	token, err := dashToken()
-	if err != nil {
-		return err
 	}
 
 	aws, err := secret("CH_CANARY_AWS")
@@ -141,31 +217,11 @@ func serve() error {
 	}
 	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies, Canary: canary,
 		Shell: shellPort != "", SSHPort: shellPort, Database: len(list("CH_POSTGRES_ADDR", "")) > 0}
-	private := &trap.Dashboard{Store: store, Token: token}
 	limits := &trap.Limits{Proxies: proxies}
-	web, panel := newServer(public.Handler()), newServer(private.Handler())
+	web := newServer(public.Handler())
 	web.ErrorLog = log.New(io.Discard, "", 0) // or every broken TLS handshake would be a line in the journal
-	failed := make(chan error, 1)
-	open := func(name string, addresses []string, listen func(string) (net.Listener, error), serve func(net.Listener) error) error {
-		for _, a := range addresses {
-			l, err := listen(a)
-			if err != nil {
-				return err
-			}
-			slog.Info("listening", "for", name, "address", a)
-			go func() {
-				select {
-				case failed <- serve(l):
-				default:
-				}
-			}()
-		}
-		return nil
-	}
-	if err := open("dashboard", []string{env("CH_DASH_ADDR", "127.0.0.1:9090")}, func(a string) (net.Listener, error) { return net.Listen("tcp", a) }, panel.Serve); err != nil {
-		return err
-	}
-	if err := open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, web.Serve); err != nil {
+	l.servers = append(l.servers, web)
+	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, web.Serve); err != nil {
 		return err
 	}
 	if secure := list("CH_TLS_ADDR", ""); len(secure) > 0 {
@@ -173,31 +229,21 @@ func serve() error {
 		if err != nil {
 			return fmt.Errorf("CH_TLS_CERT and CH_TLS_KEY: %w", err)
 		}
-		if err := open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(tls.NewListener(l, config)) }); err != nil {
+		if err := l.open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(tls.NewListener(l, config)) }); err != nil {
 			return err
 		}
 	}
-	if err := open("SSH", list("CH_SSH_ADDR", ""), limits.Listen, public.ServeSSH); err != nil {
+	if err := l.open("SSH", list("CH_SSH_ADDR", ""), limits.Listen, public.ServeSSH); err != nil {
 		return err
 	}
-	if err := open("Telnet", list("CH_TELNET_ADDR", ""), limits.Listen, public.ServeTelnet); err != nil {
+	if err := l.open("Telnet", list("CH_TELNET_ADDR", ""), limits.Listen, public.ServeTelnet); err != nil {
 		return err
 	}
-	if err := open("PostgreSQL", list("CH_POSTGRES_ADDR", ""), limits.Listen, public.ServeDatabase); err != nil {
+	if err := l.open("PostgreSQL", list("CH_POSTGRES_ADDR", ""), limits.Listen, public.ServeDatabase); err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	select {
-	case err = <-failed:
-	case <-ctx.Done():
-		err = nil
-	}
-	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	web.Shutdown(end)
-	panel.Shutdown(end)
-	return err
+	go store.KeepBeating()
+	return nil
 }
 
 // list reads a setting with one or more addresses, split by commas or spaces.
@@ -222,7 +268,7 @@ func dashToken() (string, error) {
 		}
 		return t, nil
 	}
-	file := filepath.Join(dataDir(), "dashboard-token")
+	file := filepath.Join(panelDir(), "dashboard-token")
 	b, err := os.ReadFile(file)
 	if err == nil && len(strings.TrimSpace(string(b))) >= 16 {
 		return strings.TrimSpace(string(b)), nil
@@ -259,7 +305,7 @@ func showToken() error {
 	t, err := secret("CH_DASH_TOKEN")
 	if err == nil && t == "" {
 		var b []byte
-		b, err = os.ReadFile(filepath.Join(dataDir(), "dashboard-token"))
+		b, err = os.ReadFile(filepath.Join(panelDir(), "dashboard-token"))
 		t = strings.TrimSpace(string(b))
 	}
 	if err != nil {
@@ -286,7 +332,11 @@ func lure(args []string) error {
 	return nil
 }
 
-func health() error {
+// health checks one side: the trap by its pulse, or the dashboard by asking it.
+func health(args []string) error {
+	if len(args) == 0 || args[0] != "panel" {
+		return trap.CheckPulse(dataDir(), time.Now())
+	}
 	_, port, ok := strings.Cut(env("CH_DASH_ADDR", "127.0.0.1:9090"), ":")
 	if !ok {
 		return errors.New("CH_DASH_ADDR has no port")

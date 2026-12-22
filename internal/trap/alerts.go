@@ -8,13 +8,41 @@ import (
 	"log/slog"
 	"net/http"
 	neturl "net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
+// AlertKinds are what an alert can be about. "play" is everything that is only nice to
+// know, such as how long an agent has been playing.
+var AlertKinds = []string{"agent", "canary", "lure", "trap", "play"}
+
+// hourly is how many alerts of one kind are posted in an hour. A crowd of visitors must
+// not be able to flood a phone, or to bury an alert of another kind.
+const hourly = 20
+
+// quota counts the alerts of each kind that were posted in the current hour.
+type quota struct {
+	mu   sync.Mutex
+	hour time.Time
+	n    map[string]int
+}
+
+// take reports whether one more may go out, and whether it is the last for this hour.
+func (q *quota) take(kind string, now time.Time) (ok, last bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if h := now.Truncate(time.Hour); !h.Equal(q.hour) {
+		q.hour, q.n = h, map[string]int{}
+	}
+	q.n[kind]++
+	return q.n[kind] <= hourly, q.n[kind] == hourly
+}
+
 // NewAlerter returns a function that logs each alert and, if url is set, posts
-// it to a webhook. Posting happens in the background and never slows the trap.
-func NewAlerter(url, format string) func(string, Event) {
+// it to a webhook if its kind is in the list. Posting happens in the background.
+func NewAlerter(url, format string, kinds []string) func(kind, text string, e Event) {
 	queue := make(chan []byte, 200)
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -38,10 +66,18 @@ func NewAlerter(url, format string) func(string, Event) {
 			}
 		}
 	}()
-	return func(text string, e Event) {
-		slog.Warn("ALERT "+text, "ip", e.IP, "visitor", e.Visitor, "placement", e.Placement, "prize", e.Prize)
-		if url == "" {
+	var posted quota
+	return func(kind, text string, e Event) {
+		slog.Warn("ALERT "+text, "kind", kind, "ip", e.IP, "visitor", e.Visitor, "placement", e.Placement, "prize", e.Prize)
+		if url == "" || !slices.Contains(kinds, kind) {
 			return
+		}
+		ok, last := posted.take(kind, time.Now())
+		if !ok {
+			return
+		}
+		if last {
+			text += ". More of this kind follow only on the dashboard until the next hour"
 		}
 		body, err := json.Marshal(alertBody(format, text, e))
 		if err != nil {
@@ -61,7 +97,7 @@ func alertBody(format, text string, e Event) any {
 		detail += fmt.Sprintf("\nfrom %s, looking for: %s", e.IP, orNone(e.Prize))
 	}
 	if e.Placement != "" {
-		detail += "\nlure planted at: " + e.Placement
+		detail += "\nlure planted at: `" + strings.ReplaceAll(e.Placement, "`", "'") + "`"
 	}
 	if e.Reason != "" {
 		// As code, an attacker's text cannot become a link, a mention or markup.

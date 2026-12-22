@@ -29,7 +29,7 @@ type rig struct {
 
 func newRig(t testing.TB, maxLog int64) *rig {
 	r := &rig{t: t, dir: t.TempDir()}
-	st, err := Open(r.dir, maxLog, func(s string, _ Event) { r.alerts = append(r.alerts, s) })
+	st, err := Open(r.dir, maxLog, func(_, s string, _ Event) { r.alerts = append(r.alerts, s) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	f, _ := os.OpenFile(filepath.Join(r.dir, "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`{"t":"20`)
 	f.Close()
-	st, err := Open(r.dir, 1<<20, func(string, Event) {})
+	st, err := Open(r.dir, 1<<20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

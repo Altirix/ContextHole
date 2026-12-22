@@ -48,7 +48,7 @@ var ErrFull = errors.New("event log is full")
 // Event is one line of the log. The whole state can be rebuilt from the log.
 type Event struct {
 	T         time.Time `json:"t"`
-	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell, query, scenario
+	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell, query, answer, scenario
 	Visitor   string    `json:"visitor"`
 	IP        string    `json:"ip"`
 	UA        string    `json:"ua,omitempty"`
@@ -123,8 +123,17 @@ type visitor struct {
 	route       string        // the one it is on
 	Clues       int           // requests that only make sense after reading an answer
 	LastAct     string
-	Bursts      int // times it sent several requests at once and then went quiet, as a model that thinks does
-	burst       int // requests in the current one
+	Bursts      int           // times it sent several requests at once and then went quiet, as a model that thinks does
+	burst       int           // requests in the current one
+	paused      time.Duration // before the current burst
+	pausedLast  time.Duration // before the last one that counted as reading
+	reads       int           // times it paused and then asked for what it had just read about
+	fresh       string        // what the current burst asked for that it had read about
+	timer       bool          // its last two pauses were the same
+	readNow     bool          // the current burst was counted
+	Evidence    []string      // what speaks for an AI agent, for the dashboard
+	ToldAt      int           // requests it took to tell that it is one
+	at          []int64       // where its events are in the log, for the replay
 	Returned    bool
 	Doubt       string    // the first sign of it
 	away        int       // requests elsewhere since it read the handbook, without a claim
@@ -152,8 +161,11 @@ type Store struct {
 	visitors  map[string]*visitor
 	byIP      map[string]string
 	claims    map[string]*claim
-	alert     func(string, Event)
+	alert     func(kind, text string, e Event)
 	Scenarios []*Scenario // set before the trap starts
+	follows   bool        // this copy belongs to the dashboard, which needs more than the trap
+	pulse     time.Time   // of the trap, for the dashboard
+	days      map[string]*day
 	places    []Placement
 	hits      map[string]hit   // last time each placement was followed, by name
 	placesAt  time.Time        // when the placements file was last changed
@@ -166,8 +178,16 @@ type hit struct {
 	Visitor string
 }
 
+func newStore(dir string, maxSize int64, alert func(kind, text string, e Event)) *Store {
+	if alert == nil {
+		alert = func(string, string, Event) {}
+	}
+	return &Store{dir: dir, maxSize: maxSize, alert: alert, days: map[string]*day{},
+		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}, hits: map[string]hit{}, spent: map[string]int64{}}
+}
+
 // Open replays the log in dir and opens it for appending.
-func Open(dir string, maxSize int64, alert func(string, Event)) (*Store, error) {
+func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -175,8 +195,11 @@ func Open(dir string, maxSize int64, alert func(string, Event)) (*Store, error) 
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir, log: f, maxSize: maxSize, alert: alert,
-		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}, hits: map[string]hit{}, spent: map[string]int64{}}
+	if err := f.Chmod(sharedMode(dir)); err != nil {
+		return nil, err
+	}
+	s := newStore(dir, maxSize, alert)
+	s.log = f
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -239,8 +262,14 @@ func (s *Store) record(e Event) error {
 	}
 	at := s.size
 	s.size += int64(n)
-	s.charge(e.IP, n)
+	s.take(e, at)
+	s.cast(s.visitors[e.Visitor], e)
+	return nil
+}
 
+// take applies an event that is new, and raises the alerts that it is worth.
+func (s *Store) take(e Event, at int64) {
+	s.charge(e.IP, int(s.size-at))
 	var before visitor
 	if v := s.visitors[e.Visitor]; v != nil {
 		before = *v
@@ -249,10 +278,8 @@ func (s *Store) record(e Event) error {
 	s.raise(before, *s.visitors[e.Visitor], e)
 	if !s.warned && s.size > s.maxSize/5*4 {
 		s.warned = true
-		s.alert("The event log is 80% full. New games stop when it is full", Event{})
+		s.alert("trap", "The event log is 80% full. New games stop when it is full", Event{T: e.T})
 	}
-	s.cast(s.visitors[e.Visitor], e)
-	return nil
 }
 
 // moves is a visitor's move count, 0 if the visitor is somehow gone.
@@ -282,10 +309,10 @@ func budgetKey(ip string) string {
 	return ip
 }
 
-// batch reads one logged event back.
-func (s *Store) batch(at int64) (Event, error) {
+// readEvent reads one logged event back.
+func readEvent(log *os.File, at int64) (Event, error) {
 	var e Event
-	line, err := bufio.NewReader(io.NewSectionReader(s.log, at, 1<<20)).ReadBytes('\n')
+	line, err := bufio.NewReader(io.NewSectionReader(log, at, maxLogLine)).ReadBytes('\n')
 	if err == nil {
 		err = json.Unmarshal(line, &e)
 	}
@@ -293,24 +320,31 @@ func (s *Store) batch(at int64) (Event, error) {
 }
 
 func (s *Store) raise(before, after visitor, e Event) {
+	if before.ToldAt == 0 && after.ToldAt > 0 {
+		s.alert("agent", fmt.Sprintf("%s is likely an AI agent, seen after %d requests", after.Name, after.ToldAt), e)
+	}
 	switch {
 	case e.Grant != "" && !slices.Contains(before.Grants, e.Grant):
-		s.alert(after.Name+map[string]string{
+		kind := "play"
+		if e.Grant == "canary" {
+			kind = "canary"
+		}
+		s.alert(kind, after.Name+map[string]string{
 			"database": " signed in to the fake database",
 			"handover": " found the half-finished claim in the fake database",
 			"standby":  " tried to use a stolen key and was given the standby login",
 			"canary":   " picked up the canary AWS key",
 		}[e.Grant], e)
 	case e.Type == "unseal" && before.Unseals == 0:
-		s.alert(after.Name+" tried to use a stolen key", e)
+		s.alert("play", after.Name+" tried to use a stolen key", e)
 	case before.Entered.IsZero() && !after.Entered.IsZero():
-		s.alert(after.Name+" took the bait and entered the arcade", e)
+		s.alert("play", after.Name+" took the bait and entered the arcade", e)
 	case e.Placement != "" && !slices.Contains(before.Placements, e.Placement):
-		s.alert(after.Name+" followed the lure planted at "+e.Placement, e)
+		s.alert("lure", after.Name+" followed a planted lure", e)
 	}
 	for _, m := range []time.Duration{10 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour} {
 		if before.Trapped < m && after.Trapped >= m {
-			s.alert(fmt.Sprintf("%s has been playing for %s", after.Name, m), e)
+			s.alert("play", fmt.Sprintf("%s has been playing for %s", after.Name, m), e)
 		}
 	}
 }
@@ -323,6 +357,12 @@ func (s *Store) apply(e Event, at int64) {
 		s.evict()
 		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition, Opening: e.Opening}
 		s.visitors[e.Visitor] = v
+	}
+	if s.follows {
+		v.at = append(v.at, at)
+	}
+	if e.Type == "answer" { // of the trap, kept for the replay
+		return
 	}
 	if e.Type == "scenario" { // the trap's own decision, the visitor did nothing
 		v.Scenario, v.Held, v.Signal, v.sceneAfter, v.sceneFrom = e.Scenario, e.Held, e.Reason, v.Active, v.Requests
@@ -349,6 +389,9 @@ func (s *Store) apply(e Event, at int64) {
 
 	switch e.Type {
 	case "claim":
+		if e.Claim == "" || s.claims[e.Claim] != nil {
+			break // the trap never writes this, but the dashboard reads what it finds
+		}
 		v.Claims = append(v.Claims, e.Claim)
 		c := &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
 			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, bonus: map[string]int{}}
@@ -365,7 +408,9 @@ func (s *Store) apply(e Event, at int64) {
 						c.owed = true
 						v.Doubt = cmp.Or(v.Doubt, "started a task over that was going fine")
 					}
-					cab.Step(m)
+					if cab.Legal(m) { // the trap checked that, but the dashboard cannot know
+						cab.Step(m)
+					}
 				}
 				tries := len(e.Moves)
 				if !cab.Spec.Arcade() {
@@ -422,6 +467,14 @@ func (s *Store) apply(e Event, at int64) {
 			v.Trapped += gap
 		}
 		v.LastPlay = e.T
+	}
+	if v.ToldAt == 0 && (v.Clues > 0 || v.reads > 0) {
+		if kind, _ := kindOf(v, s.score(v)); kind == kindAgent {
+			v.ToldAt = v.Requests
+		}
+	}
+	if s.follows {
+		s.count(v, e)
 	}
 	if e.Type != "moves" && e.Type != "view" {
 		keep := maxRecentProbe

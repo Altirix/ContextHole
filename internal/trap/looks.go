@@ -366,6 +366,7 @@ func (s *Server) webShell(w http.ResponseWriter, r *http.Request, e Event) {
 	}
 	sh := s.newShell(e.IP, "www-data")
 	out, _ := sh.run(line)
+	s.answered("HTTP", e.IP, out)
 	write(w, 200, asHTML, "<pre>"+strings.NewReplacer("&", "&amp;", "<", "&lt;").Replace(out)+"</pre>\n")
 }
 

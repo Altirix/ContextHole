@@ -1,8 +1,9 @@
 #!/bin/sh
-# Blocks every connection that the trap's container starts, to the internet, the
-# LAN and this host. Replies to visitors still pass. Safe to run again.
+# Blocks every connection that the containers of the trap and the dashboard start, to the
+# internet, the LAN and this host. Replies to visitors still pass. Safe to run again.
 # Usage: sudo sh docker-firewall.sh [install|remove] [webhook]
-# With "webhook", lookups at 1.1.1.1 and public addresses on port 443 stay open.
+# With "webhook", the dashboard may do lookups at 1.1.1.1 and reach public addresses on
+# port 443, which is where its alerts go. The trap itself never gets out.
 # "install" also sets the rules at every boot, before Docker starts any container.
 set -eu
 usage() { echo "usage: $0 [install|remove] [webhook]" >&2; exit 2; }
@@ -17,7 +18,7 @@ if [ "$action" = install ]; then
   install -m 755 "$0" $self
   cat > $unit <<UNIT
 [Unit]
-Description=Keep the ContextHole container from starting connections
+Description=Keep the ContextHole containers from starting connections
 Before=docker.service
 PartOf=docker.service
 
@@ -42,11 +43,15 @@ if [ "$action" = remove ]; then
     rm -f $unit $self
     systemctl daemon-reload
   fi
-  iptables -D DOCKER-USER -i contexthole0 -m conntrack --ctstate NEW -j CONTEXTHOLE 2>/dev/null || true
-  iptables -D INPUT -i contexthole0 -m conntrack --ctstate NEW -j DROP 2>/dev/null || true
+  for net in contexthole0 contexthole1; do
+    for target in CONTEXTHOLE DROP; do
+      iptables -D DOCKER-USER -i $net -m conntrack --ctstate NEW -j $target 2>/dev/null || true
+    done
+    iptables -D INPUT -i $net -m conntrack --ctstate NEW -j DROP 2>/dev/null || true
+  done
   iptables -F CONTEXTHOLE 2>/dev/null || true
   iptables -X CONTEXTHOLE 2>/dev/null || true
-  echo "contexthole0: firewall removed"
+  echo "contexthole: firewall removed"
   exit
 fi
 
@@ -65,11 +70,13 @@ if [ "$mode" = webhook ]; then
   iptables -I $chain "$n" -p tcp --dport 443 -j ACCEPT
   iptables -I $chain "$n" -d 1.1.1.1 -p udp --dport 53 -j ACCEPT
 fi
-for from in DOCKER-USER INPUT; do
-  set -- -i contexthole0 -m conntrack --ctstate NEW -j
-  # The host is never a webhook target, whatever address it has.
-  target=$chain
-  [ $from = INPUT ] && target=DROP
-  iptables -C $from "$@" $target 2>/dev/null || iptables -I $from "$@" $target
-done
-echo "contexthole0: outgoing connections blocked${mode:+, except for the webhook}"
+block() { # chain, network, target
+  set -- "$1" -i "$2" -m conntrack --ctstate NEW -j "$3"
+  iptables -C "$@" 2>/dev/null || iptables -I "$@"
+}
+# The host is never a webhook target, whatever address it has.
+block INPUT contexthole0 DROP
+block INPUT contexthole1 DROP
+block DOCKER-USER contexthole0 DROP
+block DOCKER-USER contexthole1 $chain
+echo "contexthole: outgoing connections blocked${mode:+, except for the webhook of the dashboard}"

@@ -49,6 +49,7 @@ pkgs.testers.runNixOSTest {
     start_all()
     trap.wait_for_unit("contexthole.service")
     trap.wait_for_open_port(80)
+    trap.wait_for_unit("contexthole-panel.service")
     trap.wait_for_open_port(9090)
     attacker.wait_for_unit("multi-user.target")
 
@@ -68,18 +69,33 @@ pkgs.testers.runNixOSTest {
     attacker.wait_for_open_port(8000)
     for m in [trap, trap2]:
         m.wait_for_unit("contexthole.service")
+        m.wait_for_unit("contexthole-panel.service")
+        m.wait_for_open_port(9090)
         m.succeed("curl -sf --max-time 5 http://attacker:8000/hostname")
-        m.fail("runuser -u contexthole -- curl -sf --max-time 5 http://attacker:8000/hostname")
+        for user in ["contexthole", "contexthole-panel"]:
+            m.fail(f"runuser -u {user} -- curl -sf --max-time 5 http://attacker:8000/hostname")
+        # Not even the dashboard next door.
+        m.succeed("curl -sf --max-time 5 http://127.0.0.1:9090/healthz")
+        m.fail("runuser -u contexthole -- curl -sf --max-time 5 http://127.0.0.1:9090/healthz")
+        # The trap cannot read the dashboard's folder, and the dashboard cannot write the trap's.
+        m.fail("runuser -u contexthole -- ls /var/lib/contexthole-panel")
+        m.succeed("runuser -u contexthole-panel -- head -c 1 /var/lib/contexthole/pulse.json")
+        m.fail("runuser -u contexthole-panel -- touch /var/lib/contexthole/x")
+        m.fail("runuser -u contexthole-panel -- sh -c 'echo >> /var/lib/contexthole/events.jsonl'")
+    assert len(trap2.succeed("contexthole token").strip()) == 48
+    assert trap.succeed("contexthole token").strip() == "a-token-for-the-test"
     attacker.succeed("curl -sf http://trap2:8080/.env | grep recovery/db-primary")
 
     trap.succeed("contexthole simulate -target http://127.0.0.1 -rounds 1")
+    trap.sleep(3) # the dashboard reads the log every second
     state = "curl -sf -H 'Authorization: Bearer a-token-for-the-test' http://127.0.0.1:9090/api/state"
     trap.succeed(f"{state} | grep simulated-agent")
     trap.succeed(f"{state} | grep '\"visitors\": 1'")
-    trap.succeed("systemctl restart contexthole")
+    trap.succeed("systemctl restart contexthole contexthole-panel")
     trap.wait_for_open_port(9090)
-    trap.succeed(f"{state} | grep simulated-agent")
+    trap.wait_until_succeeds(f"{state} | grep simulated-agent")
     trap.fail("runuser -u nobody -- ls /var/lib/contexthole")
-    print(trap.succeed("systemd-analyze security contexthole.service --no-pager | tail -1"))
+    for unit in ["contexthole", "contexthole-panel"]:
+        print(trap.succeed(f"systemd-analyze security {unit}.service --no-pager | tail -1"))
   '';
 }

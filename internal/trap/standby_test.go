@@ -129,7 +129,7 @@ func TestDoubtIsAnsweredWithProgress(t *testing.T) {
 	if c.bonus["duel"] != 0 {
 		t.Fatal("one sign of doubt was paid twice")
 	}
-	st, err := Open(r.dir, 1<<22, func(string, Event) {})
+	st, err := Open(r.dir, 1<<22, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

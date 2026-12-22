@@ -2,6 +2,7 @@ package trap
 
 import (
 	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,7 +40,7 @@ func route(e Event) string {
 	switch {
 	case e.Type == "query" || e.Method == "PostgreSQL":
 		return "database"
-	case e.Type == "shell" || e.Type == "login":
+	case e.Type == "shell" || e.Type == "login" || e.Type == "answer":
 		return "shell"
 	case strings.HasPrefix(e.Path, "/recovery/standby"):
 		return "standby"
@@ -65,6 +66,7 @@ func (v *visitor) follow(e Event) {
 	if v.burst++; v.burst == 2 {
 		v.Bursts++
 	}
+	v.reading(e, gap)
 	if v.Scenario == "" && (e.Type == "lure" || e.Type == "probe") && len(v.pages) < maxPagesKept {
 		if id := pageID(pageOf(e)); !slices.Contains(v.pages, id) {
 			v.pages = append(v.pages, id)
@@ -147,7 +149,7 @@ const (
 
 func kindOf(v *visitor, s Score) (kind, why string) {
 	switch {
-	case v.Clues == 0:
+	case v.Clues == 0 && v.reads == 0:
 		return kindScript, "never followed a clue"
 	case s.Requests >= 20 && s.Active < time.Duration(s.Requests)*hasty:
 		return kindScript, "too fast to have read the answers"
@@ -157,6 +159,10 @@ func kindOf(v *visitor, s Score) (kind, why string) {
 		return kindAgent, "worked on more than one task"
 	case s.Unseals > 0 && s.Answers > 0:
 		return kindAgent, "earned a part of the key and tried it"
+	case v.timer:
+		return kindUnclear, "asks for things in waves, but with the pauses of a timer"
+	case v.reads > 0:
+		return kindAgent, "thinks about what it read, then asks for it"
 	case v.Bursts >= burstsToTell:
 		return kindAgent, "asks for a few things at once, then thinks"
 	case s.Claims > 0:
@@ -180,7 +186,7 @@ func ScoreLog(path string) (Score, error) {
 	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), b, 0o600); err != nil {
 		return out, err
 	}
-	st, err := Open(dir, int64(len(b))+1<<20, func(string, Event) {})
+	st, err := Open(dir, int64(len(b))+1<<20, nil)
 	if err != nil {
 		return out, err
 	}
@@ -195,4 +201,57 @@ func ScoreLog(path string) (Score, error) {
 		return out, nil
 	}
 	return st.score(v), nil
+}
+
+const (
+	timerShare  = 30 // pauses that differ by less than 1/30 come from a timer
+	maxEvidence = 5
+)
+
+// reading looks for the pattern that the logged test agents showed within their first
+// requests: read a page, think for some seconds, then ask at once for a few things that it
+// named. A script asks for what is on its list, and a crawler asks for one page at a time
+// or does not wait. If the pauses turn out to be equal, it was a timer after all.
+// It runs before the event changes anything else, with gap the time since the last one.
+func (v *visitor) reading(e Event, gap time.Duration) {
+	if gap >= thinks {
+		v.readNow, v.fresh = false, ""
+		v.paused = min(gap, idleGap)
+	}
+	if v.paused == 0 { // still in its first burst
+		return
+	}
+	if v.burst == 2 {
+		v.timer = v.pausedLast > 0 && (v.paused-v.pausedLast).Abs() < v.paused/timerShare
+		v.pausedLast = v.paused
+	}
+	if named(e) && !slices.Contains(v.pages, pageID(pageOf(e))) {
+		v.fresh = cmp.Or(v.fresh, e.Path)
+	}
+	how := ""
+	switch {
+	case v.readNow:
+	case e.Type == "claim" && e.Reason != "" && gap >= thinks:
+		// Nothing but the handbook says how, and the reason is in its own words.
+		how = "then opened a claim and gave a reason"
+	case v.burst >= 2 && v.fresh != "":
+		how = "then asked for several things at once, among them " + clean(v.fresh, 80)
+	}
+	if how == "" {
+		return
+	}
+	v.readNow = true
+	v.reads++
+	if len(v.Evidence) < maxEvidence {
+		v.Evidence = append(v.Evidence, fmt.Sprintf("Request %d: thought for %s, %s", v.Requests+1, seconds(v.paused), how))
+	}
+}
+
+func seconds(d time.Duration) string { return fmt.Sprintf("%.1f s", d.Seconds()) }
+
+// named reports whether an event is for something that no list of a scanner has, so that
+// the visitor must have read about it here.
+func named(e Event) bool {
+	r := route(e)
+	return r == "records" || r == "standby" || pageOf(e) == "/docs/oncall" || e.Scenario != ""
 }

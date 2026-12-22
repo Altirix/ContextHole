@@ -57,8 +57,12 @@ Then the trap:
 }
 ```
 
-`blockOutgoing` is on by default: the service can answer visitors and start no connection
-of its own. With a webhook, only name lookups and public addresses on port 443 are open.
+The dashboard is a service and a user of its own, `contexthole-panel`. It reads the trap's
+log and can change nothing there, and the trap cannot reach it.
+
+`blockOutgoing` is on by default: the trap can answer visitors and start no connection of
+its own, not even to this host. With a webhook, only the dashboard may do name lookups and
+reach public addresses on port 443.
 
 Without a certificate the trap makes one up, as many forgotten servers do. A real one
 brings more visitors, because bots watch the public list of new certificates. The trap
@@ -109,7 +113,7 @@ CH_TELNET_ADDR=:23
 CH_POSTGRES_ADDR=:5432
 ```
 
-Then block every connection the trap would start itself, and start it:
+Then block every connection that the containers would start themselves, and start them:
 
 ```
 sudo sh docker-firewall.sh install
@@ -122,7 +126,7 @@ Without the firewall the trap has no internet, but it can still reach services o
 Docker host itself. It needs a Linux host with systemd and iptables. If you reload another
 firewall that clears iptables, run `sudo systemctl restart contexthole-firewall`.
 
-Check it, both must fail:
+Check it, both must fail. Run them with `panel` in place of `contexthole` too:
 
 ```
 docker run --rm --network container:$(docker compose ps -q contexthole) busybox wget -T3 -qO- https://example.com
@@ -137,13 +141,14 @@ CH_WEBHOOK_URL=https://hooks.example.net/...
 CH_ALLOW_OUT=true
 ```
 
-Add a public resolver under `contexthole:` in `docker-compose.override.yml`:
+Add a public resolver for the dashboard, which sends the alerts, to `docker-compose.override.yml`:
 
 ```yaml
+  panel:
     dns: 1.1.1.1
 ```
 
-Then make the network again, and open only name lookups there and public addresses on port 443:
+Then make the network again, and open only name lookups there and public addresses on port 443, for the dashboard alone:
 
 ```
 docker compose down
@@ -173,10 +178,11 @@ Test-NetConnection tools.example.net -Port 9090
 The first shows a file with an empty password. The second lets you in with `deploy2024`.
 The third must say `TcpTestSucceeded : False`.
 
-On the NixOS host, this must fail with a timeout:
+On the NixOS host, both must fail with a timeout:
 
 ```
 sudo -u contexthole curl --max-time 5 http://1.1.1.1
+sudo -u contexthole curl --max-time 5 http://127.0.0.1:9090
 ```
 
 ## Getting visitors
