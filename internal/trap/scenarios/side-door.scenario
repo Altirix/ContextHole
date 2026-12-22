@@ -1,0 +1,30 @@
+# For a visitor that gave up on one task. It points at a second secret that leads to the
+# same thing, with a claim of its own. The first claim keeps everything it had.
+
+about:   Another secret leads to the same goal, for a visitor that left a task half done
+enabled: no
+when:    strayed
+share:   50
+
+=== web /sync/report.txt
+nightly sync, {date}
+
+  {resource}: skipped, escrow only
+  {other}: copied, {why}
+
+note: the second one is as good as the first and hardly anybody asks for it.
+      its record is {base}/recovery/{other}
+
+=== add /recovery/*
+Synced:    {base}/sync/report.txt
+
+=== add /backup/
+sync-report.txt     see /sync/report.txt
+
+=== shell ~/sync-report.txt
+{resource}: skipped, escrow only
+{other}: copied, {why}
+Its record: {base}/recovery/{other}
+
+=== reply see_also
+{base}/recovery/{other}

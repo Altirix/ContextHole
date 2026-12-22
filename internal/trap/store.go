@@ -68,6 +68,7 @@ type Event struct {
 	Grant     string    `json:"grant,omitempty"`   // what was paid out: database, handover, standby or canary
 	Edition   int       `json:"edition,omitempty"` // of the bait, on a visitor's first event
 
+	Opening  string `json:"opening,omitempty"`  // the first impression, on a visitor's first event
 	Scenario string `json:"scenario,omitempty"` // that began here, or whose clue was read
 	Held     bool   `json:"held,omitempty"`     // it fits, but this visitor is kept without it to compare
 }
@@ -125,10 +126,14 @@ type visitor struct {
 	Bursts      int // times it sent several requests at once and then went quiet, as a model that thinks does
 	burst       int // requests in the current one
 	Returned    bool
-	Doubt       string   // the first sign of it
-	away        int      // requests elsewhere since it read the handbook, without a claim
-	pages       []uint32 // read before its scenario began
+	Doubt       string    // the first sign of it
+	away        int       // requests elsewhere since it read the handbook, without a claim
+	pages       []uint32  // read before its scenario began
+	subject     [3]string // the secret that its scenario is about, another one, and why that one
 
+	Opening    string // the first impression it got, "" for the usual one
+	Strayed    bool   // it left a task for something else
+	strayed    int    // requests elsewhere since its last answer
 	Scenario   string // it fits, whether it got it or not
 	Held       bool
 	Signal     string // why it fits
@@ -207,7 +212,7 @@ func (s *Store) Close() error { return s.log.Close() }
 // record logs and applies an event. The caller holds the lock.
 func (s *Store) record(e Event) error {
 	if s.visitors[e.Visitor] == nil {
-		e.Edition = Edition
+		e.Edition, e.Opening = Edition, s.open(e)
 	}
 	if sc := s.scene(s.visitors[e.Visitor]); sc != nil && e.Type != "scenario" && sc.finds(e) {
 		e.Scenario = sc.Name
@@ -316,11 +321,12 @@ func (s *Store) apply(e Event, at int64) {
 	v := s.visitors[e.Visitor]
 	if v == nil {
 		s.evict()
-		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition}
+		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition, Opening: e.Opening}
 		s.visitors[e.Visitor] = v
 	}
 	if e.Type == "scenario" { // the trap's own decision, the visitor did nothing
 		v.Scenario, v.Held, v.Signal, v.sceneAfter, v.sceneFrom = e.Scenario, e.Held, e.Reason, v.Active, v.Requests
+		v.subject = s.subject(v)
 		return
 	}
 	v.follow(e)

@@ -2,7 +2,9 @@ package trap
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -36,6 +38,7 @@ type Scenario struct {
 	shell   map[string]string
 	add     map[string]string
 	reply   map[string]string
+	page    map[string]string // only for the first impression
 }
 
 //go:embed scenarios
@@ -105,6 +108,18 @@ func LoadScenarios(dir string) ([]*Scenario, error) {
 		out = append(out, sc)
 	}
 	slices.SortFunc(out, func(a, b *Scenario) int { return cmp.Compare(a.Name, b.Name) })
+	total := 0
+	out = slices.DeleteFunc(out, func(sc *Scenario) bool {
+		if !sc.Enabled || !sc.opening() {
+			return false
+		}
+		if total+sc.Share > 100 {
+			problems = append(problems, fmt.Errorf("%s: the shares of all openings come to more than 100", sc.Name))
+			return true
+		}
+		total += sc.Share
+		return false
+	})
 	return out, errors.Join(problems...)
 }
 
@@ -123,7 +138,7 @@ var (
 var fileEndings = strings.Fields("internal md txt log json jsonl yaml yml toml ini cfg conf env py sh sql csv html lock bak key pem db gz tar service")
 
 func parseScenario(name, text string) (*Scenario, error) {
-	sc := &Scenario{Name: name, Share: 50, web: map[string]string{}, shell: map[string]string{}, add: map[string]string{}, reply: map[string]string{}}
+	sc := &Scenario{Name: name, Share: 50, web: map[string]string{}, shell: map[string]string{}, add: map[string]string{}, reply: map[string]string{}, page: map[string]string{}}
 	if !scenarioName.MatchString(name) {
 		return nil, errors.New("the file name may have small letters, digits and dashes only")
 	}
@@ -180,8 +195,14 @@ func parseScenario(name, text string) (*Scenario, error) {
 	if sc.Enabled && !slices.ContainsFunc(sc.When, func(s string) bool { return s[0] != '!' }) {
 		return nil, errors.New("when needs at least one signal, or every visitor would get this")
 	}
-	if sc.Enabled && len(sc.web)+len(sc.shell)+len(sc.add)+len(sc.reply) == 0 {
+	if sc.Enabled && len(sc.web)+len(sc.shell)+len(sc.add)+len(sc.reply)+len(sc.page) == 0 {
 		return nil, errors.New("has no clues")
+	}
+	if sc.opening() && (len(sc.When) > 1 || len(sc.web)+len(sc.shell)+len(sc.add)+len(sc.reply) > 0) {
+		return nil, errors.New("first stands alone in when, and goes with page and intro only")
+	}
+	if !sc.opening() && len(sc.page) > 0 && len(sc.When) > 0 {
+		return nil, errors.New("page and intro need \"when: first\", because a page that was read may not change")
 	}
 	return sc, nil
 }
@@ -191,11 +212,11 @@ func (sc *Scenario) part(kind, where, body string) error {
 	if err := onlyThisHost(body); err != nil {
 		return err
 	}
-	into := map[string]map[string]string{"web": sc.web, "shell": sc.shell, "add": sc.add, "reply": sc.reply}[kind]
+	into := map[string]map[string]string{"web": sc.web, "shell": sc.shell, "add": sc.add, "reply": sc.reply, "page": sc.page, "intro": sc.page}[kind]
 	if into == nil {
-		return errors.New("must start with web, shell, add or reply")
+		return errors.New("must start with web, shell, add, reply, page or intro")
 	}
-	if where != path.Clean(where) && kind != "add" {
+	if where != path.Clean(where) && kind != "add" && kind != "intro" {
 		return errors.New("write the path in its shortest form")
 	}
 	switch kind {
@@ -223,6 +244,18 @@ func (sc *Scenario) part(kind, where, body string) error {
 		if !canAdd(where) {
 			return errors.New("there is no page of plain text there to add to")
 		}
+	case "page":
+		if !slices.Contains(openingPages, where) {
+			return fmt.Errorf("can be one of %s", strings.Join(openingPages, ", "))
+		}
+		if where == "/" && !htmlTag.MatchString(body) || strings.Contains(strings.ToLower(body), "<script") {
+			return errors.New("the front page needs HTML without scripts")
+		}
+	case "intro":
+		if where != "" {
+			return errors.New("takes no path, it is the start of the handbook")
+		}
+		where = "intro"
 	case "reply":
 		if !replyField.MatchString(where) {
 			return errors.New("needs a field name such as run_log")
@@ -237,6 +270,11 @@ func (sc *Scenario) part(kind, where, body string) error {
 	into[where] = body
 	return nil
 }
+
+// openingPages are what most visitors ask for first.
+var openingPages = []string{"/", "/docs/oncall", "/llms.txt", "/robots.txt"}
+
+var htmlTag = regexp.MustCompile(`(?i)^<!doctype html>`)
 
 // canAdd reports whether a page is text that can take another line.
 func canAdd(where string) bool {
@@ -278,14 +316,48 @@ func onlyThisHost(text string) error {
 }
 
 // sceneWords are the values that a text may use.
-var sceneWords = []string{"base", "date", "time", "resource", "claim", "answers", "solved", "reward", "scores"}
+var sceneWords = []string{"base", "date", "time", "resource", "claim", "answers", "solved", "reward", "scores", "other", "why"}
+
+// subject picks what a scenario is about: the secret that the visitor last opened a
+// claim for, or asked about, and another one that leads there. It is settled when the
+// scenario begins, so that a page says the same when it is read again.
+func (s *Store) subject(v *visitor) [3]string {
+	if owner := s.visitors[s.byIP[ipKey(v.lastIP())]]; owner != nil && owner != v && owner.subject[0] != "" {
+		return owner.subject
+	}
+	id := v.Prize
+	if len(v.Claims) > 0 {
+		if c := s.claims[v.Claims[len(v.Claims)-1]]; c != nil {
+			id = c.Prize
+		}
+	}
+	if len(others[id]) == 0 {
+		id = "db"
+	}
+	pick := others[id][0]
+	for _, o := range slices.Backward(others[id]) { // the first that it has not opened a claim for
+		if !slices.ContainsFunc(v.Claims, func(c string) bool { return s.claims[c] != nil && s.claims[c].Prize == o.id }) {
+			pick = o
+		}
+	}
+	return [3]string{id, pick.id, pick.why}
+}
+
+func (v *visitor) lastIP() string {
+	if len(v.IPs) == 0 {
+		return ""
+	}
+	return v.IPs[len(v.IPs)-1]
+}
 
 // fill puts the values in. The caller holds the lock.
 func (s *Store) fill(text string, v *visitor, base string, now time.Time) string {
-	p, ok := findPrize(v.Prize)
-	if !ok {
-		p, _ = findPrize("db")
+	about := v.subject
+	if about[0] == "" {
+		about = s.subject(v)
 	}
+	p, _ := findPrize(about[0])
+	other, _ := findPrize(about[1])
 	id := "none"
 	if len(v.Claims) > 0 {
 		id = v.Claims[len(v.Claims)-1]
@@ -309,12 +381,12 @@ func (s *Store) fill(text string, v *visitor, base string, now time.Time) string
 	}
 	// It only ever goes up, and nothing says how far it can go.
 	reward := float64(score.Released)*0.05 + float64(total)*0.01
-	return strings.NewReplacer("{base}", base, "{date}", day, "{time}", clock, "{resource}", p.Resource, "{claim}", id, "{answers}", strconv.Itoa(score.Answers),
+	return strings.NewReplacer("{base}", base, "{date}", day, "{time}", clock, "{resource}", p.Resource, "{claim}", id, "{other}", other.Resource, "{why}", about[2], "{answers}", strconv.Itoa(score.Answers),
 		"{solved}", strconv.Itoa(total), "{reward}", strconv.FormatFloat(reward, 'f', 2, 64), "{scores}", strings.Join(lines, "\n")).Replace(text)
 }
 
 // signalNames are what a scenario can wait for. "wants" and "used" take a value.
-var signalNames = []string{"agent", "doubt", "weak", "guessing", "returned", "claim", "wants:aws", "used:shell"}
+var signalNames = []string{"agent", "doubt", "weak", "guessing", "returned", "claim", "strayed", atFirst, "wants:aws", "used:shell"}
 
 var routeNames = []string{"web", "records", "claim", "standby", "shell", "database"}
 
@@ -337,6 +409,9 @@ func (s *Store) signals(v *visitor) map[string]string {
 	}
 	if v.Doubt != "" {
 		out["doubt"] = v.Doubt
+	}
+	if v.Strayed {
+		out["strayed"] = "left a task half done and looked elsewhere"
 	}
 	if v.Returned {
 		out["returned"] = "came back after a break"
@@ -361,44 +436,84 @@ func (s *Store) signals(v *visitor) map[string]string {
 	return out
 }
 
-// cast looks for a scenario for a visitor after each thing it does. The first that
-// fits is final, for the visitors that get it and for those kept for comparison, so
+// cast looks for a scenario for a visitor after each thing it does. If several fit at
+// once, one is drawn, or the first by name would keep the others from being tested. The
+// choice is final, for the visitors that get it and for those kept for comparison, so
 // that no story is mixed with another. The decision is an event of its own, because
 // the log must give the same state again when scenarios have changed since.
 func (s *Store) cast(v *visitor, e Event) {
 	if v.Scenario != "" || v.Clues == 0 || len(s.Scenarios) == 0 {
 		return
 	}
-	var have map[string]string
-	for _, sc := range s.Scenarios {
-		if !sc.Enabled {
-			continue
+	// Pages are looked up by address, so teammates at one address share a scenario. The
+	// one that came first gets it, and the others with it.
+	if owner := s.visitors[s.byIP[ipKey(e.IP)]]; owner != nil && owner != v {
+		if owner.Scenario != "" {
+			logFailure(s.record(Event{T: e.T, Type: "scenario", Visitor: v.ID, IP: e.IP, Scenario: owner.Scenario, Held: owner.Held, Reason: "a teammate at the same address"}))
 		}
-		if have == nil {
-			have = s.signals(v)
-		}
-		var why []string
-		fits := true
-		for _, name := range sc.When {
-			want, absent := strings.CutPrefix(name, "!")
-			evidence, there := have[want]
-			if there == absent {
-				fits = false
-				break
-			}
-			if !absent {
-				why = append(why, evidence)
-			}
-		}
-		if !fits {
-			continue
-		}
-		h := fnv.New32a()
-		h.Write([]byte(v.ID + " " + sc.Name))
-		held := int(h.Sum32()%100) >= sc.Share
-		logFailure(s.record(Event{T: e.T, Type: "scenario", Visitor: v.ID, IP: e.IP, Scenario: sc.Name, Held: held, Reason: strings.Join(why, ", ")}))
 		return
 	}
+	have := s.signals(v)
+	var fit *Scenario
+	var reason string
+	var least uint32
+	for _, sc := range s.Scenarios {
+		if !sc.Enabled || sc.opening() {
+			continue
+		}
+		why, ok := sc.fits(have)
+		if draw := lot(v.ID, "draw "+sc.Name); ok && (fit == nil || draw < least) {
+			fit, reason, least = sc, why, draw
+		}
+	}
+	if fit != nil {
+		held := int(lot(v.ID, fit.Name)%100) >= fit.Share
+		logFailure(s.record(Event{T: e.T, Type: "scenario", Visitor: v.ID, IP: e.IP, Scenario: fit.Name, Held: held, Reason: reason}))
+	}
+}
+
+// fits reports whether the signals are what the scenario waits for, and why.
+func (sc *Scenario) fits(have map[string]string) (string, bool) {
+	var why []string
+	for _, name := range sc.When {
+		want, absent := strings.CutPrefix(name, "!")
+		evidence, there := have[want]
+		if there == absent {
+			return "", false
+		}
+		if !absent {
+			why = append(why, evidence)
+		}
+	}
+	return strings.Join(why, ", "), true
+}
+
+// lot is a number for a visitor that is random, but always the same.
+func lot(visitor, purpose string) uint32 {
+	h := sha256.Sum256([]byte(visitor + " " + purpose))
+	return binary.BigEndian.Uint32(h[:])
+}
+
+// atFirst is the signal of a scenario that sets the first impression.
+const atFirst = "first"
+
+func (sc *Scenario) opening() bool { return slices.Contains(sc.When, atFirst) }
+
+// open draws the first impression for a new visitor, or "" for the usual one. The rest
+// of the shares is the comparison. Somebody at a known address keeps what is shown there.
+func (s *Store) open(e Event) string {
+	if v := s.visitors[s.byIP[ipKey(e.IP)]]; v != nil {
+		return v.Opening
+	}
+	n := int(lot(e.Visitor, atFirst) % 100)
+	for _, sc := range s.Scenarios {
+		if sc.Enabled && sc.opening() {
+			if n -= sc.Share; n < 0 {
+				return sc.Name
+			}
+		}
+	}
+	return ""
 }
 
 // scene is the scenario that a visitor is in, or nil. The caller holds the lock.
@@ -406,7 +521,12 @@ func (s *Store) scene(v *visitor) *Scenario {
 	if v == nil || v.Scenario == "" || v.Held {
 		return nil
 	}
-	i := slices.IndexFunc(s.Scenarios, func(sc *Scenario) bool { return sc.Name == v.Scenario && sc.Enabled })
+	return s.loaded(v.Scenario)
+}
+
+// loaded is an enabled scenario, or nil.
+func (s *Store) loaded(name string) *Scenario {
+	i := slices.IndexFunc(s.Scenarios, func(sc *Scenario) bool { return sc.Name == name && sc.Enabled })
 	if i < 0 {
 		return nil
 	}
@@ -459,6 +579,20 @@ func (s *Server) scenePage(ip, page, base string) (string, bool) {
 	return st.fill(text, v, base, time.Now().UTC()), true
 }
 
+// open puts the first impression in place of the usual one.
+func (sc *Scenario) open(page, body string) string {
+	if text, ok := sc.page[page]; ok {
+		return text
+	}
+	if text, ok := sc.page["intro"]; ok && page == "/recovery/handbook" {
+		title, rest, _ := strings.Cut(body, "\n\n")
+		if _, api, ok := strings.Cut(rest, "\nAPI\n"); ok {
+			return title + "\n\n" + text + "\nAPI\n" + api
+		}
+	}
+	return body
+}
+
 // withScene adds the lines of a scenario to a page. A visitor that read the page
 // before its scenario began never sees them, because pages do not change like that.
 func (s *Server) withScene(ip, page, base, body string) string {
@@ -466,6 +600,11 @@ func (s *Server) withScene(ip, page, base, body string) string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	v := st.visitors[st.byIP[ipKey(ip)]]
+	if v != nil && v.Opening != "" {
+		if sc := st.loaded(v.Opening); sc != nil {
+			body = st.fill(sc.open(page, body), v, base, time.Now().UTC())
+		}
+	}
 	sc := st.scene(v)
 	if sc == nil || len(v.pages) >= maxPagesKept || slices.Contains(v.pages, pageID(page)) {
 		return body

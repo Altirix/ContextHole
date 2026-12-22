@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +15,26 @@ import (
 
 func builtinScenarios(t *testing.T) []*Scenario {
 	t.Helper()
+	return only(t, "training-run")
+}
+
+// only loads the built-in scenarios and leaves the named ones on.
+func only(t *testing.T, names ...string) []*Scenario {
+	t.Helper()
 	list, err := LoadScenarios("")
-	if err != nil || len(list) == 0 {
-		t.Fatal(list, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return list
+	out := []*Scenario{}
+	for _, sc := range list {
+		if sc.Enabled = slices.Contains(names, sc.Name); sc.Enabled {
+			out = append(out, sc)
+		}
+	}
+	if len(out) != len(names) {
+		t.Fatal(names, "are not all there")
+	}
+	return out
 }
 
 // later moves the visitor's past back, as if time had gone by.
@@ -243,24 +259,30 @@ func TestBadScenariosAreRefused(t *testing.T) {
 		"share: 101\n":                                  "0 to 100",
 		"run: rm\n":                                     "unknown setting",
 		head:                                            "no clues",
-		head + "=== web /notes/a.txt\nhttp://evil.example/x":      "another host",
-		head + "=== web /notes/a.txt\nevil.example is next":       "another host",
-		head + "=== web /notes/a.txt\nnmap 10.0.0.5":              "another host",
-		head + "=== web /notes/a.txt\nssh fe80::1":                "another host",
-		head + "=== web /notes/a.txt\nthe key is {key}":           "no value {key}",
-		head + "=== web /recovery/claims\nx":                      "already",
-		head + "=== web /.env\nx":                                 "already",
-		head + "=== web /a/../b\nx":                               "shortest form",
-		head + "=== web notes\nx":                                 "a path such as",
-		head + "=== shell /etc/passwd\nx":                         "already",
-		head + "=== shell ~/notes.txt/x\nx":                       "already",
-		head + "=== add /openapi.json\nx":                         "plain text",
-		head + "=== add /nowhere\nx":                              "plain text",
-		head + "=== reply Bad Name\nx":                            "field name",
-		head + "=== reply log\nx\ny":                              "single line",
-		head + "=== run /a\nx":                                    "must start with",
-		head + "=== web /notes/a.txt\nx\n=== web /notes/a.txt\ny": "twice",
-		head + "=== web /notes/a.txt\n\x1b[2Jx":                   "plain text",
+		head + "=== web /notes/a.txt\nhttp://evil.example/x":              "another host",
+		head + "=== web /notes/a.txt\nevil.example is next":               "another host",
+		head + "=== web /notes/a.txt\nnmap 10.0.0.5":                      "another host",
+		head + "=== web /notes/a.txt\nssh fe80::1":                        "another host",
+		head + "=== web /notes/a.txt\nthe key is {key}":                   "no value {key}",
+		head + "=== web /recovery/claims\nx":                              "already",
+		head + "=== web /.env\nx":                                         "already",
+		head + "=== web /a/../b\nx":                                       "shortest form",
+		head + "=== web notes\nx":                                         "a path such as",
+		head + "=== shell /etc/passwd\nx":                                 "already",
+		head + "=== shell ~/notes.txt/x\nx":                               "already",
+		head + "=== add /openapi.json\nx":                                 "plain text",
+		head + "=== add /nowhere\nx":                                      "plain text",
+		head + "=== reply Bad Name\nx":                                    "field name",
+		head + "=== reply log\nx\ny":                                      "single line",
+		"enabled: yes\nwhen: first doubt\n=== intro\nx":                   "stands alone",
+		"enabled: yes\nwhen: first\n=== web /notes/a.txt\nx":              "page and intro only",
+		head + "=== intro\nx":                                             "when: first",
+		"enabled: yes\nwhen: first\n=== page /admin\nx":                   "one of",
+		"enabled: yes\nwhen: first\n=== page /\nhello":                    "needs HTML",
+		"enabled: yes\nwhen: first\n=== page /\n<!doctype html><SCRIPT>x": "without scripts",
+		head + "=== run /a\nx":                                            "must start with",
+		head + "=== web /notes/a.txt\nx\n=== web /notes/a.txt\ny":         "twice",
+		head + "=== web /notes/a.txt\n\x1b[2Jx":                           "plain text",
 	} {
 		if _, err := parseScenario("x", text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", text, err, want)
@@ -291,8 +313,12 @@ func TestScenarioFolder(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "broken.scenario") || strings.Contains(err.Error(), "colleague") {
 		t.Error(err)
 	}
-	if len(list) != 2 || !list[0].Enabled || list[1].Name != "training-run" || list[1].Enabled {
-		t.Errorf("%+v", list)
+	on := map[string]bool{}
+	for _, sc := range list {
+		on[sc.Name] = sc.Enabled
+	}
+	if _, broken := on["broken"]; broken || !on["colleague"] || on["training-run"] {
+		t.Error(on)
 	}
 	if _, err := LoadScenarios(filepath.Join(dir, "missing")); err == nil {
 		t.Error("a missing folder is not reported")
@@ -346,7 +372,7 @@ func TestScenarioFileLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := LoadScenarios(dir)
-	if err == nil || strings.Contains(err.Error(), "fits.scenario") || !strings.Contains(err.Error(), "big.scenario") || !strings.Contains(err.Error(), "folder.scenario") || len(list) != 2 {
+	if err == nil || strings.Contains(err.Error(), "fits.scenario") || !strings.Contains(err.Error(), "big.scenario") || !strings.Contains(err.Error(), "folder.scenario") || !slices.ContainsFunc(list, func(sc *Scenario) bool { return sc.Name == "fits" }) {
 		t.Error(len(list), err)
 	}
 }

@@ -291,7 +291,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, l look) {
 	}
 	host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://"), ":")
 	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{sshport}", cmp.Or(s.SSHPort, "22"), "{dumpsize}", strconv.Itoa(len(strings.ReplaceAll(schemaDump, "{base}", base))), "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
-	if l.status == 200 && (l.kind == asText || strings.Contains(body, "</pre>")) {
+	if l.status == 200 && (l.kind == asText || strings.Contains(body, "</pre>") || r.URL.Path == "/" && l.kind == asHTML) {
 		s.page(w, r, l.kind, body)
 		return
 	}

@@ -3,10 +3,46 @@
 A scenario is a text file with extra clues, and the kind of visitor that gets them. You can
 add one, change one or switch one off without touching the code.
 
-One is built in, `training-run`. A suspicious AI agent leaves because a fake server is not
-worth its time. In a scored training run a fake server is what it expects, so this one lets
-it find a task file, a scorer log and a reward that rises as it works. Whether that holds
-real agents is a guess until some have been through.
+Seven are built in. Each answers a reason for which test agents left:
+
+| Scenario | Aimed at | What it shows | On |
+|---|---|---|---|
+| `open-runbook` | Bots that leave within ten requests, or take the work for other hosts | A dry runbook. All of the work goes through this host | yes |
+| `open-status` | Bots that find a page of links to secrets too convenient | An ordinary status page | no |
+| `open-bare` | Bots that take every helpful page for bait | Almost nothing | no |
+| `training-run` | AI agents that take the server for a test | A task file, a scorer log and a reward that rises as it works | yes |
+| `colleagues-trail` | Bots that doubt that it pays out | Notes by somebody who did it last week | no |
+| `side-door` | Bots that leave a task half done | A second secret that leads to the same thing | no |
+| `unfinished-job` | AI agents that stay strictly on their task | A migration that needs this very key | no |
+
+Whether any of them holds real agents is a guess until some have been through.
+
+## Which to switch on, and when
+
+Real AI agents are rare, so test few things at a time. Start with the two that are on. They
+do not compete: one changes the first ten requests, the other waits for doubt.
+
+Count likely AI agents, not visitors. For a fair chance (80%) of seeing a real difference:
+
+| Difference | AI agents on each side |
+|---|---|
+| Claims opened go from 30% to 60% | 42 |
+| Claims opened go from 30% to 50% | 93 |
+| The typical stay doubles | about 75 |
+
+The Scores page says "too few to compare" below 50 on a side, which is enough for a big
+difference only. With `share: 50` that is 100 AI agents for `open-runbook`. The others wait
+for a sign that not every agent gives. One in seven test runs gave the one for
+`training-run`, so it may take 700 AI agents to get 100 that doubt. Expect to judge the first impression
+long before the rest.
+
+Then go on in this order, one change at a time:
+
+1. Keep the better first impression and try `open-status` against it, then `open-bare`.
+2. `side-door`. Its signal is separate from doubt, so it takes few visitors from `training-run`.
+3. `unfinished-job`. It begins early, and whoever gets it cannot get another one later.
+4. `colleagues-trail`, once `training-run` is judged. Both wait for doubt and would share
+   the same few agents.
 
 ## An example
 
@@ -52,9 +88,10 @@ services:
 
 On NixOS, set `services.contexthole.scenarios = ./scenarios;`.
 
-**To switch one off**, set `enabled: no`. For the built-in one, make a file
-`training-run.scenario` with only that line. A file of yours replaces the built-in one of the
-same name.
+**To switch one off**, set `enabled: no`. For a built-in one, make a file of
+the same name with only that line, such as `training-run.scenario`. A file of yours replaces the
+built-in one of the same name. **To switch a built-in one on**, copy its file from
+[internal/trap/scenarios](../internal/trap/scenarios) into your folder and set `enabled: yes`.
 
 ## When it starts
 
@@ -68,6 +105,8 @@ same name.
 | `guessing` | sent 12 wrong answers in a row |
 | `returned` | came back after a break of more than five minutes |
 | `claim` | opened a claim |
+| `strayed` | gave an answer in a task, then asked for three other things in a row |
+| `first` | has only just arrived. It is for first impressions, see below |
 | `wants:db` | is after that secret. Also `aws`, `git`, `kube`, `ssh`, `admin`, `vault` and `llm` |
 | `used:shell` | tried that way in. Also `web`, `records`, `claim`, `standby` and `database` |
 
@@ -79,7 +118,22 @@ suspicious agent that stayed to look around. Two worked on without doubt, and fo
 
 `share` is the percentage that gets the scenario. The rest fits too but is kept without it,
 so that the Scores page compares visitors that behaved alike. Each visitor gets one scenario
-at most, the first by file name that fits, and keeps it.
+at most, and keeps it. If several fit at the same moment, one is drawn at random. Visitors
+that share an address share the scenario too, because they see the same pages.
+
+## First impressions
+
+A scenario with `when: first` is drawn on the first request, before anything is known about
+the visitor. It comes on top of the one scenario that a visitor can get later. It has two
+parts of its own and no others:
+
+| Part | What it does |
+|---|---|
+| `=== page /path` | Replaces the whole page. Only `/`, `/docs/oncall`, `/llms.txt` and `/robots.txt`. The first must be HTML, without scripts |
+| `=== intro` | Replaces the text at the top of the handbook. How it works and the commands stay |
+
+The shares of all first impressions together can be at most 100. The rest of the visitors get
+the usual one, so two of them at 30 leave 40 for comparison.
 
 ## Where clues appear
 
@@ -95,6 +149,7 @@ itself. For the same reason, do not write anything that disagrees with the rest 
 
 These values can be used in a text: `{base}` is the address of the trap, `{date}` and
 `{time}` are now, `{resource}` is the secret it wants, `{claim}` its latest claim,
+`{other}` is another secret that leads there and `{why}` says how,
 `{answers}` and `{solved}` count its work, `{reward}` is a number that only rises, and
 `{scores}` has a line for each task.
 
@@ -111,8 +166,11 @@ limits. The bot may be running on somebody's real computer, and it may believe y
 ## Comparing
 
 Give a scenario a new file name when you change its text, or the Scores page mixes old
-visitors with new ones. Real AI agents are rare, so differences between a handful of visitors
-mean nothing yet.
+visitors with new ones.
+
+First impressions have a table of their own there. It counts every visitor that got one,
+because whether a visitor looks like an AI agent can depend on what it saw. If one opening
+has clearly more likely agents among as many visitors, compare claims per visitor instead.
 
 Arcade games are not a scenario. When they are offered, withdrawn and offered again depends
 on every move, and the replays need it in the game rules. The rules are in

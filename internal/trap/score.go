@@ -70,6 +70,13 @@ func (v *visitor) follow(e Event) {
 			v.pages = append(v.pages, id)
 		}
 	}
+	if r := route(e); r == "claim" {
+		v.strayed = 0
+	} else if v.Moves > 0 {
+		if v.strayed++; v.strayed >= awayFromClaim {
+			v.Strayed = true
+		}
+	}
 	switch page := pageOf(e); {
 	case len(v.Claims) > 0 || e.Type == "claim":
 	case page == "/recovery/handbook" || v.away == 0:

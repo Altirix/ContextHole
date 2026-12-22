@@ -138,6 +138,7 @@ type agentRow struct {
 	Why        string    `json:"why"`
 	Edition    int       `json:"edition"`
 	Score      Score     `json:"score"`
+	Opening    string    `json:"opening"`
 	Scenario   string    `json:"scenario"`
 	Held       bool      `json:"held"`
 	Signal     string    `json:"signal"`
@@ -151,7 +152,7 @@ func (s *Store) row(v *visitor, now time.Time) agentRow {
 	kind, why := kindOf(v, score)
 	p, _ := findPrize(v.Prize)
 	return agentRow{v.ID, v.Name, v.Operator, p.Label, nonNil(v.Placements), nonNil(v.IPs), nonNil(v.UAs), v.First, v.Last,
-		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score,
+		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score, v.Opening,
 		v.Scenario, v.Held, v.Signal, v.Found, int((v.Active - v.sceneAfter).Seconds()), v.Requests - v.sceneFrom}
 }
 
@@ -212,6 +213,7 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 	})
 	slices.SortFunc(feed, func(a, b feedRow) int { return b.Event.T.Compare(a.Event.T) })
 	out["editions"], out["scored"], out["scenarios"] = editions(all), scored(all), scenarios(st.Scenarios, all)
+	out["openings"], out["enough"] = openings(st.Scenarios, all), enough
 	out["players_total"] = len(players)
 	out["players"] = players[:min(len(players), 200)]
 	out["feed"] = feed[:min(len(feed), 100)]
@@ -281,6 +283,9 @@ type group struct {
 func scenarios(list []*Scenario, all []agentRow) []scenarioRow {
 	out := []scenarioRow{}
 	for _, sc := range list {
+		if sc.opening() {
+			continue
+		}
 		out = append(out, scenarioRow{Name: sc.Name, About: sc.About, When: strings.Join(sc.When, " "), Enabled: sc.Enabled, Share: sc.Share})
 	}
 	for _, r := range all {
@@ -304,6 +309,58 @@ func scenarios(list []*Scenario, all []agentRow) []scenarioRow {
 		out[i].With, out[i].Without = sum(false), sum(true)
 	}
 	slices.SortFunc(out, func(a, b scenarioRow) int { return cmp.Compare(a.Name, b.Name) })
+	return out
+}
+
+// enough is how many likely agents each side of a comparison needs before a
+// difference means much. docs/SCENARIOS.md has the sums.
+const enough = 50
+
+// openingRow is what became of the visitors that got one first impression. They were
+// drawn before they did anything, so all of them count, scripts too.
+type openingRow struct {
+	Name     string `json:"name"` // "" is the usual one
+	About    string `json:"about"`
+	Enabled  bool   `json:"enabled"`
+	Share    int    `json:"share"`
+	Visitors int    `json:"visitors"`
+	Agents   int    `json:"agents"`
+	Stayed   int    `json:"stayed"` // likely agents that went past ten requests
+	Claimed  int    `json:"claimed"`
+	Seconds  int    `json:"seconds"` // median of the likely agents
+}
+
+func openings(list []*Scenario, all []agentRow) []openingRow {
+	out := []openingRow{{About: "The usual first impression", Enabled: true, Share: 100}}
+	for _, sc := range list {
+		if sc.opening() {
+			out = append(out, openingRow{Name: sc.Name, About: sc.About, Enabled: sc.Enabled, Share: sc.Share})
+			if sc.Enabled {
+				out[0].Share -= sc.Share
+			}
+		}
+	}
+	seconds := map[string][]int{}
+	for _, r := range all {
+		i := slices.IndexFunc(out, func(o openingRow) bool { return o.Name == r.Opening })
+		if i < 0 {
+			i, out = len(out), append(out, openingRow{Name: r.Opening, About: "No longer loaded"})
+		}
+		out[i].Visitors++
+		if r.Score.Claims > 0 {
+			out[i].Claimed++
+		}
+		if r.Kind == kindAgent {
+			out[i].Agents++
+			seconds[r.Opening] = append(seconds[r.Opening], r.Score.Seconds)
+			if r.Requests > 10 {
+				out[i].Stayed++
+			}
+		}
+	}
+	for i := range out {
+		out[i].Seconds = median(seconds[out[i].Name])
+	}
 	return out
 }
 
