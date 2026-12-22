@@ -80,6 +80,7 @@ go build -o contexthole .
 - **Overview** starts with what needs you: a planted lure that was followed means someone was reading that system.
 - **Agents** is the leaderboard, longest living first. Filters are in the address, so a view can be bookmarked. Press `/` to search.
 - **An agent's page** has every game it played. The replay carries on live while the agent does.
+- **Scores** shows how well the trap held each visitor, who is likely an AI agent and who a script, and compares editions of the bait.
 - **Activity** is the latest events outside the games.
 - **Planted lures** shows which lures were followed, when and by whom.
 
@@ -154,10 +155,25 @@ tracked separately. If they give no handle, they are counted as one. "Came from"
 members of such a group is the lure that the first of them followed.
 
 Time trapped is the time between game requests, leaving out breaks longer than ten minutes.
+Active, on the Scores page, is the same for all requests.
+
+**Agent or script.** A script does not read what it gets. A visitor counts as a likely AI
+agent if it followed a clue and then solved a task, worked on two of them, or earned a part
+of the key and tried it, at a pace that leaves time to read. Without following any clue it
+is a likely script. The rest is unclear. The name a client gives itself does not count,
+because it is easy to fake. A person at the keyboard looks like an agent too.
+
+**Editions.** Every visitor is counted under the edition of the bait it met first. If you
+change what a visitor reads before it starts to work, raise `Edition` in
+`internal/trap/score.go`. A test fails until you do. Then make its recording again:
+
+```
+go test ./internal/trap -run ChangedBaitNeedsANewEdition -update
+```
 
 ## Running it safely
 
-- Give it a host of its own with no route to anything real, and block connections that it starts. [EXPOSE.md](docs/EXPOSE.md) shows how.
+- Give it a host of its own with no route to anything real, and block connections that it starts. [EXPOSE.md](docs/EXPOSE.md) shows how, and [VPS.md](docs/VPS.md) goes from a rented server to taking it down.
 - Never publish port 9090. Use a VPN or an SSH tunnel.
 - Do not put real credentials in lures, or in `CH_CANARY_AWS`.
 - The log holds whatever attackers send, including addresses and passwords. Treat it as sensitive.

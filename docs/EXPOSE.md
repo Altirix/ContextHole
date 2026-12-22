@@ -1,6 +1,7 @@
 # Putting the trap on the internet
 
-Assume that the host will be attacked all day, because that is its job.
+Assume that the host will be attacked all day, because that is its job. [VPS.md](VPS.md) is the
+short way on a rented server, from the first sign-in to taking it down.
 
 ## Where to run it
 
@@ -94,6 +95,7 @@ services:
       - "443:443"
       - "22:22"
       - "23:23"
+      - "5432:5432"
 ```
 
 And this in `.env`:

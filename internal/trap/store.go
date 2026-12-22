@@ -65,7 +65,8 @@ type Event struct {
 	Operator  string    `json:"operator,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
 	Key       string    `json:"key,omitempty"`
-	Grant     string    `json:"grant,omitempty"` // what was paid out: database, handover, standby or canary
+	Grant     string    `json:"grant,omitempty"`   // what was paid out: database, handover, standby or canary
+	Edition   int       `json:"edition,omitempty"` // of the bait, on a visitor's first event
 }
 
 // track points at the logged moves of one cabinet. The moves themselves stay on
@@ -110,6 +111,13 @@ type visitor struct {
 	Unseals     int
 	Grants      []string
 	Recent      []Event
+	Edition     int           // of the bait it met first
+	Active      time.Duration // time between its requests, without long breaks
+	Routes      []string      // ways in that it tried, in order
+	Switches    int           // times it went from one to another
+	route       string        // the one it is on
+	Clues       int           // requests that only make sense after reading an answer
+	LastAct     string
 }
 
 // Store is the event log and everything derived from it.
@@ -180,6 +188,9 @@ func (s *Store) Close() error { return s.log.Close() }
 
 // record logs and applies an event. The caller holds the lock.
 func (s *Store) record(e Event) error {
+	if s.visitors[e.Visitor] == nil {
+		e.Edition = Edition
+	}
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -283,9 +294,10 @@ func (s *Store) apply(e Event, at int64) {
 	v := s.visitors[e.Visitor]
 	if v == nil {
 		s.evict()
-		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T}
+		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition}
 		s.visitors[e.Visitor] = v
 	}
+	v.follow(e)
 	v.Last = e.T
 	v.Requests++
 	v.IPs = addCapped(v.IPs, e.IP)

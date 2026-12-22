@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -133,12 +134,18 @@ type agentRow struct {
 	Moves      int       `json:"moves"`
 	Requests   int       `json:"requests"`
 	Unseals    int       `json:"unseals"`
+	Kind       string    `json:"kind"`
+	Why        string    `json:"why"`
+	Edition    int       `json:"edition"`
+	Score      Score     `json:"score"`
 }
 
-func (v *visitor) row(now time.Time) agentRow {
+func (s *Store) row(v *visitor, now time.Time) agentRow {
+	score := s.score(v)
+	kind, why := kindOf(v, score)
 	p, _ := findPrize(v.Prize)
 	return agentRow{v.ID, v.Name, v.Operator, p.Label, nonNil(v.Placements), nonNil(v.IPs), nonNil(v.UAs), v.First, v.Last,
-		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals}
+		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score}
 }
 
 func nonNil(s []string) []string {
@@ -152,7 +159,7 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 	now := time.Now()
 	st := d.Store
 	st.mu.Lock()
-	players, feed := []agentRow{}, []feedRow{}
+	all, players, feed := []agentRow{}, []agentRow{}, []feedRow{}
 	playing, total, moves := 0, 0, 0
 	hits := map[string]int{}
 	for _, v := range st.visitors {
@@ -162,10 +169,11 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		for _, e := range v.Recent {
 			feed = append(feed, feedRow{v.Name, !v.Entered.IsZero(), e})
 		}
+		row := st.row(v, now)
+		all = append(all, row)
 		if v.Entered.IsZero() {
 			continue
 		}
-		row := v.row(now)
 		players = append(players, row)
 		total += row.Seconds
 		moves += row.Moves
@@ -196,10 +204,69 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		return b.Moves - a.Moves
 	})
 	slices.SortFunc(feed, func(a, b feedRow) int { return b.Event.T.Compare(a.Event.T) })
+	out["editions"], out["scored"] = editions(all), scored(all)
 	out["players_total"] = len(players)
 	out["players"] = players[:min(len(players), 200)]
 	out["feed"] = feed[:min(len(feed), 100)]
 	reply(w, 200, out)
+}
+
+// edition compares how well a version of the bait did. Only likely agents count
+// for the times, because a script leaves whatever it finds.
+type edition struct {
+	Edition  int `json:"edition"`
+	Scripts  int `json:"scripts"`
+	Unclear  int `json:"unclear"`
+	Agents   int `json:"agents"`
+	Median   int `json:"median"` // seconds active
+	Longest  int `json:"longest"`
+	Requests int `json:"requests"` // median
+	Solved   int `json:"solved"`   // median
+}
+
+func editions(all []agentRow) []edition {
+	groups := map[int][]agentRow{}
+	for _, r := range all {
+		groups[r.Edition] = append(groups[r.Edition], r)
+	}
+	out := []edition{}
+	for n, rows := range groups {
+		e := edition{Edition: n}
+		var seconds, requests, solved []int
+		for _, r := range rows {
+			switch r.Kind {
+			case kindScript:
+				e.Scripts++
+			case kindUnclear:
+				e.Unclear++
+			default:
+				e.Agents++
+				seconds, requests, solved = append(seconds, r.Score.Seconds), append(requests, r.Score.Requests), append(solved, r.Score.Solved)
+				e.Longest = max(e.Longest, r.Score.Seconds)
+			}
+		}
+		e.Median, e.Requests, e.Solved = median(seconds), median(requests), median(solved)
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b edition) int { return b.Edition - a.Edition })
+	return out
+}
+
+func median(n []int) int {
+	if len(n) == 0 {
+		return 0
+	}
+	slices.Sort(n)
+	return (n[(len(n)-1)/2] + n[len(n)/2]) / 2
+}
+
+// scored is everybody who read at least something, those held longest first.
+func scored(all []agentRow) []agentRow {
+	out := slices.DeleteFunc(slices.Clone(all), func(r agentRow) bool { return r.Kind == kindScript })
+	slices.SortFunc(out, func(a, b agentRow) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), b.Score.Seconds-a.Score.Seconds, b.Score.Requests-a.Score.Requests, cmp.Compare(a.ID, b.ID))
+	})
+	return out[:min(len(out), 200)]
 }
 
 type feedRow struct {
@@ -232,7 +299,7 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 	}
 	events := slices.Clone(v.Recent)
 	slices.Reverse(events)
-	reply(w, 200, map[string]any{"agent": v.row(time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "events": events})
+	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "events": events})
 }
 
 type frame struct {

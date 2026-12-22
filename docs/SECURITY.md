@@ -10,7 +10,8 @@ visitor, and makes no connection to an address a visitor gives. The fake shell i
 Go functions over text in memory. Its `curl` calls the trap's own handler inside the
 process and answers "timed out" or "could not resolve" for everything else. SSH tunnels,
 reverse tunnels and file transfer are refused. Tests check all of this, and the shell is
-fuzzed.
+fuzzed. Search patterns from a visitor are compiled, but by an engine that runs in linear
+time, and only up to 512 characters.
 
 ## Found and fixed
 

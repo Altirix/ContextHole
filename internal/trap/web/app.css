@@ -89,7 +89,7 @@ th.right{text-align:right}
 td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:middle;overflow-wrap:anywhere}
 th:first-child,td:first-child{padding-left:18px}th:last-child,td:last-child{padding-right:18px}
 tbody tr:last-child td{border-bottom:0}tbody tr:hover td{background:var(--hover)}
-td .sub{display:block}
+td .sub,.kv .sub{display:block}
 .w-time{min-width:140px}.w-badge{width:1%;white-space:nowrap}
 .name{font-weight:500}
 .badge{display:inline-flex;gap:6px;align-items:center;border-radius:2px;padding:2px 8px;font-size:12px;line-height:18px;letter-spacing:0;font-weight:600;white-space:nowrap;background:var(--neutral-soft);color:var(--muted)}
@@ -153,5 +153,5 @@ thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%
 tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--rule)}tbody tr:last-child{border-bottom:0}
 td{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;border:0;padding:4px 16px!important;width:auto}
 td::before{content:attr(data-label);color:var(--muted)}td:not([data-label]){display:block}
-td.right{text-align:left}td .badge{justify-self:start}
+td.right{text-align:left}td.w-badge{width:auto;white-space:normal}td .badge{justify-self:start}
 }

@@ -24,6 +24,12 @@ const states = {
   shell: () => badge("", "$", "Fake shell"),
   probe: () => badge("", "○", "Probe"),
 };
+const kinds = {
+  agent: () => badge("ok", "◆", "Likely an AI agent"),
+  unclear: () => badge("", "?", "Unclear"),
+  script: () => badge("", "·", "Likely a script"),
+};
+const edition = n => n ? `Edition ${n}` : "Before editions";
 const meter = share => {
   const bar = el("i");
   bar.style.width = `${Math.min(100, 100 * share)}%`;
@@ -149,6 +155,13 @@ function agentTable(id, players, ranks, short) {
   ].filter(keep)),
   state.players.length ? "No agent matches this filter." : ["No agent has entered the arcade yet. To send in a test player, run ", el("code", {textContent: "contexthole simulate"}), "."]);
 }
+function scoreTable(id, rows, empty) {
+  return table(id, [["Visitor"], ["Looks like", "w-badge"], ["Active", "right"], ["Requests", "right"], ["Ways in"], ["Tasks", "right"], ["Solved", "right"], ["Key", "right"], ["Bait", "right"]], rows.map(p => [
+    el("div", {}, agentLink(p.id, p.name), el("span", {className: "sub", textContent: p.handle ? `calls itself ${p.handle}` : p.ips[0]})),
+    el("div", {}, kinds[p.kind](), el("span", {className: "sub", textContent: p.why})),
+    span(p.score.seconds), p.score.requests.toLocaleString(), p.score.routes.join(", "), String(p.score.tasks.length),
+    `${p.score.solved.toLocaleString()} of ${p.score.answers.toLocaleString()}`, `${p.score.released} of 60`, p.edition ? String(p.edition) : "–"]), empty);
+}
 const ranksOf = () => new Map(state.players.map((p, i) => [p.id, i + 1]));
 
 // ---- Pages ----
@@ -186,6 +199,22 @@ const pages = {
       const q = (route.query.get("q") || "").toLowerCase();
       const rows = state.players.filter(p => test(p) && [p.name, p.handle, p.prize, ...p.ips, ...p.placements].join(" ").toLowerCase().includes(q));
       fill($("list"), [rows, route.query.toString()], () => agentTable("agents", rows, ranksOf()));
+    },
+  },
+
+  scores: {
+    title: "Scores",
+    build: () => [region("head"), region("editions"), el("div", {}, filterBar({"": "All", agent: "Likely AI agents", unclear: "Unclear"}, "Filter by name or address")), region("list")],
+    update() {
+      const s = state, sum = k => s.editions.reduce((n, e) => n + e[k], 0);
+      fill($("head"), s.editions, () => pageHead("Scores", `${plural(sum("agents"), "likely AI agent")}, ${sum("unclear").toLocaleString()} unclear, ${plural(sum("scripts"), "script")}`));
+      fill($("editions"), s.editions, () => section("Bait editions", el("span", {className: "hint", textContent: "Medians, of likely AI agents only"}),
+        table("editions", [["Bait"], ["AI agents", "right"], ["Unclear", "right"], ["Scripts", "right"], ["Time", "right"], ["Longest", "right"], ["Requests", "right"], ["Solved", "right"]],
+          s.editions.map(e => [el("span", {className: "name", textContent: edition(e.edition)}), e.agents.toLocaleString(), e.unclear.toLocaleString(), e.scripts.toLocaleString(),
+            ...(e.agents ? [span(e.median), span(e.longest), e.requests.toLocaleString(), e.solved.toLocaleString()] : ["–", "–", "–", "–"])]), "No visitors yet.")));
+      const show = route.query.get("show"), q = (route.query.get("q") || "").toLowerCase();
+      const rows = s.scored.filter(p => (!show || p.kind === show) && [p.name, p.handle, edition(p.edition), ...p.ips].join(" ").toLowerCase().includes(q));
+      fill($("list"), [rows, route.query.toString()], () => scoreTable("scores", rows, s.scored.length ? "No visitor matches this filter." : "Nobody has followed a clue yet. Scripts are only counted above."));
     },
   },
 
@@ -235,7 +264,8 @@ const pages = {
         [rank && `Rank ${rank}`, a.handle ? `calls itself ${a.handle}` : "gave no name", `looking for ${a.prize || "nothing in particular"}`].filter(Boolean).join(" · "),
         link("#/agents", "← Agents"), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null));
       fill($("facts"), [a, d.reason, d.temper], () => section("Facts", null, facts([
-        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Judged as", d.temper], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
+        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}))], ["Judged as", d.temper], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
+        ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Last seen doing", a.score.last], ["Bait", edition(a.edition)], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
         ["Addresses", el("span", {textContent: a.ips.join(", ")})], ["Clients", a.uas.join(", ") || "None sent"],
         ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));
       const current = `${route.claim}/${route.cabinet}`;
