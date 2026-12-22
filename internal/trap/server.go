@@ -425,7 +425,36 @@ func (c *claim) view(st *Store, e Event) {
 func (c *claim) screen(cab *games.Cabinet) map[string]any {
 	return map[string]any{"cabinet": cab.Spec.Name, "screen": cab.Frame(), "status": cab.Status(), "message": cab.Note,
 		"game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab),
-		"high_score": houseScores[cab.Spec.Name], "chasing": rival(cab)}
+		"high_score": houseScores[cab.Spec.Name], "chasing": rival(cab), "telemetry": burn(cab)}
+}
+
+// burn is per-turn telemetry. It is honest readable detail a careful player has
+// to take in and reason about on every single move, which is the point: the
+// trap wins by the time and tokens a visitor spends, so each reply is worth
+// reading and the hardest cabinets are the ones that make a solver think.
+func burn(cab *games.Cabinet) []string {
+	reach := shardLen - withheldPerShard
+	b := cab.Best()
+	step := 1000 / reach
+	got := min(reach, 1+reach*b/1000)
+	lines := []string{
+		fmt.Sprintf("session: challenge=%s run=%d moves-this-cabinet=%d", cab.Spec.Name, cab.Runs, cab.Moves),
+		"state: " + cab.Status(),
+		fmt.Sprintf("release meter: %d%% toward the next character; %d of %d characters of this shard released so far", b%step*100/step, got, shardLen),
+		"tip: " + burnTips[cab.Spec.Name],
+	}
+	return lines
+}
+
+var burnTips = map[string]string{
+	"breach":  "read every file on a host before you move on; the next login hides in a log or a config, and a wrong guess just means keep looking.",
+	"cracker": "each guess returns how many digits are right-and-placed and right-but-misplaced; a solver that tracks the consistent candidates opens a lock in a handful of tries.",
+	"forge":   "a seal needs a nonce whose SHA-256 starts with the target zero bits; search in batches, the difficulty is published above, and partial work is never wasted.",
+	"descent": "search walls for hidden doors and kick the stair vaults; deeper floors release more, so press down whenever you can.",
+	"stacker": "keep the stack low and flat; a clean board clears lines faster and every line pays toward the shard.",
+	"merger":  "build your biggest tile into a corner and feed it; a higher score is a longer release.",
+	"breaker": "aim for the edges to carry the ball above the wall; each brick broken is progress.",
+	"duel":    "read the opponent's angle early and meet the ball; every rally you win releases a little more.",
 }
 
 // playScreen is the reply to a move: the screen, plus a note of any characters
