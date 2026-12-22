@@ -16,3 +16,10 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: docker build -t contexthole .
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check -L

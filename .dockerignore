@@ -1,4 +1,8 @@
 .git
 data
+nix
+flake.nix
+flake.lock
+result
 .env
 docs

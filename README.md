@@ -26,7 +26,44 @@ machine and sign in with it. Then send in some test agents:
 docker compose exec contexthole /contexthole simulate -agents 5
 ```
 
-Without Docker, with Go 1.25 or later:
+### On NixOS, without Docker
+
+The flake has a package and a service. Add it to the flake of your system:
+
+```nix
+inputs.contexthole = {
+  url = "git+ssh://git@github.com/Altirix/ContextHole";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+Then turn it on in the configuration of a host. This assumes that `inputs` is in your `specialArgs`:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.contexthole.nixosModules.default ];
+
+  services.contexthole = {
+    enable = true;
+    openFirewall = true; # the trap on port 8080, never the dashboard
+    publicUrl = "http://escrow.example.com:8080";
+  };
+}
+```
+
+After a rebuild, read the dashboard token and send in test agents:
+
+```
+sudo cat /var/lib/contexthole/dashboard-token
+sudo contexthole simulate -agents 5
+```
+
+The other options are in [nix/module.nix](nix/module.nix). `dashboardListen` moves the dashboard
+if Prometheus already has port 9090. `dashboardTokenFile` and `webhook.urlFile` take a file from
+sops-nix or agenix, and the service reads them without putting them in the Nix store.
+
+### With Go 1.25 or later
 
 ```
 go build -o contexthole .
@@ -50,7 +87,7 @@ one has its own address, so the dashboard shows which system the agent was readi
 docker compose exec contexthole /contexthole lure -name build-server-3 -kind git -url https://escrow.example.com
 ```
 
-Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin` and `vault`. Good places are an old
+On NixOS that is `sudo contexthole lure` with the same options. Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin` and `vault`. Good places are an old
 `.env` file, a wiki page, an SSM parameter, a bucket or a home directory on a server.
 Running the command again with the same name and kind prints the same lure.
 
@@ -78,6 +115,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_DASH_TOKEN` | made on first start | Dashboard sign-in, at least 16 characters |
 | `CH_WEBHOOK_URL` | none | Where alerts are posted |
 | `CH_WEBHOOK_FORMAT` | `json` | `json`, `slack` or `discord` |
+| `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead |
 | `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
 | `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |

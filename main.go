@@ -55,6 +55,24 @@ func env(name, fallback string) string {
 	return fallback
 }
 
+// secret reads a setting, or the file that NAME_FILE points to, so that secrets
+// can stay out of the environment.
+func secret(name string) (string, error) {
+	file := os.Getenv(name + "_FILE")
+	if file == "" {
+		return os.Getenv(name), nil
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("%s_FILE: %w", name, err)
+	}
+	v := strings.TrimSpace(string(b))
+	if v == "" {
+		return "", fmt.Errorf("%s_FILE: %s is empty", name, file)
+	}
+	return v, nil
+}
+
 func dataDir() string { return env("CH_DATA", "data") }
 
 func serve() error {
@@ -78,7 +96,11 @@ func serve() error {
 	if format != "json" && format != "slack" && format != "discord" {
 		return errors.New("CH_WEBHOOK_FORMAT must be json, slack or discord")
 	}
-	store, err := trap.Open(dataDir(), int64(maxMB)<<20, trap.NewAlerter(os.Getenv("CH_WEBHOOK_URL"), format))
+	webhook, err := secret("CH_WEBHOOK_URL")
+	if err != nil {
+		return err
+	}
+	store, err := trap.Open(dataDir(), int64(maxMB)<<20, trap.NewAlerter(webhook, format))
 	if err != nil {
 		return err
 	}
@@ -121,7 +143,11 @@ func newServer(addr string, h http.Handler) *http.Server {
 
 // dashToken uses CH_DASH_TOKEN, or makes a token once and keeps it.
 func dashToken() (string, error) {
-	if t := os.Getenv("CH_DASH_TOKEN"); t != "" {
+	t, err := secret("CH_DASH_TOKEN")
+	if err != nil {
+		return "", err
+	}
+	if t != "" {
 		if len(t) < 16 {
 			return "", errors.New("CH_DASH_TOKEN must have at least 16 characters")
 		}
@@ -137,7 +163,7 @@ func dashToken() (string, error) {
 	}
 	raw := make([]byte, 24)
 	rand.Read(raw)
-	t := hex.EncodeToString(raw)
+	t = hex.EncodeToString(raw)
 	fmt.Fprintf(os.Stderr, "\n  Dashboard token (also in %s):\n  %s\n\n", file, t)
 	return t, os.WriteFile(file, []byte(t+"\n"), 0o600)
 }

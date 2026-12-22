@@ -170,8 +170,8 @@ const pages = {
   lures: {
     title: "Planted lures",
     build: () => [region("head"), region("list"), section("Plant another", null, el("div", {className: "card"},
-      el("pre", {className: "command", textContent: "docker compose exec contexthole /contexthole lure -name build-server-3 -kind git -url https://escrow.example.com"})),
-      el("p", {className: "hint", textContent: "Put the text it prints in a place that only an intruder would read. Kinds are aws, db, git, kube, ssh, admin and vault."}))],
+      el("pre", {className: "command", textContent: "contexthole lure -name build-server-3 -kind git -url https://escrow.example.com"})),
+      el("p", {className: "hint", textContent: "Put the text it prints in a place that only an intruder would read. Kinds are aws, db, git, kube, ssh, admin and vault. On NixOS, put sudo in front. With Docker, put docker compose exec contexthole / in front, with no space after the slash."}))],
     update() {
       const s = state;
       fill($("head"), s.placements.length, () => pageHead("Planted lures", `${plural(s.placements.length, "lure")}. A lure that is followed shows which system an intruder was reading.`));
