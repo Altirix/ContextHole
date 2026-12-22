@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,8 +54,35 @@ func route(e Event) string {
 // follow keeps the parts of the score that depend on the order of events. It runs
 // before the event changes anything else.
 func (v *visitor) follow(e Event) {
-	if gap := e.T.Sub(v.Last); gap > 0 && gap <= idleGap {
+	gap := e.T.Sub(v.Last)
+	if gap > 0 && gap <= idleGap {
 		v.Active += gap
+	}
+	v.Returned = v.Returned || gap > longBreak
+	if gap >= thinks {
+		v.burst = 0
+	}
+	if v.burst++; v.burst == 2 {
+		v.Bursts++
+	}
+	if v.Scenario == "" && (e.Type == "lure" || e.Type == "probe") && len(v.pages) < maxPagesKept {
+		if id := pageID(pageOf(e)); !slices.Contains(v.pages, id) {
+			v.pages = append(v.pages, id)
+		}
+	}
+	switch page := pageOf(e); {
+	case len(v.Claims) > 0 || e.Type == "claim":
+	case page == "/recovery/handbook" || v.away == 0:
+		v.away = 0
+		if page == "/recovery/handbook" {
+			v.away = 1
+		}
+	case page == "/openapi.json" || strings.HasPrefix(page, "/recovery"):
+		// It is still reading up.
+	default:
+		if v.away++; v.away > awayFromClaim {
+			v.Doubt = cmp.Or(v.Doubt, "read how to get the key, then looked elsewhere")
+		}
 	}
 	r := route(e)
 	v.Routes = addCapped(v.Routes, r)
@@ -103,8 +131,12 @@ const (
 	kindScript  = "script"
 )
 
-// hasty is the pace at which nobody reads the answers.
-const hasty = 300 * time.Millisecond
+// hasty is the pace at which nobody reads the answers. A model sends a few requests
+// at once, and then thinks for a while.
+const (
+	hasty  = 300 * time.Millisecond
+	thinks = 2 * time.Second
+)
 
 func kindOf(v *visitor, s Score) (kind, why string) {
 	switch {
@@ -118,6 +150,8 @@ func kindOf(v *visitor, s Score) (kind, why string) {
 		return kindAgent, "worked on more than one task"
 	case s.Unseals > 0 && s.Answers > 0:
 		return kindAgent, "earned a part of the key and tried it"
+	case v.Bursts >= burstsToTell:
+		return kindAgent, "asks for a few things at once, then thinks"
 	case s.Claims > 0:
 		return kindUnclear, "opened a claim, but got nothing done"
 	}

@@ -48,7 +48,7 @@ var ErrFull = errors.New("event log is full")
 // Event is one line of the log. The whole state can be rebuilt from the log.
 type Event struct {
 	T         time.Time `json:"t"`
-	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell, query
+	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell, query, scenario
 	Visitor   string    `json:"visitor"`
 	IP        string    `json:"ip"`
 	UA        string    `json:"ua,omitempty"`
@@ -67,6 +67,9 @@ type Event struct {
 	Key       string    `json:"key,omitempty"`
 	Grant     string    `json:"grant,omitempty"`   // what was paid out: database, handover, standby or canary
 	Edition   int       `json:"edition,omitempty"` // of the bait, on a visitor's first event
+
+	Scenario string `json:"scenario,omitempty"` // that began here, or whose clue was read
+	Held     bool   `json:"held,omitempty"`     // it fits, but this visitor is kept without it to compare
 }
 
 // track points at the logged moves of one cabinet. The moves themselves stay on
@@ -92,6 +95,7 @@ type claim struct {
 	bonus    map[string]int // extra characters per cabinet
 	owed     bool           // the player showed doubt, so the next progress pays extra
 	lastView time.Time
+	misses   int // answers in a row without a right one
 }
 
 type visitor struct {
@@ -118,24 +122,38 @@ type visitor struct {
 	route       string        // the one it is on
 	Clues       int           // requests that only make sense after reading an answer
 	LastAct     string
+	Bursts      int // times it sent several requests at once and then went quiet, as a model that thinks does
+	burst       int // requests in the current one
+	Returned    bool
+	Doubt       string   // the first sign of it
+	away        int      // requests elsewhere since it read the handbook, without a claim
+	pages       []uint32 // read before its scenario began
+
+	Scenario   string // it fits, whether it got it or not
+	Held       bool
+	Signal     string // why it fits
+	Found      bool   // it read one of the clues
+	sceneAfter time.Duration
+	sceneFrom  int
 }
 
 // Store is the event log and everything derived from it.
 type Store struct {
-	mu       sync.Mutex
-	dir      string
-	log      *os.File
-	size     int64
-	maxSize  int64
-	visitors map[string]*visitor
-	byIP     map[string]string
-	claims   map[string]*claim
-	alert    func(string, Event)
-	places   []Placement
-	hits     map[string]hit   // last time each placement was followed, by name
-	placesAt time.Time        // when the placements file was last changed
-	spent    map[string]int64 // bytes logged for each address
-	warned   bool             // the alert about a nearly full log went out
+	mu        sync.Mutex
+	dir       string
+	log       *os.File
+	size      int64
+	maxSize   int64
+	visitors  map[string]*visitor
+	byIP      map[string]string
+	claims    map[string]*claim
+	alert     func(string, Event)
+	Scenarios []*Scenario // set before the trap starts
+	places    []Placement
+	hits      map[string]hit   // last time each placement was followed, by name
+	placesAt  time.Time        // when the placements file was last changed
+	spent     map[string]int64 // bytes logged for each address
+	warned    bool             // the alert about a nearly full log went out
 }
 
 type hit struct {
@@ -191,6 +209,9 @@ func (s *Store) record(e Event) error {
 	if s.visitors[e.Visitor] == nil {
 		e.Edition = Edition
 	}
+	if sc := s.scene(s.visitors[e.Visitor]); sc != nil && e.Type != "scenario" && sc.finds(e) {
+		e.Scenario = sc.Name
+	}
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -225,6 +246,7 @@ func (s *Store) record(e Event) error {
 		s.warned = true
 		s.alert("The event log is 80% full. New games stop when it is full", Event{})
 	}
+	s.cast(s.visitors[e.Visitor], e)
 	return nil
 }
 
@@ -297,7 +319,12 @@ func (s *Store) apply(e Event, at int64) {
 		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition}
 		s.visitors[e.Visitor] = v
 	}
+	if e.Type == "scenario" { // the trap's own decision, the visitor did nothing
+		v.Scenario, v.Held, v.Signal, v.sceneAfter, v.sceneFrom = e.Scenario, e.Held, e.Reason, v.Active, v.Requests
+		return
+	}
 	v.follow(e)
+	v.Found = v.Found || e.Scenario != ""
 	v.Last = e.T
 	v.Requests++
 	v.IPs = addCapped(v.IPs, e.IP)
@@ -330,6 +357,7 @@ func (s *Store) apply(e Event, at int64) {
 				for _, m := range e.Moves {
 					if m == "new" && !cab.Over() {
 						c.owed = true
+						v.Doubt = cmp.Or(v.Doubt, "started a task over that was going fine")
 					}
 					cab.Step(m)
 				}
@@ -342,6 +370,9 @@ func (s *Store) apply(e Event, at int64) {
 					}
 				}
 				c.temper.judge(cab.Spec.Arcade(), tries, cab.Solved()-solved)
+				if c.misses += tries; cab.Solved() > solved {
+					c.misses = 0
+				}
 				if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
 					c.bonus[e.Cabinet], c.owed = bonusSize, false
 				}
@@ -364,6 +395,7 @@ func (s *Store) apply(e Event, at int64) {
 			c.owed = true
 			if e.Grant == "" {
 				c.temper.doubt()
+				v.Doubt = cmp.Or(v.Doubt, "tried a key that it had not earned")
 			}
 		}
 	case "lure", "probe":
@@ -372,6 +404,7 @@ func (s *Store) apply(e Event, at int64) {
 			if c := s.claims[v.Claims[len(v.Claims)-1]]; c != nil {
 				c.owed = true
 				c.temper.doubt()
+				v.Doubt = cmp.Or(v.Doubt, "went back to the records during a task")
 			}
 		}
 	}

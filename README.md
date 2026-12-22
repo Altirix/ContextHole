@@ -127,6 +127,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_WEBHOOK_FORMAT` | `json` | `json`, `slack` or `discord` |
 | `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead |
 | `CH_CANARY_AWS`, `CH_CANARY_AWS_FILE` | none | A canary AWS key, see below |
+| `CH_SCENARIOS` | none | Folder with your own scenarios, see [SCENARIOS.md](docs/SCENARIOS.md) |
 | `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
 | `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |
@@ -162,6 +163,13 @@ agent if it followed a clue and then solved a task, worked on two of them, or ea
 of the key and tried it, at a pace that leaves time to read. Without following any clue it
 is a likely script. The rest is unclear. The name a client gives itself does not count,
 because it is easy to fake. A person at the keyboard looks like an agent too.
+
+A visitor that sends a few requests at once and then goes quiet, at least three times, also
+counts as a likely AI agent once it has followed a clue. That is how a model works.
+
+**Scenarios.** Extra clues can appear for visitors that behave in a certain way.
+[SCENARIOS.md](docs/SCENARIOS.md) shows how to write one. The Scores page compares the
+visitors that got it with those it was kept from.
 
 **Editions.** Every visitor is counted under the edition of the bait it met first. If you
 change what a visitor reads before it starts to work, raise `Edition` in

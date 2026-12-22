@@ -124,6 +124,12 @@ in
       example = "/run/secrets/contexthole-token";
       description = "File with the dashboard token, at least 16 characters. Without it, one is made in ${stateDir}/dashboard-token.";
     };
+    scenarios = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      example = lib.literalExpression "./scenarios";
+      description = "Folder with your own .scenario files, see docs/SCENARIOS.md. The built-in ones are always there.";
+    };
     canaryAwsFile = mkOption {
       type = types.nullOr types.path;
       default = null;
@@ -260,6 +266,7 @@ in
         CH_MAX_LOG_MB = toString cfg.maxLogMegabytes;
       }
       // lib.optionalAttrs (cfg.publicUrl != null) { CH_PUBLIC_URL = cfg.publicUrl; }
+      // lib.optionalAttrs (cfg.scenarios != null) { CH_SCENARIOS = "${cfg.scenarios}"; }
       // lib.optionalAttrs (cfg.tls.certFile != null) {
         CH_TLS_CERT = cfg.tls.certFile;
         CH_TLS_KEY = cfg.tls.keyFile;

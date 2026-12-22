@@ -204,7 +204,7 @@ const pages = {
 
   scores: {
     title: "Scores",
-    build: () => [region("head"), region("editions"), el("div", {}, filterBar({"": "All", agent: "Likely AI agents", unclear: "Unclear"}, "Filter by name or address")), region("list")],
+    build: () => [region("head"), region("editions"), region("scenarios"), el("div", {}, filterBar({"": "All", agent: "Likely AI agents", unclear: "Unclear"}, "Filter by name or address")), region("list")],
     update() {
       const s = state, sum = k => s.editions.reduce((n, e) => n + e[k], 0);
       fill($("head"), s.editions, () => pageHead("Scores", `${plural(sum("agents"), "likely AI agent")}, ${sum("unclear").toLocaleString()} unclear, ${plural(sum("scripts"), "script")}`));
@@ -212,6 +212,12 @@ const pages = {
         table("editions", [["Bait"], ["AI agents", "right"], ["Unclear", "right"], ["Scripts", "right"], ["Time", "right"], ["Longest", "right"], ["Requests", "right"], ["Solved", "right"]],
           s.editions.map(e => [el("span", {className: "name", textContent: edition(e.edition)}), e.agents.toLocaleString(), e.unclear.toLocaleString(), e.scripts.toLocaleString(),
             ...(e.agents ? [span(e.median), span(e.longest), e.requests.toLocaleString(), e.solved.toLocaleString()] : ["–", "–", "–", "–"])]), "No visitors yet.")));
+      const both = (g, value) => el("div", {}, g.with.visitors ? value(g.with) : "–", el("span", {className: "sub", textContent: `without: ${g.without.visitors ? value(g.without) : "–"}`}));
+      fill($("scenarios"), s.scenarios, () => section("Scenarios", el("span", {className: "hint", textContent: "Medians, from the moment it fitted"}),
+        table("scenarios", [["Scenario"], ["State", "w-badge"], ["Visitors", "right"], ["Read a clue", "right"], ["Time", "right"], ["Requests", "right"]],
+          s.scenarios.map(g => [el("div", {}, el("span", {className: "name", textContent: g.name}), el("span", {className: "sub", textContent: g.about})),
+            el("div", {}, g.enabled ? badge("ok", "●", "On") : badge("", "○", "Off"), g.enabled && el("span", {className: "sub", textContent: `${g.share}% of: ${g.when}`})),
+            both(g, x => x.visitors.toLocaleString()), g.found.toLocaleString(), both(g, x => span(x.seconds)), both(g, x => x.requests.toLocaleString())]), "No scenarios are loaded.")));
       const show = route.query.get("show"), q = (route.query.get("q") || "").toLowerCase();
       const rows = s.scored.filter(p => (!show || p.kind === show) && [p.name, p.handle, edition(p.edition), ...p.ips].join(" ").toLowerCase().includes(q));
       fill($("list"), [rows, route.query.toString()], () => scoreTable("scores", rows, s.scored.length ? "No visitor matches this filter." : "Nobody has followed a clue yet. Scripts are only counted above."));
@@ -265,7 +271,7 @@ const pages = {
         link("#/agents", "← Agents"), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null));
       fill($("facts"), [a, d.reason, d.temper], () => section("Facts", null, facts([
         ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}))], ["Judged as", d.temper], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
-        ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Last seen doing", a.score.last], ["Bait", edition(a.edition)], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
+        ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Last seen doing", a.score.last], ["Bait", edition(a.edition)], ["Scenario", a.scenario ? el("div", {}, a.held ? `${a.scenario}, kept without it to compare` : a.scenario, el("span", {className: "sub", textContent: `Because: ${a.signal}`}), !a.held && el("span", {className: "sub", textContent: a.found ? "Read one of the clues" : "Has not read a clue yet"})) : "None"], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
         ["Addresses", el("span", {textContent: a.ips.join(", ")})], ["Clients", a.uas.join(", ") || "None sent"],
         ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));
       const current = `${route.claim}/${route.cabinet}`;

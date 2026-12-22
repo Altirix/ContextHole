@@ -43,12 +43,14 @@ func main() {
 		err = simulate(args)
 	case "score":
 		err = score(args)
+	case "scenarios":
+		err = scenarios(args)
 	case "token":
 		err = showToken()
 	case "health":
 		err = health()
 	default:
-		err = fmt.Errorf("unknown command %q, use serve, lure, simulate, score, token or health", cmd)
+		err = fmt.Errorf("unknown command %q, use serve, lure, simulate, score, scenarios, token or health", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "contexthole:", err)
@@ -113,6 +115,10 @@ func serve() error {
 		return err
 	}
 	defer store.Close()
+	// A mistake in one file leaves out that scenario, and never stops the trap.
+	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS")); err != nil {
+		slog.Error("some scenarios are left out", "err", err)
+	}
 	token, err := dashToken()
 	if err != nil {
 		return err
@@ -229,6 +235,23 @@ func dashToken() (string, error) {
 	t = hex.EncodeToString(raw)
 	fmt.Fprintf(os.Stderr, "\n  Dashboard token written to %s, show it with: contexthole token\n\n", file)
 	return t, os.WriteFile(file, []byte(t+"\n"), 0o600)
+}
+
+// scenarios checks the scenario files and lists them.
+func scenarios(args []string) error {
+	dir := os.Getenv("CH_SCENARIOS")
+	if len(args) > 0 {
+		dir = args[0]
+	}
+	found, err := trap.LoadScenarios(dir)
+	for _, sc := range found {
+		state := "off"
+		if sc.Enabled {
+			state = fmt.Sprintf("on, %d%% of visitors with: %s", sc.Share, strings.Join(sc.When, " "))
+		}
+		fmt.Printf("%-24s %s\n", sc.Name, state)
+	}
+	return err
 }
 
 // showToken prints the dashboard token. The Docker image has no shell or cat.

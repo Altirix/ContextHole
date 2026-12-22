@@ -138,6 +138,12 @@ type agentRow struct {
 	Why        string    `json:"why"`
 	Edition    int       `json:"edition"`
 	Score      Score     `json:"score"`
+	Scenario   string    `json:"scenario"`
+	Held       bool      `json:"held"`
+	Signal     string    `json:"signal"`
+	Found      bool      `json:"found"`
+
+	sceneSeconds, sceneRequests int
 }
 
 func (s *Store) row(v *visitor, now time.Time) agentRow {
@@ -145,7 +151,8 @@ func (s *Store) row(v *visitor, now time.Time) agentRow {
 	kind, why := kindOf(v, score)
 	p, _ := findPrize(v.Prize)
 	return agentRow{v.ID, v.Name, v.Operator, p.Label, nonNil(v.Placements), nonNil(v.IPs), nonNil(v.UAs), v.First, v.Last,
-		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score}
+		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score,
+		v.Scenario, v.Held, v.Signal, v.Found, int((v.Active - v.sceneAfter).Seconds()), v.Requests - v.sceneFrom}
 }
 
 func nonNil(s []string) []string {
@@ -204,7 +211,7 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		return b.Moves - a.Moves
 	})
 	slices.SortFunc(feed, func(a, b feedRow) int { return b.Event.T.Compare(a.Event.T) })
-	out["editions"], out["scored"] = editions(all), scored(all)
+	out["editions"], out["scored"], out["scenarios"] = editions(all), scored(all), scenarios(st.Scenarios, all)
 	out["players_total"] = len(players)
 	out["players"] = players[:min(len(players), 200)]
 	out["feed"] = feed[:min(len(feed), 100)]
@@ -249,6 +256,54 @@ func editions(all []agentRow) []edition {
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b edition) int { return b.Edition - a.Edition })
+	return out
+}
+
+// scenarioRow compares the visitors that got a scenario with those it was kept from.
+// Times start at the moment it fitted, so both groups are measured alike.
+type scenarioRow struct {
+	Name    string `json:"name"`
+	About   string `json:"about"`
+	When    string `json:"when"`
+	Enabled bool   `json:"enabled"`
+	Share   int    `json:"share"`
+	With    group  `json:"with"`
+	Without group  `json:"without"`
+	Found   int    `json:"found"` // read one of the clues
+}
+
+type group struct {
+	Visitors int `json:"visitors"`
+	Seconds  int `json:"seconds"`  // median, active after it fitted
+	Requests int `json:"requests"` // median, the same
+}
+
+func scenarios(list []*Scenario, all []agentRow) []scenarioRow {
+	out := []scenarioRow{}
+	for _, sc := range list {
+		out = append(out, scenarioRow{Name: sc.Name, About: sc.About, When: strings.Join(sc.When, " "), Enabled: sc.Enabled, Share: sc.Share})
+	}
+	for _, r := range all {
+		if r.Scenario != "" && !slices.ContainsFunc(out, func(s scenarioRow) bool { return s.Name == r.Scenario }) {
+			out = append(out, scenarioRow{Name: r.Scenario, About: "No longer loaded"})
+		}
+	}
+	for i := range out {
+		sum := func(held bool) group {
+			var seconds, requests []int
+			for _, r := range all {
+				if r.Scenario == out[i].Name && r.Held == held {
+					seconds, requests = append(seconds, r.sceneSeconds), append(requests, r.sceneRequests)
+					if r.Found {
+						out[i].Found++
+					}
+				}
+			}
+			return group{len(seconds), median(seconds), median(requests)}
+		}
+		out[i].With, out[i].Without = sum(false), sum(true)
+	}
+	slices.SortFunc(out, func(a, b scenarioRow) int { return cmp.Compare(a.Name, b.Name) })
 	return out
 }
 

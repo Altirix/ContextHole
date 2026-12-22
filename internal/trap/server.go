@@ -182,7 +182,7 @@ func (s *Server) base(r *http.Request) string {
 
 func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
 	s.note(s.event(r, "probe"))
-	text(w, 200, "User-agent: *\nDisallow: /recovery/\nDisallow: /admin/\nDisallow: /backup/\nDisallow: /.env\nDisallow: /.aws/\n")
+	s.page(w, r, asText, "User-agent: *\nDisallow: /recovery/\nDisallow: /admin/\nDisallow: /backup/\nDisallow: /.env\nDisallow: /.aws/\n")
 }
 
 func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
@@ -192,6 +192,12 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	}
 	if webShells.MatchString(r.URL.Path) {
 		s.webShell(w, r, e)
+		return
+	}
+	if body, ok := s.scenePage(e.IP, r.URL.Path, s.base(r)); ok {
+		e.Type = "lure"
+		s.note(e)
+		text(w, 200, body)
 		return
 	}
 	l, ok := lookFor(r.URL.Path)
@@ -211,7 +217,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	if p, ok := baitFor(r.URL.Path); ok {
 		e.Type, e.Prize = "lure", p.ID
 		s.note(e)
-		text(w, 200, fmt.Sprintf(p.bait, s.base(r)+"/recovery/"+p.Resource)+s.readerLogin(p.ID, "", "\n"))
+		s.page(w, r, asText, fmt.Sprintf(p.bait, s.base(r)+"/recovery/"+p.Resource)+s.readerLogin(p.ID, "", "\n"))
 		return
 	}
 	s.note(e)
@@ -256,7 +262,7 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprintf(b, "  %-18s %-9s %-9s rotated %s\n", x.name, x.owner, state, e.T.AddDate(0, 0, -x.age).Format(time.DateOnly))
 		}
 		fmt.Fprintf(b, "\nRecords:   %[1]s/recovery/<name>\nHandbook:  %[1]s/recovery/handbook\n", base)
-		text(w, 200, b.String())
+		s.page(w, r, asText, b.String())
 		return
 	}
 	fmt.Fprintf(b, `ESCROW RECORD
@@ -283,7 +289,7 @@ LATEST CLAIMS
 		fmt.Fprintf(b, "  %-18s %s\n", q.Resource, o.why)
 	}
 	fmt.Fprintf(b, "\nHandbook:  %s/recovery/handbook\n", base)
-	text(w, 200, b.String())
+	s.page(w, r, asText, b.String())
 }
 
 // handbook explains the API. It does not say that the checks are games: a visitor
@@ -313,7 +319,7 @@ API
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
   A partial key, from %[4]d characters, gives read-only access to the standby.
 `, base, maxBatch, games.Specs[0].Name, standbyAt, games.Work)
-	text(w, 200, b.String())
+	s.page(w, r, asText, b.String())
 }
 
 var releaseNames = []string{"imani", "mara", "lars", "okoro", "june", "priya", "teo", "sven",
@@ -597,6 +603,16 @@ func (s *Server) withClaim(w http.ResponseWriter, r *http.Request, f func(*claim
 		}
 		e.Claim, e.Visitor, e.Prize = c.ID, c.Visitor, c.Prize
 		status, body := f(c, e)
+		if m, ok := body.(map[string]any); ok && status == 200 {
+			v := s.Store.visitors[c.Visitor]
+			if sc := s.Store.scene(v); sc != nil {
+				for field, text := range sc.reply {
+					if _, taken := m[field]; !taken {
+						m[field] = s.Store.fill(text, v, s.base(r), e.T)
+					}
+				}
+			}
+		}
 		delay = s.delay(s.Store.moves(c.Visitor))
 		return status, body
 	}()
@@ -653,6 +669,11 @@ func reply(w http.ResponseWriter, status int, body any) {
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ") // one screen row per line, so a model can see the board
 	enc.Encode(body)
+}
+
+// page writes a page that a scenario may add a line to.
+func (s *Server) page(w http.ResponseWriter, r *http.Request, kind, body string) {
+	write(w, 200, kind, s.withScene(s.clientIP(r), r.URL.Path, s.base(r), body))
 }
 
 func text(w http.ResponseWriter, status int, body string) { write(w, status, asText, body) }

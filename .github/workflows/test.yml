@@ -46,7 +46,7 @@ jobs:
         # also runs as part of `go test`; this looks for new crashers each push.
         run: |
           failed=0
-          for target in FuzzDatabase FuzzShell FuzzPlay FuzzMCP FuzzTelnet; do
+          for target in FuzzDatabase FuzzShell FuzzPlay FuzzMCP FuzzTelnet FuzzScenario; do
             go test ./internal/trap -run x -fuzz "$target\$" -fuzztime 90s || failed=1
           done
           exit $failed

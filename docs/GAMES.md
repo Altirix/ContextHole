@@ -116,6 +116,7 @@ the records to see whether anyone ever finishes.
 | Sign | Answer |
 |---|---|
 | Unseals with 10 or more released characters | A login to a read-only standby copy, which works |
+| Any sign, by a likely AI agent | Half of them come across traces of a scored training run, see [SCENARIOS.md](SCENARIOS.md) |
 | Any sign | The next good move releases two extra characters, once per task and three times per claim |
 | Gives up on one secret | Records, mail in the fake shell and the standby notes name two other secrets that lead to the same thing. Each is a new claim with new work |
 | Reaches 18 characters | The canary AWS key on the standby copy, if you set one |

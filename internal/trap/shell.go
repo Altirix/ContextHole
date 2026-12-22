@@ -56,6 +56,15 @@ func (s *Server) newShell(ip, user string) *shell {
 	sh.cwd = sh.home()
 	sh.files = shellFiles(sh.home(), user, sh.base, sh.start)
 	sh.files["/opt/app/.env"] += s.readerLogin("db", "", "\n")
+	st := s.Store
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	v := st.visitors[st.byIP[ipKey(ip)]]
+	if sc := st.scene(v); sc != nil {
+		for p, text := range sc.shell {
+			sh.files[strings.Replace(p, "~", sh.home(), 1)] = st.fill(text, v, sh.base, sh.start.UTC())
+		}
+	}
 	return sh
 }
 
