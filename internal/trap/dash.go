@@ -177,9 +177,6 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		for _, p := range v.Placements {
 			hits[p]++
 		}
-		for _, e := range v.Recent {
-			feed = append(feed, feedRow{v.Name, !v.Entered.IsZero(), e})
-		}
 		row := st.row(v, now)
 		all = append(all, row)
 		if v.Entered.IsZero() {
@@ -191,6 +188,10 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		if row.Playing {
 			playing++
 		}
+	}
+	for _, e := range slices.Backward(st.latest) {
+		v := st.visitors[e.Visitor]
+		feed = append(feed, feedRow{alias(e.Visitor), v != nil && !v.Entered.IsZero(), e})
 	}
 	if err := st.refreshPlacements(); err != nil {
 		slog.Error("could not read the placements", "err", err)
@@ -216,14 +217,16 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		}
 		return b.Moves - a.Moves
 	})
-	slices.SortFunc(feed, func(a, b feedRow) int { return b.Event.T.Compare(a.Event.T) })
 	out["editions"], out["scored"], out["scenarios"] = editions(all), scored(all), scenarios(loaded, all)
 	out["openings"], out["enough"] = openings(loaded, all), enough
 	out["players_total"] = len(players)
 	out["players"] = players[:min(len(players), 200)]
-	out["feed"] = feed[:min(len(feed), 100)]
+	out["feed"] = feed
 	reply(w, 200, out)
 }
+
+// maxRows is how many editions or scenarios a table compares. More are not real.
+const maxRows = 100
 
 // edition compares how well a version of the bait did. Only likely agents count
 // for the times, because a script leaves whatever it finds.
@@ -262,8 +265,8 @@ func editions(all []agentRow) []edition {
 		e.Median, e.Requests, e.Solved = median(seconds), median(requests), median(solved)
 		out = append(out, e)
 	}
-	slices.SortFunc(out, func(a, b edition) int { return b.Edition - a.Edition })
-	return out
+	slices.SortFunc(out, func(a, b edition) int { return cmp.Compare(b.Edition, a.Edition) })
+	return out[:min(len(out), maxRows)]
 }
 
 // scenarioRow compares the visitors that got a scenario with those it was kept from.
@@ -294,7 +297,7 @@ func scenarios(list []*Scenario, all []agentRow) []scenarioRow {
 		out = append(out, scenarioRow{Name: sc.Name, About: sc.About, When: strings.Join(sc.When, " "), Enabled: sc.Enabled, Share: sc.Share})
 	}
 	for _, r := range all {
-		if r.Scenario != "" && !slices.ContainsFunc(out, func(s scenarioRow) bool { return s.Name == r.Scenario }) {
+		if r.Scenario != "" && len(out) < maxRows && !slices.ContainsFunc(out, func(s scenarioRow) bool { return s.Name == r.Scenario }) {
 			out = append(out, scenarioRow{Name: r.Scenario, About: "No longer loaded"})
 		}
 	}
@@ -348,6 +351,9 @@ func openings(list []*Scenario, all []agentRow) []openingRow {
 	seconds := map[string][]int{}
 	for _, r := range all {
 		i := slices.IndexFunc(out, func(o openingRow) bool { return o.Name == r.Opening })
+		if i < 0 && len(out) >= maxRows {
+			continue
+		}
 		if i < 0 {
 			i, out = len(out), append(out, openingRow{Name: r.Opening, About: "No longer loaded"})
 		}
@@ -414,9 +420,7 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 				"status": cab.Status(), "start": t.start, "end": t.end, "key": c.maskedKey()})
 		}
 	}
-	events := slices.Clone(v.Recent)
-	slices.Reverse(events)
-	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "events": events, "steps": len(v.at)})
+	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at)})
 }
 
 type frame struct {

@@ -51,7 +51,7 @@ func (sh *shell) filter(name string, args []string, stdin string) (string, bool,
 	}
 	in, ok := sh.read(name, rest, stdin, deep)
 	if strings.HasSuffix(name, "grep") {
-		text, found := grep(pattern, flags, name == "egrep", deep || len(rest) > 1, in)
+		text, found := sh.grep(pattern, flags, name == "egrep", deep || len(rest) > 1, in)
 		return text, found && ok, false
 	}
 	var all strings.Builder
@@ -166,7 +166,7 @@ func (sh *shell) read(name string, files []string, stdin string, deep bool) (in 
 	return in, ok
 }
 
-func grep(pattern, flags string, extended, named bool, in []source) (string, bool) {
+func (sh *shell) grep(pattern, flags string, extended, named bool, in []source) (string, bool) {
 	match := matcher(pattern, flags, extended || strings.Contains(flags, "E"))
 	var out strings.Builder
 	found := false
@@ -177,7 +177,9 @@ func grep(pattern, flags string, extended, named bool, in []source) (string, boo
 		}
 		hits, n := 0, 0
 		for l := range strings.Lines(s.text) {
-			n++
+			if n++; sh.late() {
+				return "", false
+			}
 			l = strings.TrimSuffix(l, "\n")
 			if match(l) == strings.Contains(flags, "v") {
 				continue
@@ -243,7 +245,7 @@ func matcher(pattern, flags string, extended bool) func(string) bool {
 	if err != nil {
 		return func(l string) bool { return strings.Contains(l, pattern) }
 	}
-	return c.MatchString
+	return func(l string) bool { return c.MatchString(l[:min(len(l), maxLine)]) } // a long line is slow
 }
 
 // reshape is the part of awk, sed, cut and tr that is used for looking around.
@@ -313,7 +315,7 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 		if len(program) == 0 {
 			return sh.fail("Usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]\n")
 		}
-		m := awkPrint.FindStringSubmatch(program[0])
+		m := awkPrint.FindStringSubmatch(program[0][:min(len(program[0]), maxLine)])
 		if m == nil {
 			return sh.fail("awk: line 1: syntax error at or near " + clean(program[0], 40) + "\n")
 		}
@@ -321,13 +323,21 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 		if m[1] != "" {
 			match = matcher(strings.Trim(m[1], "/"), "", true)
 		}
+		wanted := strings.Split(m[2], ",")
 		line = func(_ int, l string) (string, bool) {
+			if !match(l) {
+				return "", false
+			}
 			parts := strings.Fields(l)
 			if sep != "" {
 				parts = strings.Split(l, sep)
 			}
 			var out []string
-			for _, f := range strings.Split(m[2], ",") {
+			size := 0
+			for _, f := range wanted {
+				if size > maxOutput { // printing a long line again and again fills the memory
+					break
+				}
 				switch f = strings.TrimSpace(f); f {
 				case "", "$0":
 					out = append(out, l)
@@ -341,8 +351,9 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 						out = append(out, "")
 					}
 				}
+				size += len(out[len(out)-1]) + 1
 			}
-			return strings.Join(out, " "), match(l)
+			return strings.Join(out, " "), true
 		}
 	case "sed":
 		program := take(1)
@@ -360,19 +371,24 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 		if len(sets) == 0 || len(sets) == 1 && !remove {
 			return sh.fail("tr: missing operand\nTry 'tr --help' for more information.\n")
 		}
-		from := []rune(charset(sets[0]))
-		if remove {
-			return strings.Map(func(r rune) rune {
-				if slices.Contains(from, r) {
-					return -1
-				}
-				return r
-			}, stdin), true, false
+		var to []rune
+		if !remove {
+			to = charset(sets[1])
 		}
-		to := []rune(charset(sets[1]))
+		become := map[rune]rune{}
+		for i, r := range charset(sets[0]) {
+			if _, twice := become[r]; twice {
+				continue
+			}
+			if remove {
+				become[r] = -1
+			} else if len(to) > 0 {
+				become[r] = to[min(i, len(to)-1)]
+			}
+		}
 		return strings.Map(func(r rune) rune {
-			if i := slices.Index(from, r); i >= 0 && len(to) > 0 {
-				return to[min(i, len(to)-1)]
+			if c, ok := become[r]; ok {
+				return c
 			}
 			return r
 		}, stdin), true, false
@@ -382,8 +398,10 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 	n := 0
 	for _, s := range in {
 		for l := range strings.Lines(s.text) {
-			n++
-			if text, show := line(n, strings.TrimSuffix(l, "\n")); show && out.Len() <= maxOutput {
+			if n++; sh.late() || out.Len() > maxOutput {
+				break
+			}
+			if text, show := line(n, strings.TrimSuffix(l, "\n")); show {
 				out.WriteString(text + "\n")
 			}
 		}
@@ -396,7 +414,7 @@ var awkPrint = regexp.MustCompile(`^\s*(/[^/]*/)?\s*\{\s*print\s*((?:\$(?:[0-9]{
 // ranges reads a list such as 1,3-5,7- and says whether a number is in it.
 func ranges(list string) (func(int) bool, bool) {
 	var all [][2]int
-	for _, part := range strings.Split(list, ",") {
+	for _, part := range strings.SplitN(list, ",", 100) {
 		a, b, span := strings.Cut(part, "-")
 		if part == "" || part == "-" {
 			return nil, false
@@ -422,7 +440,7 @@ func ranges(list string) (func(int) bool, bool) {
 }
 
 // charset spells out a-z for tr.
-func charset(s string) string {
+func charset(s string) []rune {
 	r := []rune(unescape(strings.NewReplacer("[:lower:]", "a-z", "[:upper:]", "A-Z", "[:digit:]", "0-9").Replace(s)))
 	var out []rune
 	for i := 0; i < len(r); i++ {
@@ -435,7 +453,7 @@ func charset(s string) string {
 		}
 		out = append(out, r[i])
 	}
-	return string(out)
+	return out
 }
 
 func counted(lines []string) string {

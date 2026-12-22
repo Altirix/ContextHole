@@ -137,6 +137,22 @@ var (
 // could be a host name, and a scenario may not send a visitor to another host.
 var fileEndings = strings.Fields("internal md txt log json jsonl yaml yml toml ini cfg conf env py sh sql csv html lock bak key pem db gz tar service")
 
+// alsoCountries are file endings that are top-level domains as well. A name with one of
+// them needs a slash in front, such as ./backup.sh, if it has another dot or comes after
+// a command that connects to something.
+var (
+	alsoCountries = []string{"md", "py", "sh"}
+	connects      = regexp.MustCompile(`(?i)(@|\b(curl|wget|ssh|scp|sftp|rsync|nc|ncat|telnet|ping|nmap|dig)\s[^\n]*)$`)
+)
+
+// maybeHost reports whether a name with such an ending could stand for a host.
+func maybeHost(before, word string) bool {
+	return !strings.HasSuffix(before, "/") && (strings.Count(word, ".") > 1 || connects.MatchString(before))
+}
+
+// bareAddress finds the ways to write an address as a plain number.
+var bareAddress = regexp.MustCompile(`(?i)@[0-9]|\b[0-9]{9,}\b|\b0x[0-9a-f]{6,}\b`)
+
 func parseScenario(name, text string) (*Scenario, error) {
 	sc := &Scenario{Name: name, Share: 50, web: map[string]string{}, shell: map[string]string{}, add: map[string]string{}, reply: map[string]string{}, page: map[string]string{}}
 	if !scenarioName.MatchString(name) {
@@ -302,9 +318,14 @@ func onlyThisHost(text string) error {
 	if i := strings.Index(text, "//"); i >= 0 {
 		return fmt.Errorf("%q could lead to another host, use {base} for the address of the trap", clean(text[max(0, i-10):min(len(text), i+20)], 60))
 	}
-	for _, word := range dotted.FindAllString(text, -1) {
+	if m := bareAddress.FindString(text); m != "" {
+		return fmt.Errorf("%q could be the address of another host", clean(m, 60))
+	}
+	for _, at := range dotted.FindAllStringIndex(text, -1) {
+		word := text[at[0]:at[1]]
 		end := strings.ToLower(word[strings.LastIndexByte(word, '.')+1:])
-		if allDigits.MatchString(word) && strings.Count(word, ".") < 3 || slices.Contains(fileEndings, end) {
+		if allDigits.MatchString(word) && strings.Count(word, ".") < 3 || slices.Contains(fileEndings, end) &&
+			(!slices.Contains(alsoCountries, end) || !maybeHost(text[:at[0]], word)) {
 			continue
 		}
 		return fmt.Errorf("%q could be another host, only names that end in .internal and common file endings are allowed", clean(word, 60))

@@ -206,7 +206,7 @@ func TestAlertsHaveAnHourlyLimit(t *testing.T) {
 	now := start
 	sent, lasts := 0, 0
 	for range 100 {
-		ok, last := q.take("agent", now)
+		ok, last := q.take("agent", "", now)
 		if ok {
 			sent++
 		}
@@ -214,10 +214,22 @@ func TestAlertsHaveAnHourlyLimit(t *testing.T) {
 			lasts++
 		}
 	}
-	if ok, _ := q.take("canary", now); sent != hourly || lasts != 1 || !ok {
+	if ok, _ := q.take("canary", "", now); sent != hourly || lasts != 1 || !ok {
 		t.Error(sent, lasts, "or one kind uses up the limit of another")
 	}
-	if ok, _ := q.take("agent", now.Add(time.Hour)); !ok {
+	for range 100 { // one lure is all over the internet
+		q.take("lure", "leaked", now)
+	}
+	if ok, last := q.take("lure", "web-01", now); !ok || last || q.n["lure"] != hourlyPerLure+1 {
+		t.Error("a lure that leaked hides another one", q.n)
+	}
+	for i := range 100 {
+		q.take("lure", fmt.Sprint("made up ", i), now)
+	}
+	if ok, _ := q.take("lure", "one more", now); ok {
+		t.Error("made-up lures have no limit")
+	}
+	if ok, _ := q.take("agent", "", now.Add(time.Hour)); !ok {
 		t.Error("nothing goes out in the next hour")
 	}
 }

@@ -163,10 +163,8 @@ func TestSSH(t *testing.T) {
 	kinds := map[string]int{}
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
-	for _, v := range r.store.visitors {
-		for _, e := range v.Recent {
-			kinds[e.Type]++
-		}
+	for _, e := range r.logged() {
+		kinds[e.Type]++
 	}
 	if kinds["login"] != 2 || kinds["shell"] != 4 {
 		t.Errorf("logged %v", kinds)

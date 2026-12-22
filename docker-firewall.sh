@@ -14,6 +14,13 @@ case ${1:-} in install | remove) action=$1; shift ;; esac
 mode=${1:-}
 case $mode in "" | webhook) ;; *) usage ;; esac
 
+# Docker's nftables backend does not look at the chain that these rules go in. At boot
+# Docker waits for this script, so it cannot be asked.
+if [ "$action" != remove ] && [ -z "${CONTEXTHOLE_BOOT:-}" ] && [ "$(docker info -f '{{.FirewallBackend.Driver}}' 2>/dev/null || true)" = nftables ]; then
+  echo "contexthole: Docker uses its nftables backend, where these rules would do nothing. Set \"firewall-backend\": \"iptables\" in /etc/docker/daemon.json" >&2
+  exit 1
+fi
+
 if [ "$action" = install ]; then
   install -m 755 "$0" $self
   cat > $unit <<UNIT
@@ -25,6 +32,7 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+Environment=CONTEXTHOLE_BOOT=1
 ExecStart=$self $mode
 
 [Install]

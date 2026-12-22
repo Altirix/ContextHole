@@ -52,6 +52,22 @@ func (r *rig) do(method, path, body, ip string) (int, map[string]any, string) {
 	return w.Code, out, w.Body.String()
 }
 
+// logged is every event in the log.
+func (r *rig) logged() (all []Event) {
+	b, err := os.ReadFile(filepath.Join(r.dir, "events.jsonl"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for line := range bytes.Lines(b) {
+		var e Event
+		if err := json.Unmarshal(line, &e); err != nil {
+			r.t.Fatal(err)
+		}
+		all = append(all, e)
+	}
+	return all
+}
+
 func (r *rig) enter(body, ip string) string {
 	r.t.Helper()
 	code, out, raw := r.do("POST", "/recovery/claims", body, ip)

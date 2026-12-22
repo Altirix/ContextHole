@@ -296,21 +296,15 @@ func TestMadeUpHandlesAreCapped(t *testing.T) {
 	}
 }
 
-func TestRecentEventsAreCapped(t *testing.T) {
+func TestLatestEventsAreCapped(t *testing.T) {
 	r := newRig(t, 1<<20)
-	for i := range 100 {
+	r.store.follows = true
+	for i := range 2 * maxLatest {
 		r.log(Event{T: start, Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: fmt.Sprint("/", i)})
+		r.log(Event{T: start, Type: "view", Visitor: "v", IP: "192.0.2.1"})
 	}
-	v := r.store.visitors["v"]
-	if len(v.Recent) != maxRecentProbe || v.Recent[maxRecentProbe-1].Path != "/99" || v.Requests != 100 {
-		t.Fatalf("%d events, %d requests", len(v.Recent), v.Requests)
-	}
-	r.log(Event{T: start, Type: "claim", Visitor: "v", Claim: "c", IP: "192.0.2.1"})
-	for range 100 {
-		r.log(Event{T: start, Type: "probe", Visitor: "v", IP: "192.0.2.1"})
-	}
-	if len(v.Recent) != maxRecent {
-		t.Fatalf("%d events for a player", len(v.Recent))
+	if l := r.store.latest; len(l) != maxLatest || l[0].Path != "/100" || l[maxLatest-1].Path != "/199" {
+		t.Fatalf("%d events", len(l))
 	}
 	list := []string{}
 	for i := range 40 {

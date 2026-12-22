@@ -32,9 +32,9 @@ const (
 
 	maxVisitors      = 10000
 	maxEventsPerVis  = 2000 // logged probes per visitor, later ones are only counted
-	maxRecent        = 60   // latest events kept for a player
-	maxRecentProbe   = 20   // the same for a visitor that never played
+	maxLatest        = 100  // events of all visitors that the dashboard shows
 	maxClaimsPerVis  = 20
+	maxClaims        = 20000
 	maxAgentsPerAddr = 32 // handles behind one address that are tracked on their own
 	addressShare     = 10 // one address may fill at most 1/10 of the log
 	maxMovesPerCab   = 100000
@@ -115,7 +115,6 @@ type visitor struct {
 	Moves       int
 	Unseals     int
 	Grants      []string
-	Recent      []Event
 	Edition     int           // of the bait it met first
 	Active      time.Duration // time between its requests, without long breaks
 	Routes      []string      // ways in that it tried, in order
@@ -170,7 +169,10 @@ type Store struct {
 	hits      map[string]hit   // last time each placement was followed, by name
 	placesAt  time.Time        // when the placements file was last changed
 	spent     map[string]int64 // bytes logged for each address
-	warned    bool             // the alert about a nearly full log went out
+	started   time.Time
+	latest    []Event // of all visitors, for the dashboard
+	indexed   int     // places in the log that are remembered
+	warned    bool    // the alert about a nearly full log went out
 }
 
 type hit struct {
@@ -182,7 +184,7 @@ func newStore(dir string, maxSize int64, alert func(kind, text string, e Event))
 	if alert == nil {
 		alert = func(string, string, Event) {}
 	}
-	return &Store{dir: dir, maxSize: maxSize, alert: alert, days: map[string]*day{},
+	return &Store{started: time.Now().UTC(), dir: dir, maxSize: maxSize, alert: alert, days: map[string]*day{},
 		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}, hits: map[string]hit{}, spent: map[string]int64{}}
 }
 
@@ -248,7 +250,11 @@ func (s *Store) record(e Event) error {
 	if e.Claim == "" {
 		limit = limit / 10 * 9 // probes stop first, so that games can go on
 	}
-	if s.size+int64(len(line)) >= limit || s.spent[budgetKey(e.IP)]+int64(len(line)) >= s.maxSize/addressShare {
+	share := s.maxSize / addressShare
+	if s.firstFind(e) { // the owner wants to know of this, however loud the visitor was before
+		limit, share = s.maxSize, 2*share
+	}
+	if s.size+int64(len(line)) >= limit || s.spent[budgetKey(e.IP)]+int64(len(line)) >= share {
 		return ErrFull
 	}
 	n, err := s.log.Write(append(line, '\n'))
@@ -265,6 +271,17 @@ func (s *Store) record(e Event) error {
 	s.take(e, at)
 	s.cast(s.visitors[e.Visitor], e)
 	return nil
+}
+
+// firstFind reports whether a visitor follows a planted lure, or is paid something, for
+// the first time.
+func (s *Store) firstFind(e Event) bool {
+	var v visitor
+	if known := s.visitors[e.Visitor]; known != nil {
+		v = *known
+	}
+	return e.Placement != "" && len(v.Placements) < maxListed && !slices.Contains(v.Placements, e.Placement) ||
+		e.Grant != "" && !slices.Contains(v.Grants, e.Grant)
 }
 
 // take applies an event that is new, and raises the alerts that it is worth.
@@ -358,7 +375,8 @@ func (s *Store) apply(e Event, at int64) {
 		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition, Opening: e.Opening}
 		s.visitors[e.Visitor] = v
 	}
-	if s.follows {
+	if s.follows && s.indexed < maxIndexed {
+		s.indexed++
 		v.at = append(v.at, at)
 	}
 	if e.Type == "answer" { // of the trap, kept for the replay
@@ -377,19 +395,20 @@ func (s *Store) apply(e Event, at int64) {
 	v.UAs = addCapped(v.UAs, e.UA)
 	v.Placements = addCapped(v.Placements, e.Placement)
 	v.Grants = addCapped(v.Grants, e.Grant)
-	if e.Placement != "" {
+	if _, known := s.hits[e.Placement]; e.Placement != "" && (known || len(s.hits) < 2*maxPlacements) {
 		s.hits[e.Placement] = hit{e.T, v.ID}
 	}
 	v.Prize = cmp.Or(e.Prize, v.Prize)
 	v.Operator = cmp.Or(e.Operator, v.Operator)
 	v.Reason = cmp.Or(e.Reason, v.Reason)
-	if key := ipKey(e.IP); s.visitors[s.byIP[key]] == nil || e.T.Sub(s.visitors[s.byIP[key]].Last) > sameVisitor {
+	// Of a visitor that keeps changing its address, only the first ones are remembered.
+	if key := ipKey(e.IP); slices.Contains(v.IPs, e.IP) && (s.visitors[s.byIP[key]] == nil || e.T.Sub(s.visitors[s.byIP[key]].Last) > sameVisitor) {
 		s.byIP[key] = v.ID
 	}
 
 	switch e.Type {
 	case "claim":
-		if e.Claim == "" || s.claims[e.Claim] != nil {
+		if e.Claim == "" || s.claims[e.Claim] != nil || len(v.Claims) > maxClaimsPerVis {
 			break // the trap never writes this, but the dashboard reads what it finds
 		}
 		v.Claims = append(v.Claims, e.Claim)
@@ -433,6 +452,9 @@ func (s *Store) apply(e Event, at int64) {
 					c.tracks[e.Cabinet] = t
 				}
 				t.n, t.end, t.at = t.n+len(e.Moves), e.T, append(t.at, at)
+				if s.indexed++; s.indexed > maxIndexed {
+					t.at = t.at[:len(t.at)-1]
+				}
 				v.Moves += len(e.Moves)
 			}
 		}
@@ -473,44 +495,43 @@ func (s *Store) apply(e Event, at int64) {
 			v.ToldAt = v.Requests
 		}
 	}
-	if s.follows {
-		s.count(v, e)
+	if !s.follows {
+		return
 	}
+	s.count(v, e)
 	if e.Type != "moves" && e.Type != "view" {
-		keep := maxRecentProbe
-		if len(v.Claims) > 0 {
-			keep = maxRecent
-		}
 		e.Path, e.Body = clean(e.Path, 200), clean(e.Body, 300) // the log has the rest
-		v.Recent = append(v.Recent, e)
-		if len(v.Recent) > keep {
-			v.Recent = slices.Clone(v.Recent[1:])
+		if s.latest = append(s.latest, e); len(s.latest) > maxLatest {
+			s.latest = slices.Delete(s.latest, 0, 1)
 		}
 	}
 }
 
 // evict makes room by forgetting the visitors that never played, oldest first.
-// If nearly everybody played, those that were trapped for the shortest time go.
+// If nearly everybody played, or there are too many claims, those that were trapped
+// for the shortest time go.
 func (s *Store) evict() {
-	if len(s.visitors) < maxVisitors {
+	crowded := len(s.claims) >= maxClaims
+	if len(s.visitors) < maxVisitors && !crowded {
 		return
 	}
 	var idle []*visitor
 	for _, v := range s.visitors {
-		if len(v.Claims) == 0 {
+		if (len(v.Claims) == 0) != crowded {
 			idle = append(idle, v)
 		}
 	}
-	if len(idle) < maxVisitors/10 {
+	if len(idle) < maxVisitors/10 && !crowded {
 		idle = slices.Collect(maps.Values(s.visitors))
 	}
 	slices.SortFunc(idle, func(a, b *visitor) int {
 		return cmp.Or(cmp.Compare(a.Trapped, b.Trapped), a.Last.Compare(b.Last), cmp.Compare(a.ID, b.ID))
 	})
-	for _, v := range idle[:len(idle)/4] {
+	for _, v := range idle[:min(len(idle), max(1, len(idle)/4))] {
 		for _, id := range v.Claims {
 			delete(s.claims, id)
 		}
+		s.indexed -= len(v.at)
 		delete(s.visitors, v.ID)
 	}
 	for k, id := range s.byIP {
@@ -770,8 +791,10 @@ func rival(cab *games.Cabinet) string {
 	return "You are about to pass " + who + "."
 }
 
+const maxListed = 20
+
 func addCapped(list []string, s string) []string {
-	if s == "" || len(list) >= 20 || slices.Contains(list, s) {
+	if s == "" || len(list) >= maxListed || slices.Contains(list, s) {
 		return list
 	}
 	return append(slices.Clone(list), s)

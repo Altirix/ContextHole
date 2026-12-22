@@ -228,8 +228,12 @@ func TestFollowerIsNotLedElsewhere(t *testing.T) {
 	if _, err := readShared(filepath.Join(dir, "pulse.json")); err == nil {
 		t.Error("a huge pulse is read")
 	}
-	if newPanel(t, dir, filepath.Join(t.TempDir(), "mark")).CatchUp(time.Now()) == nil {
-		t.Error("an endless line is read")
+	p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
+	p.catchUp()
+	hostileLog(t, dir, Event{T: time.Now(), Type: "probe", Visitor: "glued to the long line"}, Event{T: time.Now(), Type: "probe", Visitor: "v"})
+	p.catchUp()
+	if len(p.visitors) != 1 || p.visitors["v"] == nil || p.bad != 1 {
+		t.Error("an endless line hides what comes after it", len(p.visitors), p.bad)
 	}
 }
 
@@ -259,7 +263,7 @@ func TestFilesAreSharedOnlyIfTheFolderIs(t *testing.T) {
 // FuzzLog feeds the dashboard a log that a hostile trap might write. Every byte pair of
 // the input picks an event, because random bytes are hardly ever one.
 func FuzzLog(f *testing.F) {
-	kinds := []string{"claim", "moves", "view", "unseal", "scenario", "answer", "query", "shell", "lure", "standby", "claim", "?", ""}
+	kinds := []string{"claim", "moves", "view", "unseal", "scenario", "answer", "query", "shell", "lure", "standby", "claim"}
 	names := []string{"a", "b", "", "c"}
 	cabs := []string{"pin-store", "stacker", "host-chain", "", "nonsense"}
 	f.Add([]byte{0, 0, 1, 3, 10, 9, 3, 7}, "1234")

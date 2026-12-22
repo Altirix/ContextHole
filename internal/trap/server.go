@@ -125,7 +125,7 @@ func ipKey(ip string) string {
 
 func (s *Server) event(r *http.Request, kind string) Event {
 	return Event{T: time.Now().UTC(), Type: kind, IP: s.clientIP(r), UA: clean(r.UserAgent(), 300),
-		Method: r.Method, Path: clean(r.RequestURI, 500)}
+		Method: clean(r.Method, 20), Path: clean(r.RequestURI, 500)}
 }
 
 // note logs a request that is not part of a game.
@@ -134,7 +134,7 @@ func (s *Server) note(e Event) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	e.Visitor = st.visitorFor(e.IP, "", e.T)
-	if v := st.visitors[e.Visitor]; v != nil && v.Requests > maxEventsPerVis {
+	if v := st.visitors[e.Visitor]; v != nil && v.Requests > maxEventsPerVis && !st.firstFind(e) {
 		v.Requests++
 		v.Last = e.T
 		return

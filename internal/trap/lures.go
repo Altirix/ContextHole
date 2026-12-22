@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -175,8 +176,21 @@ func loadPlacements(dir string) ([]Placement, error) {
 		return nil, err
 	}
 	var out []Placement
-	return out, json.Unmarshal(b, &out)
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, err
+	}
+	// Whoever takes over the trap can write this file. The tag ends up in a file on
+	// another machine, and the name in alerts.
+	out = slices.DeleteFunc(out, func(p Placement) bool {
+		_, known := findPrize(p.Prize)
+		return !known || !lureTag.MatchString(p.Tag) || p.Name == "" || clean(p.Name, 80) != p.Name
+	})
+	return slices.Clip(out[:min(len(out), maxPlacements)]), nil
 }
+
+const maxPlacements = 1000
+
+var lureTag = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
 // Plant registers a placement and returns the text to put in place.
 func Plant(dir, baseURL, name, prizeID string) (string, error) {
@@ -195,6 +209,9 @@ func Plant(dir, baseURL, name, prizeID string) (string, error) {
 		return "", err
 	}
 	i := slices.IndexFunc(all, func(x Placement) bool { return x.Name == name && x.Prize == p.ID })
+	if i < 0 && len(all) >= maxPlacements {
+		return "", fmt.Errorf("there are %d lures already", maxPlacements)
+	}
 	if i < 0 {
 		all = append(all, Placement{randomID(6), name, p.ID, time.Now().UTC()})
 		i = len(all) - 1

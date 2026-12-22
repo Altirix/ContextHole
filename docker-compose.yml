@@ -21,6 +21,9 @@ services:
     volumes:
       - data:/data
     networks: [trap]
+    # It never looks up a name. An address that nobody has keeps Docker from asking the
+    # resolver of the host for it, which would be a way out past the firewall.
+    dns: 192.0.2.1
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -60,12 +63,15 @@ networks:
   # Without masquerading, replies from the internet never find their way back to a
   # connection the trap starts. The host itself stays reachable until
   # "docker-firewall.sh install" has run. The two networks cannot reach each other.
+  # IPv6 stays off, because docker-firewall.sh has rules for IPv4 only.
   trap:
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.name: contexthole0
       com.docker.network.bridge.enable_ip_masquerade: "false"
   # Only a webhook needs a way out, see docs/EXPOSE.md.
   panel:
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.name: contexthole1
       com.docker.network.bridge.enable_ip_masquerade: "${CH_ALLOW_OUT:-false}"

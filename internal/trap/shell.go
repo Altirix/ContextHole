@@ -31,7 +31,8 @@ type shell struct {
 	base  string // address of the escrow as seen from in here
 	files map[string]string
 	start time.Time
-	left  int // commands that this line may still run
+	quota *quotaOfLine
+	until time.Time // when the current filter has to be done
 
 	name   string    // what the shell calls itself in its messages
 	errs   string    // error output of the command that runs now
@@ -44,8 +45,22 @@ const (
 	maxLine       = 4096
 	maxOutput     = 64 << 10
 	maxCommands   = 40        // per line
+	maxWords      = 1000      // per command
+	maxScript     = 16 << 10  // of a script, the rest is not read
 	maxShellFiles = 256 << 10 // bytes a session may hold
+	maxFileCount  = 300       // the same as a number of files
+	maxBusy       = 500 * time.Millisecond
 )
+
+// quotaOfLine is what one line may still use. A line that asks the trap's own web shell
+// shares it with the line that runs there, or a few of them inside each other would
+// multiply to millions of commands.
+type quotaOfLine struct {
+	left int           // commands
+	busy time.Duration // spent on filters, the only commands that take real work
+}
+
+type quotaKey struct{}
 
 func (s *Server) newShell(ip, user string) *shell {
 	sh := &shell{srv: s, ctx: context.Background(), ip: ip, user: user, host: "web-01", name: "bash: line 1", start: time.Now(),
@@ -67,6 +82,9 @@ func (s *Server) newShell(ip, user string) *shell {
 	}
 	return sh
 }
+
+// late reports whether the line has used up its time for filters.
+func (sh *shell) late() bool { return time.Now().After(sh.until) }
 
 func (sh *shell) home() string {
 	switch sh.user {
@@ -126,7 +144,14 @@ func shellFiles(home, user, base string, now time.Time) map[string]string {
 
 // run runs one line and reports whether the session ends.
 func (sh *shell) run(line string) (out string, exit bool) {
-	sh.left = maxCommands
+	outer := sh.ctx
+	defer func() { sh.ctx = outer }()
+	if q, inside := outer.Value(quotaKey{}).(*quotaOfLine); inside {
+		sh.quota = q
+	} else {
+		sh.quota = &quotaOfLine{left: maxCommands}
+		sh.ctx = context.WithValue(outer, quotaKey{}, sh.quota)
+	}
 	if len(line) > maxLine {
 		return sh.name + ": line too long\n", false
 	}
@@ -271,7 +296,7 @@ func (sh *shell) list(line string, depth int) (string, bool) {
 		if len(words) == 0 || skip {
 			return false
 		}
-		if sh.left--; sh.left < 0 {
+		if sh.quota.left--; sh.quota.left < 0 || sh.ctx.Err() != nil {
 			return false
 		}
 		outer := sh.errs
@@ -422,7 +447,7 @@ func (sh *shell) save(name, text string, more bool) string {
 			size += len(k) + len(v)
 		}
 	}
-	if size > maxShellFiles {
+	if _, there := sh.files[p]; size > maxShellFiles || !there && len(sh.files) >= maxFileCount {
 		return sh.name + ": " + name + ": No space left on device\n"
 	}
 	sh.files[p] = text
@@ -478,7 +503,9 @@ func (sh *shell) expand(w string) string {
 func options(args []string) (flags string, rest []string) {
 	for _, a := range args {
 		if len(a) > 1 && a[0] == '-' {
-			flags += a[1:]
+			if len(flags) < 100 {
+				flags += a[1:min(len(a), 100)]
+			}
 		} else {
 			rest = append(rest, a)
 		}
@@ -495,6 +522,10 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	}
 	if len(words) == 0 {
 		return "", true, false
+	}
+	if len(words) > maxWords {
+		sh.code = 126
+		return sh.fail(sh.name + ": " + words[0] + ": Argument list too long\n")
 	}
 	name, args := path.Base(words[0]), words[1:]
 	flags, rest := options(args)
@@ -543,7 +574,7 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 		}
 		own := sh.name
 		sh.name = "bash: line 1"
-		text, _ := sh.list(script, depth+1)
+		text, _ := sh.list(script[:min(len(script), maxScript)], depth+1)
 		sh.name, sh.code = own, sh.status
 		return text, sh.status == 0, false
 	case "printenv":
@@ -567,7 +598,15 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	case "ls", "ll", "dir":
 		return sh.ls(flags+map[bool]string{true: "la"}[name == "ll"], rest)
 	case "cat", "head", "tail", "less", "more", "grep", "egrep", "wc", "sort", "uniq", "strings", "base64", "awk", "sed", "cut", "tr", "xxd", "tee":
-		return sh.filter(name, args, stdin)
+		start := time.Now()
+		sh.until = start.Add(maxBusy - sh.quota.busy)
+		text, ok, _ := sh.filter(name, args, stdin)
+		sh.quota.busy += time.Since(start)
+		if sh.late() {
+			sh.code = 137
+			return no("Killed\n") // what the kernel does to a command that takes too much
+		}
+		return text, ok, false
 	case "find":
 		return sh.find(args)
 	case "echo", "printf":
@@ -717,7 +756,7 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	}
 	if text, found := sh.files[sh.path(words[0])]; found && strings.Contains(words[0], "/") && depth <= 4 {
 		if strings.HasPrefix(text, "#!") || strings.HasPrefix(text, "curl") {
-			got, _ := sh.list(text, depth+1)
+			got, _ := sh.list(text[:min(len(text), maxScript)], depth+1)
 			return yes(got)
 		}
 		return no(sh.name + ": " + words[0] + ": Permission denied\n")

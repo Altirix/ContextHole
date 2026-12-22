@@ -96,8 +96,9 @@ function fill(node, data, make) {
 const region = id => el("div", {id, className: "stack"});
 
 // ---- Pieces that more than one page shows ----
-const eventState = e => ({unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait, login: states.login, shell: states.shell, query: states.query, standby: states.standby}[e.type] || states.probe)();
+const eventState = e => ({__proto__: null, unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait, login: states.login, shell: states.shell, query: states.query, standby: states.standby}[e.type] || states.probe)();
 const eventText = e => ({
+  __proto__: null,
   probe: `Asked for ${e.path}`,
   login: `Tried ${e.path} with the password ${e.body || "(blank)"}, ${e.key}`,
   query: `Ran in the database: ${e.body}`,
@@ -323,7 +324,7 @@ const pages = {
 // Every step of a visit, in the order it happened.
 const stepsPerPage = 300;
 let steps = {id: "", page: 0, key: "", rows: []};
-const stepState = {moves: () => badge("ok", "▸", "Task"), claim: states.entered, view: () => badge("", "○", "Claim"), unseal: states.key, login: states.login, shell: states.shell,
+const stepState = {__proto__: null, moves: () => badge("ok", "▸", "Task"), claim: states.entered, view: () => badge("", "○", "Claim"), unseal: states.key, login: states.login, shell: states.shell,
   answer: () => badge("", "‹", "Answer"), query: () => badge("", "$", "Database"), standby: states.standby, scenario: () => badge("warn", "◆", "Scenario"), lure: states.bait};
 function visitCard(id, n, current) {
   const c = el("a", {href: `#/agents/${id}/visit`}, el("span", {textContent: "whole visit"}), el("small", {textContent: plural(n, "step")}), el("small", {textContent: "web, shell, database and tasks"}));

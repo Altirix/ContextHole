@@ -24,6 +24,11 @@ let
     panelUser
   ];
 
+  # Without its firewall neither of them runs.
+  firewallUnit = lib.optional cfg.blockOutgoing (
+    if config.networking.nftables.enable then "nftables.service" else "firewall.service"
+  );
+
   # Networks that belong to the owner. Alerts have no reason to go there.
   private4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16";
   private6 = "fc00::/7, fe80::/10";
@@ -76,11 +81,6 @@ let
     ProtectProc = "invisible";
     ProtectSystem = "strict";
     RemoveIPC = true;
-    RestrictAddressFamilies = [
-      "AF_INET"
-      "AF_INET6"
-      "AF_UNIX"
-    ];
     RestrictNamespaces = true;
     RestrictRealtime = true;
     RestrictSUIDSGID = true;
@@ -275,7 +275,10 @@ in
         content = ''
           chain output {
             type filter hook output priority filter; policy accept;
-            meta skuid != { ${lib.concatStringsSep ", " bothUsers} } accept
+            meta skuid { ${lib.concatStringsSep ", " bothUsers} } jump guarded
+          }
+          # Only for those two. The kernel's own packets have no user, and IPv6 needs them.
+          chain guarded {
             ct state established,related accept
             meta skuid ${user} drop
             ${lib.optionalString webhook ''
@@ -290,16 +293,20 @@ in
     };
     # The build checks the rules in a sandbox, where these users do not exist.
     networking.nftables.preCheckRuleset = lib.mkIf cfg.blockOutgoing ''
-      sed -i -e 's/skuid != { ${lib.concatStringsSep ", " bothUsers} }/skuid != nobody/' -e 's/skuid ${user} /skuid nobody /' ruleset.conf
+      sed -i -e 's/skuid { ${lib.concatStringsSep ", " bothUsers} }/skuid nobody/' -e 's/skuid ${user} /skuid nobody /' ruleset.conf
     '';
     networking.firewall.extraCommands =
       lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
         ''
           for t in iptables ip6tables; do
+            $t -w -N contexthole 2>/dev/null || true
+            # Closed first, so that there is no gap while the rules are made again.
+            $t -w -I contexthole -j DROP
+            while $t -w -D contexthole 2 2>/dev/null; do :; done
             for u in ${toString bothUsers}; do
-              $t -w -D OUTPUT -m owner --uid-owner $u -j contexthole 2>/dev/null || true
+              $t -w -C OUTPUT -m owner --uid-owner $u -j contexthole 2>/dev/null ||
+                $t -w -A OUTPUT -m owner --uid-owner $u -j contexthole
             done
-            $t -w -F contexthole 2>/dev/null || $t -w -N contexthole
             $t -w -A contexthole -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
             $t -w -A contexthole -m owner --uid-owner ${user} -j DROP
           done
@@ -312,9 +319,7 @@ in
             ip46tables -A contexthole -p tcp --dport 443 -j RETURN
           ''}
           ip46tables -A contexthole -j DROP
-          for u in ${toString bothUsers}; do
-            ip46tables -A OUTPUT -m owner --uid-owner $u -j contexthole
-          done
+          ip46tables -D contexthole 1
         '';
     networking.firewall.extraStopCommands =
       lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
@@ -340,7 +345,8 @@ in
       description = "ContextHole honeypot";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
-      after = [ "network-online.target" ];
+      after = [ "network-online.target" ] ++ firewallUnit;
+      requires = firewallUnit;
       environment = {
         CH_DATA = stateDir;
         CH_TRAP_ADDR = lib.concatStringsSep "," cfg.listen;
@@ -369,6 +375,12 @@ in
         StateDirectoryMode = "0750"; # the dashboard's user is in the group
         UMask = "0077";
         InaccessiblePaths = [ "-${panelDir}" ];
+        # No local sockets: the name service of the host would do lookups for it, as another
+        # user that the firewall lets through.
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+        ];
         LoadCredential = lib.optional (cfg.canaryAwsFile != null) "canary:${cfg.canaryAwsFile}";
         LimitNOFILE = 8192;
       };
@@ -377,7 +389,9 @@ in
     systemd.services.contexthole-panel = {
       description = "ContextHole dashboard and alerts";
       wantedBy = [ "multi-user.target" ];
-      after = [ "contexthole.service" ]; # which makes the folder, but may fail and be reported
+      # The trap makes the folder, but may fail and be reported.
+      after = [ "contexthole.service" ] ++ firewallUnit;
+      requires = firewallUnit;
       environment = {
         CH_DATA = stateDir;
         CH_PANEL_DATA = panelDir;
@@ -393,6 +407,11 @@ in
         ExecStart = "${lib.getExe cfg.package} panel";
         User = panelUser;
         Group = panelUser;
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+          "AF_UNIX"
+        ];
         StateDirectory = "contexthole-panel";
         StateDirectoryMode = "0700";
         UMask = "0077";

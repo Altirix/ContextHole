@@ -82,6 +82,18 @@ pkgs.testers.runNixOSTest {
         m.succeed("runuser -u contexthole-panel -- head -c 1 /var/lib/contexthole/pulse.json")
         m.fail("runuser -u contexthole-panel -- touch /var/lib/contexthole/x")
         m.fail("runuser -u contexthole-panel -- sh -c 'echo >> /var/lib/contexthole/events.jsonl'")
+        # The host itself keeps IPv6, whose neighbour lookups belong to no user.
+        m.succeed("ping -6 -c 1 -W 5 attacker")
+        # No local socket either, or the name service would do lookups for the trap.
+        families = m.succeed("systemctl show -p RestrictAddressFamilies contexthole")
+        assert "AF_UNIX" not in families, families
+        # Setting the rules again leaves them as they were, and the trap needs them.
+        unit = "nftables" if m is trap2 else "firewall"
+        m.succeed(f"systemctl reload {unit}")
+        m.fail("runuser -u contexthole -- curl -sf --max-time 5 http://attacker:8000/hostname")
+        m.succeed("curl -sf --max-time 5 http://attacker:8000/hostname")
+        m.succeed(f"systemctl show -p Requires contexthole contexthole-panel | grep -c {unit}.service | grep 2")
+    print(trap.succeed("iptables -S contexthole; ip6tables -S contexthole"))
     assert len(trap2.succeed("contexthole token").strip()) == 48
     assert trap.succeed("contexthole token").strip() == "a-token-for-the-test"
     attacker.succeed("curl -sf http://trap2:8080/.env | grep recovery/db-primary")

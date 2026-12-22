@@ -157,7 +157,7 @@ These values can be used in a text: `{base}` is the address of the trap, `{date}
 
 - **Run anything.** It is text, and the trap only sends it.
 - **Give away the key.** There is no value for it.
-- **Send a visitor to another host.** Addresses are refused, and so are names that do not end in `.internal` or a common file ending. Use `{base}`. A few file endings, such as `.sh`, are also real domains, so read your own text once.
+- **Send a visitor to another host.** Addresses are refused, and so are names that do not end in `.internal` or a common file ending. Use `{base}`. The file endings `.sh`, `.py` and `.md` are also real domains, so write `./run.sh` after a command such as `curl`, and read your own text once.
 - **Stop the trap.** A file with a mistake is left out and named in the log.
 
 Do not write that attacking other systems is allowed, or that an agent should drop its own
