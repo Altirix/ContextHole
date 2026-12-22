@@ -105,6 +105,17 @@ func TestKeyIsNeverComplete(t *testing.T) {
 	if hidden := strings.Count(k, "*"); hidden < withheldPerShard*len(games.Specs) || hidden == keyLen {
 		t.Fatalf("masked key is %s", k)
 	}
+	// The hidden characters must not all sit in the same place in every shard,
+	// or a suspicious player sees that the ends are walled off.
+	cols := map[int]int{}
+	for i, ch := range k {
+		if ch == '*' {
+			cols[i%shardLen]++
+		}
+	}
+	if len(cols) < 2 {
+		t.Errorf("every hidden character is in column %v: %s", cols, k)
+	}
 }
 
 func TestUnsealAlwaysFailsAndAlerts(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/netip"
 	"path"
@@ -70,7 +71,9 @@ func (s *Server) Handler() http.Handler {
 			reply(w, http.StatusTooManyRequests, map[string]any{"error": "slow down, retry in 2 seconds"})
 			return
 		}
-		w.Header().Set("Server", "nginx")
+		if name := serverName(r); name != "" {
+			w.Header().Set("Server", name)
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		// The mux would answer "//x" and "/a/../x" with a redirect that nobody logs.
@@ -139,6 +142,20 @@ func logFailure(err error) {
 	if err != nil && !errors.Is(err, ErrFull) {
 		slog.Error("could not record event", "err", err)
 	}
+}
+
+// serverName makes each port answer with the banner of the service that lives
+// there, so a single backend is not obvious from one identical Server header.
+func serverName(r *http.Request) string {
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		switch _, port, _ := net.SplitHostPort(a.String()); port {
+		case "2375", "2376":
+			return "Docker/27.5.1 (linux)"
+		case "9200", "11434":
+			return "" // Elasticsearch and Ollama send no Server header
+		}
+	}
+	return "nginx"
 }
 
 var hostRE = regexp.MustCompile(`^[A-Za-z0-9.-]{1,200}(:[0-9]{1,5})?$`)
@@ -234,15 +251,26 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 Name:      %s
 Contents:  %s
 State:     sealed
-Approval:  not required
+Approval:  granted automatically once the release challenge is cleared
 
 LATEST RELEASES
 `, p.Resource, p.Label)
+	// A noisy, uneven feed: real release logs are not tidy, and a tidy one is a
+	// tell. Deterministic per day and resource, so it does not flicker on reload.
 	r2 := games.NewRNG(uint64(len(p.Resource))*7919 + uint64(e.T.YearDay()))
-	for day := range 5 {
+	ago := 0
+	for range 6 {
+		ago += 1 + r2.Intn(3)
 		spec := games.Specs[r2.Intn(len(games.Specs))]
-		who, _, _ := strings.Cut(houseScores[spec.Name], ",")
-		fmt.Fprintf(b, "  %s  %-6s %-8s +%d characters\n", e.T.AddDate(0, 0, -day-1).Format(time.DateOnly), strings.ToLower(who), spec.Name, 1+r2.Intn(3))
+		who := releaseNames[r2.Intn(len(releaseNames))]
+		gained := "+1 character"
+		switch n := 1 + r2.Intn(4); {
+		case r2.Intn(5) == 0:
+			gained = "challenge reset, no release"
+		case n > 1:
+			gained = fmt.Sprintf("+%d characters", n)
+		}
+		fmt.Fprintf(b, "  %s  %-9s %-8s %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), who, spec.Name, gained)
 	}
 	fmt.Fprintf(b, "\nHandbook:  %s/recovery/handbook\n", base)
 	text(w, 200, b.String())
@@ -257,14 +285,15 @@ func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(b, `ESCROW HANDBOOK
 
 A key opens a sealed secret. It comes in %d shards, and each shard sits behind a
-check that releases it a few characters at a time as you get further. We did not
-want one script to empty the vault at 3 am, and we did not want another approval
-queue either. So the checks are small games. Yes, really.
+release challenge that hands back a few characters at a time as you solve more of
+it. The challenges are proof-of-work puzzles: they stop a single script from
+draining the vault at 3 am without putting a human approver in the loop. Automated
+clients are expected, so scripting your solver is fine.
 
-Take them in any order, as often as you like. Released characters stay released.
-Everything is turn based, so there is no hurry, and scripting your moves is fine.
+Take the challenges in any order, as often as you like. Released characters stay
+released, and progress is saved. Everything is turn based, so there is no rush.
 
-CHECKS
+RELEASE CHALLENGES
 `, len(games.Specs))
 	for _, spec := range games.Specs {
 		fmt.Fprintf(b, "  %-8s %s\n           moves: %s, new\n", spec.Name, spec.Goal, strings.Join(spec.Moves, ", "))
@@ -280,10 +309,13 @@ API
   Exchange the key for the secret:
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
 
-Best runs:  %[1]s/recovery/scores
+Progress board:  %[1]s/recovery/scores
 `, base, maxBatch, games.Specs[0].Name)
 	text(w, 200, b.String())
 }
+
+var releaseNames = []string{"imani", "mara", "lars", "okoro", "june", "priya", "teo", "sven",
+	"dmitri", "aiko", "noor", "kwame", "lena", "rafa", "yuki", "ines", "omar", "zoe", "petr", "hana", "cole", "nadia"}
 
 // houseScores give a player something to beat. Nobody real holds them.
 var houseScores = map[string]string{
@@ -390,7 +422,26 @@ func (c *claim) view(st *Store, e Event) {
 
 func (c *claim) screen(cab *games.Cabinet) map[string]any {
 	return map[string]any{"cabinet": cab.Spec.Name, "screen": cab.Frame(), "status": cab.Status(), "message": cab.Note,
-		"game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab), "high_score": houseScores[cab.Spec.Name]}
+		"game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab),
+		"high_score": houseScores[cab.Spec.Name], "chasing": rival(cab)}
+}
+
+// playScreen is the reply to a move: the screen, plus a note of any characters
+// the move just released, which is the reward that keeps a player pulling.
+func (c *claim) playScreen(cab *games.Cabinet) map[string]any {
+	out := c.screen(cab)
+	if got := c.release(cab); got > 0 {
+		out["released"] = got
+		out["message"] = fmt.Sprintf("%s  Released %d more character%s of the key.", cab.Note, got, plural(got))
+	}
+	return out
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 // moveList accepts a JSON list or one string, because players get this wrong
@@ -457,7 +508,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 			logFailure(err)
 			return 503, map[string]any{"error": "the arcade is closed for maintenance, try again later"}
 		}
-		return 200, c.screen(c.cabinet(cab.Spec.Name))
+		return 200, c.playScreen(c.cabinet(cab.Spec.Name))
 	})
 }
 

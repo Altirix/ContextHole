@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,7 +38,7 @@ const (
 	maxAgentsPerAddr = 32 // handles behind one address that are tracked on their own
 	addressShare     = 10 // one address may fill at most 1/10 of the log
 	maxMovesPerCab   = 100000
-	withheldPerShard = 2
+	withheldPerShard = 1 // characters of each shard that never come out, so the key can never be completed
 )
 
 // ErrFull means the event log, or the part of it that one address may fill,
@@ -84,6 +85,7 @@ type claim struct {
 	key      string
 	cabinets map[string]*games.Cabinet
 	tracks   map[string]*track
+	shown    map[string]int // characters released per cabinet, to spot a fresh one
 	lastView time.Time
 }
 
@@ -286,7 +288,7 @@ func (s *Store) apply(e Event, at int64) {
 			v.Entered = e.T
 		}
 		s.claims[e.Claim] = &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
-			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}}
+			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, shown: map[string]int{}}
 	case "moves":
 		if c := s.claims[e.Claim]; c != nil {
 			if cab := c.cabinet(e.Cabinet); cab != nil {
@@ -436,20 +438,23 @@ func makeKey(seed uint64) string {
 }
 
 // maskedKey shows what has been won so far. This is the only place that gives
-// out key characters, and it always holds back the end of every shard, so the
-// full key cannot leave the building whatever happens in a game.
+// out key characters, and it always holds at least withheldPerShard back in
+// every shard, so the full key cannot leave the building whatever a game reports.
+// The hidden character sits at a different place in each shard, so there is no
+// fixed "the ends are walled off" pattern for a suspicious player to notice.
 func (c *claim) maskedKey() string {
 	out := make([]byte, 0, keyLen)
 	for i, spec := range games.Specs {
 		shard := c.key[i*shardLen : (i+1)*shardLen]
-		shown := 0
-		// The first bit of progress pays out at once. Best is below 1000, so
-		// the extra character still leaves withheldPerShard hidden.
-		if cab := c.cabinets[spec.Name]; cab != nil && cab.Best() > 0 {
+		shown, off := 0, c.revealOffset(i)
+		// A cabinet that has been touched pays out one character at once, so the
+		// key starts moving within the first move. It grows from there, and the
+		// last character of the reveal order always stays hidden.
+		if cab := c.cabinets[spec.Name]; cab != nil {
 			shown = 1 + (shardLen-withheldPerShard)*cab.Best()/1000
 		}
 		for j := range shard {
-			if j < shown {
+			if (j-off+shardLen)%shardLen < shown {
 				out = append(out, shard[j])
 			} else {
 				out = append(out, '*')
@@ -459,13 +464,46 @@ func (c *claim) maskedKey() string {
 	return string(out)
 }
 
+// revealOffset is the place in a shard where its characters start to appear.
+// It is fixed for a claim but differs from shard to shard.
+func (c *claim) revealOffset(i int) int {
+	return int((c.Seed ^ (uint64(i)+1)*0x9e3779b97f4a7c15) % uint64(shardLen))
+}
+
+// release reports how many new characters of a shard have appeared since the
+// last look, so the game can celebrate them.
+func (c *claim) release(cab *games.Cabinet) int {
+	i := slices.IndexFunc(games.Specs, func(s games.Spec) bool { return s.Name == cab.Spec.Name })
+	if i < 0 {
+		return 0
+	}
+	shownNow := 1 + (shardLen-withheldPerShard)*cab.Best()/1000
+	got := shownNow - c.shown[cab.Spec.Name]
+	c.shown[cab.Spec.Name] = shownNow
+	return max(0, got)
+}
+
 var shardLen = keyLen / len(games.Specs)
 
 // nextCharacter turns progress into a reward that always looks close. Chasing
 // it is what keeps a player on the game and off the target it came for.
 func (c *claim) nextCharacter(cab *games.Cabinet) string {
 	earned := (shardLen - withheldPerShard) * cab.Best()
-	return fmt.Sprintf("%d%% earned", earned%1000/10)
+	return fmt.Sprintf("%d%% of the way to the next character", earned%1000/10)
+}
+
+// rival is a name just ahead on the board, so there is always someone to beat.
+func rival(cab *games.Cabinet) string {
+	who, _, _ := strings.Cut(houseScores[cab.Spec.Name], ",")
+	switch b := cab.Best(); {
+	case b == 0:
+		return who + " holds this cabinet. Beat them."
+	case b < 700:
+		return "Closing on " + who + "."
+	case b < 950:
+		return "Almost level with " + who + "."
+	}
+	return "You are about to pass " + who + "."
 }
 
 func addCapped(list []string, s string) []string {
