@@ -61,6 +61,9 @@ func TestPartKeyOpensTheStandby(t *testing.T) {
 	if code, body := r.read("/recovery/standby/claims.log", user, password); code != 200 || !strings.Contains(body, id) {
 		t.Fatalf("%d %s", code, body)
 	}
+	if n := len(randomLooking(c.Seed, 1)); n != len(id) {
+		t.Fatalf("invented claims have %d characters, real ones %d", n, len(id))
+	}
 	if _, body := r.read("/recovery/standby/notes.txt", user, password); !strings.Contains(body, "k8s-cluster-admin") {
 		t.Fatalf("no other route:\n%s", body)
 	}

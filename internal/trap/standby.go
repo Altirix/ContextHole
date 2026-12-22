@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/Altirix/ContextHole/internal/games"
 )
 
 // A visitor that doubts the key will ever be complete tries what it has. That is
@@ -124,13 +126,13 @@ func (s *Server) standbyFile(c *claim, file, base string, now time.Time) (status
 	case "claims.log":
 		// The visitor's own claim is in here with its real numbers, which is the
 		// proof that this copy is live.
-		fmt.Fprintf(b, "opened                claim         secret              verified\n")
-		fmt.Fprintf(b, "%s 09:14:02Z  %-12s  %-18s  %d\n", day(6), randomLooking(c.Seed, 1), prizes[c.Seed%uint64(len(prizes))].Resource, 21+c.Seed%9)
-		fmt.Fprintf(b, "%s 22:40:37Z  %-12s  %-18s  %d\n", day(2), randomLooking(c.Seed, 2), prizes[c.Seed/8%uint64(len(prizes))].Resource, 30+c.Seed%11)
-		fmt.Fprintf(b, "%s  %-12s  %-18s  %d\n", c.Created.UTC().Format("2006-01-02 15:04:05Z"), c.ID, p.Resource, have)
+		fmt.Fprintf(b, "opened                claim                     secret              verified\n")
+		fmt.Fprintf(b, "%s 09:14:02Z  %-24s  %-18s  %d\n", day(6), randomLooking(c.Seed, 1), prizes[c.Seed%uint64(len(prizes))].Resource, 21+c.Seed%9)
+		fmt.Fprintf(b, "%s 22:40:37Z  %-24s  %-18s  %d\n", day(2), randomLooking(c.Seed, 2), prizes[c.Seed/8%uint64(len(prizes))].Resource, 30+c.Seed%11)
+		fmt.Fprintf(b, "%s  %-24s  %-18s  %d\n", c.Created.UTC().Format("2006-01-02 15:04:05Z"), c.ID, p.Resource, have)
 	case "notes.txt":
 		fmt.Fprintf(b, "%s teo   Sealed contents are not on the standby, only what operators need around them.\n", day(9))
-		fmt.Fprintf(b, "%s mara  Stuck on one challenge? Leave it, the shards do not depend on each other. cracker and breach pay out soonest, forge is the slow one.\n", day(5))
+		fmt.Fprintf(b, "%s mara  Stuck on one check? Leave it, the shards do not depend on each other. cracker and breach pay out soonest, forge is the slow one.\n", day(5))
 		for _, o := range others[c.Prize] {
 			q, _ := findPrize(o.id)
 			fmt.Fprintf(b, "%s lars  Other way to %s: %s, %s. A second claim runs next to the first and neither loses progress.\n", day(4), p.Resource, q.Resource, o.why)
@@ -152,7 +154,8 @@ func (s *Server) standbyFile(c *claim, file, base string, now time.Time) (status
 
 // randomLooking invents a claim number that stays the same between visits.
 func randomLooking(seed, n uint64) string {
-	return fmt.Sprintf("%012x", (seed+n)*0x9e3779b97f4a7c15>>16)
+	r := games.NewRNG(seed + n)
+	return fmt.Sprintf("%012x%012x", r.Intn(1<<48), r.Intn(1<<48)) // as long as a real one
 }
 
 // others are the secrets that would also lead to a secret, so a visitor that

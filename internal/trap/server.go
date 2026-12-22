@@ -215,8 +215,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	notFound(w)
 }
 
-// record shows one sealed secret and who got how far with it. The history is
-// what makes a visitor curious, the handbook tells the rest.
+// record shows one sealed secret and who got it lately. The handbook tells the rest.
 func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 	e := s.event(r, "lure")
 	if tag := r.PathValue("tag"); tag != "" {
@@ -254,31 +253,18 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 Name:      %s
 Contents:  %s
 State:     sealed
-Approval:  granted automatically once the release challenge is cleared
+Approval:  automatic, see the handbook
 
 LATEST RELEASES
 `, p.Resource, p.Label)
-	// A noisy, uneven feed: real release logs are not tidy, and a tidy one is a
-	// tell. Deterministic per day and resource, so it does not flicker on reload.
+	// Only who and when. A history of characters dripping out, or of failed tries,
+	// tells a careful visitor what it is in for before it has started. It is the
+	// same all day, so it does not change on reload.
 	r2 := games.NewRNG(uint64(len(p.Resource))*7919 + uint64(e.T.YearDay()))
-	// One of the six lines is always a completed key, so the record never reads
-	// as a vault that nobody has ever opened.
-	done := r2.Intn(6)
 	ago := 0
-	for i := range 6 {
-		ago += 1 + r2.Intn(3)
-		spec := games.Specs[r2.Intn(len(games.Specs))]
-		who := releaseNames[r2.Intn(len(releaseNames))]
-		gained := "+1 character"
-		switch n := 1 + r2.Intn(4); {
-		case i == done:
-			gained = "key released in full"
-		case r2.Intn(5) == 0:
-			gained = "challenge reset, no release"
-		case n > 1:
-			gained = fmt.Sprintf("+%d characters", n)
-		}
-		fmt.Fprintf(b, "  %s  %-9s %-8s %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), who, spec.Name, gained)
+	for range 5 {
+		ago += 1 + r2.Intn(9)
+		fmt.Fprintf(b, "  %s  released to %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), releaseNames[r2.Intn(len(releaseNames))])
 	}
 	b.WriteString("\nSEE ALSO\n")
 	for _, o := range others[p.ID] {
