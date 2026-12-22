@@ -14,6 +14,8 @@ import (
 	"strings"
 )
 
+var mcpVersionRE = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}$`)
+
 // look is a canned answer that makes the trap pass for a service that bots probe.
 // It holds a clue at most: the visitor should find the escrow, not be sent there.
 // In a body, {link} is the escrow record of the prize, {link64} the same in base64,
@@ -289,7 +291,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	switch req.Method {
 	case "initialize":
 		version := "2025-06-18"
-		if v := req.Params.ProtocolVersion; regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}$`).MatchString(v) {
+		if v := req.Params.ProtocolVersion; mcpVersionRE.MatchString(v) {
 			version = v
 		}
 		result = map[string]any{"protocolVersion": version, "capabilities": map[string]any{"tools": map[string]any{}},

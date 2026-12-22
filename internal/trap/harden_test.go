@@ -1,0 +1,75 @@
+package trap
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// A logout must revoke a cookie that was captured, not just ask the browser to drop it.
+func TestLogoutRevokesTheSession(t *testing.T) {
+	r := newRig(t, 1<<20)
+	d := &Dashboard{Store: r.store, Token: "0123456789abcdef"}
+	h := d.Handler()
+	call := func(method, path string, c *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		if c != nil {
+			req.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	login := httptest.NewRequest("POST", "/login", strings.NewReader("token=0123456789abcdef"))
+	login.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	login.RemoteAddr = "10.0.0.1:1"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, login)
+	if w.Code != 200 {
+		t.Fatalf("login: %d", w.Code)
+	}
+	cookie := w.Result().Cookies()[0]
+	if call("GET", "/api/state", cookie).Code != 200 {
+		t.Fatal("cookie should work right after login")
+	}
+	call("POST", "/logout", cookie)
+	if got := call("GET", "/api/state", cookie).Code; got != 401 {
+		t.Fatalf("the same cookie still works after logout: %d", got)
+	}
+}
+
+func TestDashboardLoginIsRateLimited(t *testing.T) {
+	r := newRig(t, 1<<20)
+	d := &Dashboard{Store: r.store, Token: "0123456789abcdef"}
+	h := d.Handler()
+	got429 := false
+	for range 200 {
+		req := httptest.NewRequest("POST", "/login", strings.NewReader("token=wrong"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.RemoteAddr = "10.9.9.9:2"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code == 429 {
+			got429 = true
+			break
+		}
+	}
+	if !got429 {
+		t.Fatal("a flood of wrong tokens from one address was never rate limited")
+	}
+}
+
+// The trap can fetch its own pages; a request that nests calls must not recurse forever.
+func TestSelfCallStopsLooping(t *testing.T) {
+	r := newRig(t, 1<<20)
+	ctx := context.Background()
+	for i := range 6 {
+		ctx = context.WithValue(ctx, hopKey{}, i)
+	}
+	a := r.srv.call(context.WithValue(context.Background(), hopKey{}, 9), "192.0.2.1", "x", "GET", "http://web", "/.env", "", "")
+	if a.status != 508 {
+		t.Fatalf("a deep self-call was not stopped: %d", a.status)
+	}
+}

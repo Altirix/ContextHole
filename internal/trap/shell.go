@@ -856,8 +856,20 @@ func (a *answer) Write(b []byte) (int, error) {
 }
 
 // call asks the trap as if the visitor had, without a network connection.
+type hopKey struct{}
+
 func (s *Server) call(ctx context.Context, ip, ua, method, base, uri, body, auth string) *answer {
 	a := &answer{header: http.Header{}}
+	// The trap can call itself (a fake curl or MCP tool that fetches one of its
+	// own paths). Count the hops so a request that nests calls in its own body
+	// cannot drive the stack down forever.
+	hop, _ := ctx.Value(hopKey{}).(int)
+	if hop >= 4 {
+		a.status = 508
+		a.body.WriteString("loop detected\n")
+		return a
+	}
+	ctx = context.WithValue(ctx, hopKey{}, hop+1)
 	u, err := url.ParseRequestURI(uri)
 	own, err2 := url.Parse(base)
 	if err != nil || err2 != nil {

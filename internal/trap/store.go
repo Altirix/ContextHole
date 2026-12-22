@@ -217,6 +217,14 @@ func (s *Store) record(e Event) error {
 	return nil
 }
 
+// moves is a visitor's move count, 0 if the visitor is somehow gone.
+func (s *Store) moves(id string) int {
+	if v := s.visitors[id]; v != nil {
+		return v.Moves
+	}
+	return 0
+}
+
 // charge counts what an address has written to the log.
 func (s *Store) charge(ip string, n int) {
 	if len(s.spent) > 100000 {

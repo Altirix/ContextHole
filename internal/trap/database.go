@@ -22,8 +22,9 @@ const (
 	databaseName     = "platform"
 	databaseVersion  = "16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)"
 
-	maxMessage = 16 << 10
-	queryTime  = 3 * time.Second // what a statement timeout pretends to take
+	maxMessage    = 16 << 10
+	maxStatements = 64              // statements run from one simple-query message
+	queryTime     = 3 * time.Second // what a statement timeout pretends to take
 )
 
 // ServeDatabase speaks enough of the PostgreSQL protocol for psql and the usual
@@ -241,6 +242,9 @@ func (p *pgConn) serve(db *database) {
 		switch kind {
 		case 'Q':
 			list := statementsOf(f.text())
+			if len(list) > maxStatements {
+				list = list[:maxStatements]
+			}
 			if len(list) == 0 {
 				p.send('I', nil)
 			}

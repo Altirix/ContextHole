@@ -22,7 +22,7 @@ fuzzed.
 | Medium | A failed webhook wrote its secret address to the journal | Only the reason is logged |
 | Medium | A visitor's text could be a disguised link in a Slack or Discord alert | It is shown as code |
 | Medium | A visitor could flood you with alerts by trying the key again and again | One alert per agent, and at most one a second |
-| Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it. [EXPOSE.md](EXPOSE.md) has the rules for Docker |
+| Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it, and the Docker Compose file runs it on an `internal` network, so neither can start a connection out of the box |
 | Low | Paths such as `/a/../.env` were redirected and not logged | They are logged and answered |
 | Low | Every unknown lure address read a file again | Only when the file changed |
 | Low | The dashboard cookie could travel without TLS behind a TLS proxy | It is marked secure there |

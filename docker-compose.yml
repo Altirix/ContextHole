@@ -20,11 +20,18 @@ services:
       CH_TRUSTED_PROXIES: ${CH_TRUSTED_PROXIES:-}
     volumes:
       - data:/data
+    networks: [trap]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
     pids_limit: 200
     cpus: 1
+networks:
+  # internal: Docker gives the trap no route out. Published ports still reach it,
+  # but it can start no connection of its own, the same posture as blockOutgoing
+  # on NixOS. A webhook needs a way out, see docs/EXPOSE.md.
+  trap:
+    internal: true
 volumes:
   data:

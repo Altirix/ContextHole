@@ -557,8 +557,10 @@ func (db *database) item(p *parser) (item, *sqlError) {
 		}
 		it.name, it.col = t.text, t.text
 	}
-	if p.is(":") && p.is(":") {
-		p.next() // a cast
+	if p.is(":") { // a :: cast
+		if p.is(":") {
+			p.next()
+		}
 	}
 	if p.is("as") {
 		it.name = p.next().text
@@ -645,6 +647,9 @@ func where(p *parser, column func(string) (int, *sqlError)) (func([]string) bool
 				}
 				if op == "ilike" || op == "~*" {
 					want = "(?i)" + want
+				}
+				if len(want) > 512 {
+					return nil, &sqlError{"2201B", "invalid regular expression"}
 				}
 				re, err := regexp.Compile("(?s)" + want)
 				if err != nil {

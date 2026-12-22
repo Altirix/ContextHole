@@ -12,7 +12,9 @@ COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
 ENV CH_DATA=/data CH_DASH_ADDR=0.0.0.0:9090
 VOLUME /data
-EXPOSE 8080 9090 22 23 443 5432
+# The dashboard port (9090) is deliberately not EXPOSEd: reach it over an SSH
+# tunnel, never by publishing it. docs/EXPOSE.md explains.
+EXPOSE 8080 22 23 443 5432
 HEALTHCHECK CMD ["/contexthole", "health"]
 ENTRYPOINT ["/contexthole"]
 CMD ["serve"]

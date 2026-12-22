@@ -225,7 +225,7 @@ func dashToken() (string, error) {
 	raw := make([]byte, 24)
 	rand.Read(raw)
 	t = hex.EncodeToString(raw)
-	fmt.Fprintf(os.Stderr, "\n  Dashboard token (also in %s):\n  %s\n\n", file, t)
+	fmt.Fprintf(os.Stderr, "\n  Dashboard token written to %s (read it with: cat %s)\n\n", file, file)
 	return t, os.WriteFile(file, []byte(t+"\n"), 0o600)
 }
 

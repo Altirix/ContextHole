@@ -111,21 +111,32 @@ CH_TELNET_ADDR=:23
 CH_POSTGRES_ADDR=:5432
 ```
 
-Published ports go around `ufw`. These rules stop the container from starting connections.
-They are gone after a restart of the host unless you save them:
+The shipped `docker-compose.yml` puts the trap on an `internal` Docker network, so
+Docker itself gives it no route out: published ports still reach it, but it can start
+no connection of its own. This needs no host firewall rules and survives a reboot. Check
+it after `docker compose up -d`:
 
 ```
-sudo iptables -I DOCKER-USER -i contexthole0 -j DROP
-sudo iptables -I DOCKER-USER -i contexthole0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-sudo iptables -I INPUT -i contexthole0 -m conntrack --ctstate NEW -j DROP
-docker compose up -d --build
+docker compose exec contexthole /contexthole health   # still answers
+docker run --rm --network container:$(docker compose ps -q contexthole) busybox \
+  wget -T3 -qO- https://example.com   # must fail: no route to the internet
 ```
 
-They also stop the webhook. To allow it, add this rule last:
+A webhook needs a way out, which the internal network blocks. Give the service a second
+network that is not internal, and nothing else:
 
+```yaml
+services:
+  contexthole:
+    networks: [trap, out]
+networks:
+  out:
+    driver: bridge
 ```
-sudo iptables -I DOCKER-USER -i contexthole0 -p tcp --dport 443 -j ACCEPT
-```
+
+That still keeps the trap off your own machines, because an `internal` plus a bridge
+network only add the public internet, not your LAN. Keep the webhook URL on a host the
+trap has no other reason to reach.
 
 ## The dashboard
 

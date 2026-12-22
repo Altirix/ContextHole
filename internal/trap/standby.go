@@ -98,7 +98,7 @@ func (s *Server) standby(w http.ResponseWriter, r *http.Request) {
 	status, body, grant := s.standbyFile(c, file, s.base(r), e.T)
 	e.Claim, e.Visitor, e.Prize, e.Grant = c.ID, c.Visitor, c.Prize, grant
 	logFailure(st.record(e))
-	delay := s.delay(st.visitors[c.Visitor].Moves)
+	delay := s.delay(st.moves(c.Visitor))
 	st.mu.Unlock()
 	s.hold(r, delay)
 	text(w, status, body)

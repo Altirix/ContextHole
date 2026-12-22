@@ -2,16 +2,19 @@ package trap
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Altirix/ContextHole/internal/games"
@@ -24,8 +27,10 @@ const cookieName = "contexthole"
 
 // Dashboard is the private side. It must never be reachable from the trap.
 type Dashboard struct {
-	Store *Store
-	Token string
+	Store  *Store
+	Token  string
+	sess   atomic.Pointer[[]byte] // rotates on logout, so a leaked cookie can be revoked
+	logins limiter
 }
 
 func (d *Dashboard) Handler() http.Handler {
@@ -54,9 +59,24 @@ func (d *Dashboard) Handler() http.Handler {
 	})
 }
 
+// secret is a random key, made once per process and rotated on logout. The
+// session cookie is derived from it, so a restart or a logout revokes every
+// live cookie rather than trusting the client to drop it.
+func (d *Dashboard) secret() []byte {
+	if p := d.sess.Load(); p != nil {
+		return *p
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	if d.sess.CompareAndSwap(nil, &b) {
+		return b
+	}
+	return *d.sess.Load()
+}
+
 func (d *Dashboard) session() string {
-	m := hmac.New(sha256.New, []byte(d.Token))
-	m.Write([]byte("dashboard session"))
+	m := hmac.New(sha256.New, d.secret())
+	m.Write([]byte(d.Token + "\x00dashboard session"))
 	return hex.EncodeToString(m.Sum(nil))
 }
 
@@ -64,8 +84,12 @@ func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byt
 
 func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !d.logins.allow(ip, time.Now()) {
+		reply(w, 429, map[string]any{"error": "too many attempts"})
+		return
+	}
 	if !same(r.PostFormValue("token"), d.Token) {
-		time.Sleep(time.Second)
 		reply(w, 401, map[string]any{"error": "wrong token"})
 		return
 	}
@@ -75,6 +99,9 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Dashboard) logout(w http.ResponseWriter, _ *http.Request) {
+	b := make([]byte, 32)
+	rand.Read(b)
+	d.sess.Store(&b) // every existing cookie stops verifying
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	reply(w, 200, map[string]any{"ok": true})
 }

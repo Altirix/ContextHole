@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -531,7 +532,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		}
 		e.Type, e.Cabinet, e.Moves = "moves", cab.Spec.Name, req.Moves
 		e.Path, e.Method = "", ""
-		if slices.Contains(s.Store.visitors[c.Visitor].UAs, e.UA) {
+		if v := s.Store.visitors[c.Visitor]; v != nil && slices.Contains(v.UAs, e.UA) {
 			e.UA = "" // known already, and there can be a million of these lines
 		}
 		before, known := c.released(cab.Spec.Name), c.arcade()
@@ -559,7 +560,7 @@ func (s *Server) unseal(w http.ResponseWriter, r *http.Request) {
 		if n >= standbyAt {
 			e.Grant = "standby"
 		}
-		if s.Store.visitors[c.Visitor].Unseals < maxEventsPerVis {
+		if v := s.Store.visitors[c.Visitor]; v != nil && v.Unseals < maxEventsPerVis {
 			logFailure(s.Store.record(e))
 		}
 		if n < standbyAt {
@@ -585,7 +586,7 @@ func (s *Server) withClaim(w http.ResponseWriter, r *http.Request, f func(*claim
 		}
 		e.Claim, e.Visitor, e.Prize = c.ID, c.Visitor, c.Prize
 		status, body := f(c, e)
-		delay = s.delay(s.Store.visitors[c.Visitor].Moves)
+		delay = s.delay(s.Store.moves(c.Visitor))
 		return status, body
 	}()
 	s.hold(r, delay)
@@ -635,6 +636,7 @@ func unavailable(w http.ResponseWriter, err error) {
 
 func reply(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
@@ -681,8 +683,16 @@ type limiter struct {
 func (l *limiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.m == nil || len(l.m) > 50000 {
+	if l.m == nil {
 		l.m = map[string]*bucket{}
+	}
+	if len(l.m) > 50000 {
+		// Forget buckets that are idle or back to full burst: they hold no
+		// live rate-limit state, so an attacker rotating addresses can't use
+		// them to flush the buckets that are actively holding someone back.
+		maps.DeleteFunc(l.m, func(_ string, b *bucket) bool {
+			return b.tokens+now.Sub(b.last).Seconds()*ratePerSec >= rateBurst
+		})
 	}
 	b := l.m[key]
 	if b == nil {
