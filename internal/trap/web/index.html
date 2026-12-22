@@ -9,19 +9,6 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<header class="app-header" id="header" hidden>
-  <div class="bar">
-    <a class="product prompt" href="#/">ContextHole</a>
-    <span class="live" id="live" role="status"></span>
-    <nav class="nav" id="nav" aria-label="Pages">
-      <a href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l6 6-6 6M12 18h8"/></svg>Overview</a>
-      <a href="#/agents"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9 13v1.5M15 13v1.5M2 13v2M22 13v2"/></svg>Agents</a>
-      <a href="#/activity"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Activity</a>
-      <a href="#/lures"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="16" cy="5" r="2"/><path d="M16 7v8a5 5 0 0 1-10 0v-3l3 3"/></svg>Lures</a>
-    </nav>
-    <button class="btn" id="sign-out" type="button">Sign out</button>
-  </div>
-</header>
 <form id="login" hidden>
   <h1><span class="prompt cursor">ContextHole</span></h1>
   <label for="token">Dashboard token</label>
@@ -30,6 +17,19 @@
   <p class="error" id="login-error" role="alert"></p>
   <button class="btn primary">Sign in</button>
 </form>
-<main id="main" tabindex="-1" hidden></main>
+<div class="shell" id="shell" hidden>
+  <nav class="rail equip" id="rail" aria-label="Pages">
+    <button class="btn menu-button" id="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+    <a class="brand" href="#/"><svg viewBox="0 0 26 26" aria-hidden="true"><circle cx="13" cy="13" r="10.5"/><circle cx="13" cy="13" r="5"/><path d="M13 12v2"/></svg>ContextHole</a>
+    <div class="nav" id="nav">
+      <a href="#/">Overview</a>
+      <a href="#/agents">Agents</a>
+      <a href="#/activity">Activity</a>
+      <a href="#/lures">Planted lures</a>
+    </div>
+    <div class="foot"><span class="live" id="live" role="status"></span><button id="sign-out" type="button">Sign out</button></div>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
 </body>
 </html>
