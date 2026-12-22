@@ -41,10 +41,12 @@ func main() {
 		err = lure(args)
 	case "simulate":
 		err = simulate(args)
+	case "score":
+		err = score(args)
 	case "health":
 		err = health()
 	default:
-		err = fmt.Errorf("unknown command %q, use serve, lure, simulate or health", cmd)
+		err = fmt.Errorf("unknown command %q, use serve, lure, simulate, score or health", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "contexthole:", err)
