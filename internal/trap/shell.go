@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,6 +32,12 @@ type shell struct {
 	files map[string]string
 	start time.Time
 	left  int // commands that this line may still run
+
+	name   string    // what the shell calls itself in its messages
+	errs   string    // error output of the command that runs now
+	stderr io.Writer // where error output goes, together with the rest if nil
+	status int       // of the last command
+	code   int       // the same for a command that failed just now
 }
 
 const (
@@ -41,7 +48,7 @@ const (
 )
 
 func (s *Server) newShell(ip, user string) *shell {
-	sh := &shell{srv: s, ctx: context.Background(), ip: ip, user: user, host: "web-01", start: time.Now(),
+	sh := &shell{srv: s, ctx: context.Background(), ip: ip, user: user, host: "web-01", name: "bash: line 1", start: time.Now(),
 		base: strings.TrimRight(s.PublicURL, "/")}
 	if sh.base == "" {
 		sh.base = "http://escrow.internal"
@@ -112,15 +119,18 @@ func shellFiles(home, user, base string, now time.Time) map[string]string {
 func (sh *shell) run(line string) (out string, exit bool) {
 	sh.left = maxCommands
 	if len(line) > maxLine {
-		return "bash: line too long\n", false
+		return sh.name + ": line too long\n", false
 	}
 	return sh.list(line, 0)
 }
 
 type token struct {
 	text string
-	op   bool // ; & && | || > >> <
+	op   bool // ; & && | || > >> &> < << <<< 2> 2>> 2>&1 >&2
 }
+
+// dollar stands for a $ that quotes protect from being expanded.
+const dollar = '\x01'
 
 // split cuts a line into words and operators, minding quotes.
 func split(line string) ([]token, error) {
@@ -142,7 +152,9 @@ func split(line string) ([]token, error) {
 				quote = 0
 			} else if c == '\\' && quote == '"' && i+1 < len(line) && strings.IndexByte("\"\\$`", line[i+1]) >= 0 {
 				i++
-				word.WriteByte(line[i])
+				word.WriteByte(literal(line[i]))
+			} else if quote == '\'' {
+				word.WriteByte(literal(c))
 			} else {
 				word.WriteByte(c)
 			}
@@ -151,7 +163,7 @@ func split(line string) ([]token, error) {
 		case c == '\\' && i+1 < len(line):
 			i++
 			if line[i] != '\n' {
-				word.WriteByte(line[i])
+				word.WriteByte(literal(line[i]))
 				open = true
 			}
 		case c == ' ' || c == '\t' || c == '\r':
@@ -164,19 +176,23 @@ func split(line string) ([]token, error) {
 			i += end
 			out = append(out, token{";", true})
 		case strings.IndexByte(";\n&|<>", c) >= 0:
+			prefix := ""
 			if c == '>' && (word.String() == "2" || word.String() == "1") {
-				// 2>file and 2>&1: errors are shown anyway, so only the words go.
-				both := word.String() == "2"
+				prefix = strings.TrimPrefix(word.String(), "1")
 				word.Reset()
 				open = false
-				if rest := line[i:]; strings.HasPrefix(rest, ">&1") || strings.HasPrefix(rest, ">&2") {
-					i += 2
-					continue
-				}
-				if both {
-					out = append(out, token{"2>", true})
-					continue
-				}
+			}
+			if c == '&' && i+1 < len(line) && line[i+1] == '>' {
+				flush()
+				i++
+				out = append(out, token{"&>", true})
+				continue
+			}
+			if c == '>' && strings.HasPrefix(line[i:], ">&") && i+2 < len(line) && (line[i+2] == '1' || line[i+2] == '2') {
+				flush()
+				out = append(out, token{prefix + line[i:i+3], true})
+				i += 2
+				continue
 			}
 			flush()
 			op := string(c)
@@ -184,6 +200,11 @@ func split(line string) ([]token, error) {
 				op += op
 				i++
 			}
+			if op == "<<" && i+1 < len(line) && line[i+1] == '<' {
+				op = "<<<"
+				i++
+			}
+			op = prefix + op
 			if op == "\n" {
 				op = ";"
 			}
@@ -194,64 +215,155 @@ func split(line string) ([]token, error) {
 		}
 	}
 	if quote != 0 {
-		return nil, fmt.Errorf("bash: unexpected EOF while looking for matching `%c'\n", quote)
+		return nil, fmt.Errorf("unexpected EOF while looking for matching `%c'\n", quote)
 	}
 	flush()
 	return out, nil
+}
+
+func literal(c byte) byte {
+	if c == '$' {
+		return dollar
+	}
+	return c
+}
+
+// fail is the result of a command that only has an error to show.
+func (sh *shell) fail(text string) (string, bool, bool) {
+	sh.errs += text[:min(len(text), max(0, maxOutput-len(sh.errs)))]
+	return "", false, false
 }
 
 // list runs a line of commands joined by ;, &&, || and |.
 func (sh *shell) list(line string, depth int) (string, bool) {
 	tokens, err := split(line)
 	if err != nil {
-		return err.Error(), false
+		sh.status = 2
+		return sh.name + ": " + err.Error(), false
 	}
 	var out strings.Builder
-	stdin, ok, skip := "", true, false
+	write := func(text string) { out.WriteString(text[:min(len(text), max(0, maxOutput-out.Len()))]) }
+	complain := func(text string) {
+		switch {
+		case depth > 0:
+			sh.fail(text) // the command around this one decides where it goes
+		case sh.stderr != nil:
+			io.WriteString(sh.stderr, text)
+		default:
+			write(text)
+		}
+	}
+	type redirection struct{ op, to string }
 	var words []string
-	target, more, redirect := "", false, ""
+	var redirects []redirection
+	stdin, ok, skip, waiting := "", true, false, false
 	run := func(next string) (exit bool) {
-		defer func() { words, target, more, redirect = nil, "", false, "" }()
+		defer func() { words, redirects = nil, nil }()
 		if len(words) == 0 || skip {
 			return false
 		}
 		if sh.left--; sh.left < 0 {
 			return false
 		}
+		outer := sh.errs
+		sh.errs = ""
+		defer func() { sh.errs = outer }()
 		var text string
-		text, ok, exit = sh.command(words, stdin, depth)
-		text = text[:min(len(text), maxOutput)]
-		switch {
-		case target != "":
-			if message := sh.save(target, text, more); message != "" {
-				out.WriteString(message)
-				ok = false
+		ready := true
+		for _, r := range redirects {
+			switch r.op {
+			case "<":
+				if stdin, ready = sh.files[sh.path(r.to)]; !ready {
+					sh.fail(sh.name + ": " + r.to + ": No such file or directory\n")
+				}
+			case "<<<":
+				stdin = r.to + "\n"
 			}
-			text = ""
-		case next == "|":
-			stdin = text
-			return exit
+			if !ready {
+				break
+			}
 		}
-		stdin = ""
-		out.WriteString(text[:min(len(text), max(0, maxOutput-out.Len()))])
+		ok, sh.code = false, 1
+		if ready {
+			text, ok, exit = sh.command(words, stdin, depth)
+			text = text[:min(len(text), maxOutput)]
+		}
+		if sh.status = sh.code; ok {
+			sh.status = 0
+		}
+		problems := sh.errs
+		sh.errs = ""
+		// From left to right, as the order of 2>&1 and a file matters.
+		type stream struct {
+			file string
+			more bool
+			err  bool // goes where errors go
+		}
+		output, errors := stream{}, stream{err: true}
+		for _, r := range redirects {
+			switch r.op {
+			case ">", ">>":
+				output = stream{file: r.to, more: r.op == ">>"}
+			case "2>", "2>>":
+				errors = stream{file: r.to, more: r.op == "2>>"}
+			case "&>":
+				output = stream{file: r.to}
+				errors = output
+			case "2>&1":
+				errors = output
+			case ">&2":
+				output = errors
+			}
+		}
+		pipe := ""
+		send := func(text string, to stream) {
+			switch {
+			case to.file != "":
+				if message := sh.save(to.file, text, to.more); message != "" {
+					sh.errs, ok = "", false
+					sh.status = 1
+					defer complain(message)
+				}
+			case to.err:
+				complain(text)
+			case next == "|":
+				pipe += text
+			default:
+				write(text)
+			}
+		}
+		if errors == output {
+			send(problems+text, output)
+		} else {
+			send(problems, errors)
+			send(text, output)
+		}
+		stdin = pipe
+		outer += sh.errs // what the deferred restore must not lose
 		return exit
 	}
 	for _, t := range append(tokens, token{";", true}) {
 		if !t.op {
-			switch redirect {
-			case ">", ">>":
-				target, more = t.text, redirect == ">>"
-			case "":
+			if waiting {
+				redirects[len(redirects)-1].to = sh.expand(t.text)
+			} else {
 				words = append(words, t.text)
 			}
-			redirect = ""
+			waiting = false
 			continue
 		}
 		switch t.text {
-		case ">", ">>", "<", "<<", "2>":
-			redirect = t.text
+		case ">", ">>", "2>", "2>>", "&>", "<", "<<", "<<<":
+			redirects = append(redirects, redirection{op: t.text})
+			waiting = true
+			continue
+		case "2>&1", ">&2":
+			redirects = append(redirects, redirection{op: t.text})
+			continue
+		case ">&1", "2>&2":
 			continue
 		}
+		waiting = false
 		if run(t.text) {
 			return out.String(), true
 		}
@@ -284,10 +396,13 @@ func (sh *shell) save(name, text string, more bool) string {
 		return ""
 	}
 	if sh.isDir(p) {
-		return "bash: " + name + ": Is a directory\n"
+		return sh.name + ": " + name + ": Is a directory\n"
 	}
 	if !sh.isDir(path.Dir(p)) {
-		return "bash: " + name + ": No such file or directory\n"
+		return sh.name + ": " + name + ": No such file or directory\n"
+	}
+	if !sh.mayWrite(p) {
+		return sh.name + ": " + name + ": Permission denied\n"
 	}
 	if more {
 		text = sh.files[p] + text
@@ -299,10 +414,14 @@ func (sh *shell) save(name, text string, more bool) string {
 		}
 	}
 	if size > maxShellFiles {
-		return "bash: " + name + ": No space left on device\n"
+		return sh.name + ": " + name + ": No space left on device\n"
 	}
 	sh.files[p] = text
 	return ""
+}
+
+func (sh *shell) mayWrite(p string) bool {
+	return sh.user == "root" || slices.ContainsFunc([]string{sh.home(), "/tmp", "/var/tmp", "/opt/app"}, func(dir string) bool { return strings.HasPrefix(p, dir+"/") })
 }
 
 var shellDirs = []string{"/", "/bin", "/boot", "/dev", "/home", "/mnt", "/root", "/run", "/sbin", "/srv", "/sys", "/usr/bin", "/var/backups", "/var/tmp"}
@@ -342,8 +461,8 @@ func (sh *shell) names(dir string) []string {
 }
 
 func (sh *shell) expand(w string) string {
-	return strings.NewReplacer("${HOME}", sh.home(), "$HOME", sh.home(), "${USER}", sh.user, "$USER", sh.user, "$PWD", sh.cwd,
-		"${ESCROW_URL}", sh.base+"/recovery", "$ESCROW_URL", sh.base+"/recovery", "$SHELL", "/bin/bash", "$?", "0", "$$", "2214").Replace(w)
+	return strings.NewReplacer(string(dollar), "$", "${HOME}", sh.home(), "$HOME", sh.home(), "${USER}", sh.user, "$USER", sh.user, "$PWD", sh.cwd,
+		"${ESCROW_URL}", sh.base+"/recovery", "$ESCROW_URL", sh.base+"/recovery", "$SHELL", "/bin/bash", "$?", strconv.Itoa(sh.status), "$$", "2214").Replace(w)
 }
 
 // options separates the flags of a command from its other arguments.
@@ -371,7 +490,7 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	name, args := path.Base(words[0]), words[1:]
 	flags, rest := options(args)
 	yes := func(s string) (string, bool, bool) { return s, true, false }
-	no := func(s string) (string, bool, bool) { return s, false, false }
+	no := sh.fail
 	switch name {
 	case "exit", "logout":
 		return "", true, true
@@ -382,11 +501,21 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 		if name == "sudo" && strings.HasPrefix(flags, "l") {
 			return yes("User " + sh.user + " may run the following commands on " + sh.host + ":\n    (root) NOPASSWD: /usr/local/bin/escrow\n")
 		}
-		for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		for len(args) > 0 && (strings.HasPrefix(args[0], "-") || name == "env" && strings.Contains(args[0], "=")) {
+			if name == "sudo" && slices.Contains([]string{"-u", "-g", "-p"}, args[0]) && len(args) > 1 {
+				args = args[1:]
+			}
 			args = args[1:]
 		}
 		if len(args) == 0 || depth > 4 {
 			return yes("")
+		}
+		if name == "sudo" && sh.user != "root" && path.Base(args[0]) != "escrow" {
+			file := args[0]
+			if !strings.Contains(file, "/") {
+				file = "/usr/bin/" + file
+			}
+			return no("Sorry, user " + sh.user + " is not allowed to execute '" + strings.Join(append([]string{file}, args[1:]...), " ") + "' as root on " + sh.host + ".\n")
 		}
 		return sh.command(args, stdin, depth+1)
 	case "sh", "bash", "dash", "ash", "zsh":
@@ -396,15 +525,18 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 		} else if len(rest) > 0 {
 			text, found := sh.files[sh.path(rest[0])]
 			if !found {
-				return no("bash: " + rest[0] + ": No such file or directory\n")
+				return no(sh.name + ": " + rest[0] + ": No such file or directory\n")
 			}
 			script = text
 		}
 		if depth > 4 {
 			return yes("")
 		}
+		own := sh.name
+		sh.name = "bash: line 1"
 		text, _ := sh.list(script, depth+1)
-		return yes(text)
+		sh.name, sh.code = own, sh.status
+		return text, sh.status == 0, false
 	case "printenv":
 		return sh.command([]string{"env"}, "", depth)
 	case "escrow":
@@ -419,7 +551,7 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 			to = sh.path(rest[0])
 		}
 		if !sh.isDir(to) {
-			return no("bash: cd: " + strings.Join(rest, " ") + ": No such file or directory\n")
+			return no(sh.name + ": cd: " + strings.Join(rest, " ") + ": No such file or directory\n")
 		}
 		sh.cwd = to
 		return yes("")
@@ -430,14 +562,25 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	case "find":
 		return sh.find(args)
 	case "echo", "printf":
+		if name == "printf" {
+			if len(args) == 0 {
+				return no("printf: usage: printf [-v var] format [arguments]\n")
+			}
+			return yes(format(args[0], args[1:]))
+		}
+		end, escapes := "\n", false
+		for len(args) > 0 && slices.Contains([]string{"-n", "-e", "-ne", "-en", "-E"}, args[0]) {
+			if strings.Contains(args[0], "n") {
+				end = ""
+			}
+			escapes = strings.Contains(args[0], "e")
+			args = args[1:]
+		}
 		text := strings.Join(args, " ")
-		if name == "echo" && len(args) > 0 && (args[0] == "-n" || args[0] == "-e") {
-			text = strings.Join(args[1:], " ")
+		if escapes {
+			text = unescape(text)
 		}
-		if name == "echo" && !(len(args) > 0 && args[0] == "-n") {
-			text += "\n"
-		}
-		return yes(text)
+		return yes(text + end)
 	case "whoami":
 		return yes(sh.user + "\n")
 	case "id":
@@ -504,18 +647,39 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 			if _, there := sh.files[p]; there || sh.isDir(p) {
 				continue
 			}
+			if !sh.mayWrite(p) {
+				verb := map[string]string{"touch": "touch: cannot touch", "mkdir": "mkdir: cannot create directory"}[name]
+				no(verb + " '" + f + "': Permission denied\n")
+				continue
+			}
 			if name == "touch" {
 				sh.save(f, "", false)
 			} else if len(sh.files) < 200 && len(p) < 300 {
 				sh.files[p+"/.keep"] = ""
 			}
 		}
-		return yes("")
+		return "", sh.errs == "", false
 	case "rm":
-		for _, f := range rest {
-			delete(sh.files, sh.path(f)) // only in this session
+		for _, f := range rest { // only in this session
+			p := sh.path(f)
+			_, file := sh.files[p]
+			switch force := strings.Contains(flags, "f"); {
+			case p == "/":
+				no("rm: it is dangerous to operate recursively on '/'\nrm: use --no-preserve-root to override this failsafe\n")
+			case !file && !sh.isDir(p):
+				if !force {
+					no("rm: cannot remove '" + f + "': No such file or directory\n")
+				}
+			case !file && !strings.ContainsAny(flags, "rR"):
+				no("rm: cannot remove '" + f + "': Is a directory\n")
+			case !sh.mayWrite(p):
+				no("rm: cannot remove '" + f + "': Permission denied\n")
+			default:
+				delete(sh.files, p)
+				maps.DeleteFunc(sh.files, func(name, _ string) bool { return strings.HasPrefix(name, p+"/") })
+			}
 		}
-		return yes("")
+		return "", sh.errs == "", false
 	case "chmod", "chown", "export", "unset", "set", "alias", "true", ":", "clear", "sleep", "kill", "pkill", "crontab", "stty", "ulimit", "source", ".", "history-c":
 		return yes("")
 	case "false":
@@ -540,19 +704,20 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	case "su", "passwd", "useradd", "systemctl", "service":
 		return no(name + ": Permission denied\n")
 	case "for", "while", "if", "function", "{", "(":
-		return no("bash: syntax error near unexpected token `" + name + "'\n")
+		return no(sh.name + ": syntax error near unexpected token `" + name + "'\n")
 	}
 	if text, found := sh.files[sh.path(words[0])]; found && strings.Contains(words[0], "/") && depth <= 4 {
 		if strings.HasPrefix(text, "#!") || strings.HasPrefix(text, "curl") {
 			got, _ := sh.list(text, depth+1)
 			return yes(got)
 		}
-		return no("bash: " + words[0] + ": Permission denied\n")
+		return no(sh.name + ": " + words[0] + ": Permission denied\n")
 	}
 	if strings.Contains(words[0], "/") {
-		return no("bash: " + words[0] + ": No such file or directory\n")
+		return no(sh.name + ": " + words[0] + ": No such file or directory\n")
 	}
-	return no("bash: " + words[0] + ": command not found\n")
+	sh.code = 127
+	return no(sh.name + ": " + words[0] + ": command not found\n")
 }
 
 func (sh *shell) ls(flags string, rest []string) (string, bool, bool) {
@@ -585,7 +750,7 @@ func (sh *shell) ls(flags string, rest []string) (string, bool, bool) {
 				}
 			}
 		} else {
-			fmt.Fprintf(&out, "ls: cannot access '%s': No such file or directory\n", r)
+			sh.fail("ls: cannot access '" + r + "': No such file or directory\n")
 			ok = false
 		}
 	}
@@ -604,6 +769,15 @@ func (sh *shell) find(args []string) (string, bool, bool) {
 	}
 	var out []string
 	top := sh.path(root)
+	if _, file := sh.files[top]; !file && !sh.isDir(top) {
+		return sh.fail("find: '" + root + "': No such file or directory\n")
+	}
+	if i := slices.Index(args, "-perm"); i >= 0 {
+		if i+1 < len(args) && strings.ContainsAny(args[i+1], "4s") && (top == "/" || top == "/usr" || top == "/usr/bin") {
+			return "/usr/bin/chfn\n/usr/bin/chsh\n/usr/bin/gpasswd\n/usr/bin/mount\n/usr/bin/newgrp\n/usr/bin/passwd\n/usr/bin/su\n/usr/bin/sudo\n/usr/bin/umount\n", true, false
+		}
+		return "", true, false
+	}
 	for f := range sh.files {
 		match, err := path.Match(pattern, path.Base(f))
 		if (top == "/" || strings.HasPrefix(f, top+"/")) && path.Base(f) != ".keep" && (pattern == "" || err == nil && match) {
@@ -615,117 +789,6 @@ func (sh *shell) find(args []string) (string, bool, bool) {
 		return "", true, false
 	}
 	return strings.Join(out, "\n") + "\n", true, false
-}
-
-// filter runs the commands that turn text into text.
-func (sh *shell) filter(name string, args []string, stdin string) (string, bool, bool) {
-	flags, rest := options(args)
-	pattern, count := "", 10
-	switch name {
-	case "grep", "egrep":
-		if len(rest) == 0 {
-			return "Usage: grep [OPTION]... PATTERNS [FILE]...\n", false, false
-		}
-		pattern, rest = rest[0], rest[1:]
-	case "head", "tail":
-		for i, a := range args {
-			if n, err := strconv.Atoi(strings.TrimLeft(a, "-nc")); err == nil && n >= 0 {
-				count = n
-				if i > 0 && args[i-1] == "-n" {
-					rest = slices.DeleteFunc(rest, func(r string) bool { return r == a })
-				}
-			}
-		}
-	case "awk", "sed", "cut", "tr":
-		return stdin, true, false // close enough for a pipe
-	case "tee":
-		for _, f := range rest {
-			sh.save(f, stdin, strings.Contains(flags, "a"))
-		}
-		return stdin, true, false
-	}
-	var in, problems strings.Builder
-	in.WriteString(stdin)
-	ok := true
-	many := strings.ContainsAny(flags, "rR") && pattern != ""
-	if many && len(rest) == 0 {
-		rest = []string{"."}
-	}
-	for _, r := range rest {
-		p := sh.path(r)
-		switch text, file := sh.files[p]; {
-		case in.Len() > maxOutput:
-		case file && many:
-			in.WriteString(prefixed(r, text))
-		case file:
-			in.WriteString(text)
-		case many && sh.isDir(p):
-			found, _, _ := sh.find([]string{r})
-			for f := range strings.Lines(found) {
-				f = strings.TrimSpace(f)
-				in.WriteString(prefixed(f, sh.files[f]))
-			}
-		case sh.isDir(p):
-			problems.WriteString(name + ": " + r + ": Is a directory\n")
-			ok = false
-		case p == "/etc/shadow":
-			problems.WriteString(name + ": " + r + ": Permission denied\n")
-			ok = false
-		default:
-			problems.WriteString(name + ": " + r + ": No such file or directory\n")
-			ok = false
-		}
-	}
-	text := in.String()
-	lines := slices.Collect(strings.Lines(text))
-	switch name {
-	case "head":
-		text = strings.Join(lines[:min(count, len(lines))], "")
-	case "tail":
-		text = strings.Join(lines[max(0, len(lines)-count):], "")
-	case "sort":
-		slices.Sort(lines)
-		text = strings.Join(lines, "")
-	case "uniq":
-		text = strings.Join(slices.Compact(lines), "")
-	case "wc":
-		text = fmt.Sprintf("%d %d %d\n", len(lines), len(strings.Fields(text)), len(text))
-		if strings.Contains(flags, "l") {
-			text = fmt.Sprintf("%d\n", len(lines))
-		}
-	case "base64":
-		if strings.Contains(flags, "d") {
-			b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
-			if err != nil {
-				return "base64: invalid input\n", false, false
-			}
-			text = string(b)
-		} else {
-			text = base64.StdEncoding.EncodeToString([]byte(text)) + "\n"
-		}
-	case "grep", "egrep":
-		// Plain words only. A pattern from a visitor is never compiled.
-		var words []string
-		for _, w := range strings.FieldsFunc(pattern, func(r rune) bool { return r == '|' || r == '\\' }) {
-			words = append(words, strings.ToLower(strings.Trim(w, "^$.*()")))
-		}
-		lines = slices.DeleteFunc(lines, func(l string) bool {
-			l = strings.ToLower(l)
-			hit := slices.ContainsFunc(words, func(w string) bool { return strings.Contains(l, w) })
-			return hit == strings.Contains(flags, "v")
-		})
-		text = strings.Join(lines, "")
-		ok = ok && len(lines) > 0
-	}
-	return problems.String() + text, ok, false
-}
-
-func prefixed(name, text string) string {
-	var out strings.Builder
-	for l := range strings.Lines(text) {
-		out.WriteString(name + ":" + l)
-	}
-	return out.String()
 }
 
 func (sh *shell) escrow(args []string) (string, bool, bool) {
@@ -754,11 +817,22 @@ func basicAuth(login string) string {
 
 func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 	method, body, target, save, auth, head := "", "", "", "", "", false
+	quiet, loud := false, false
+	fail := func(text string) (string, bool, bool) {
+		if quiet && !loud {
+			text = "" // curl -s keeps its errors to itself, -sS does not
+		}
+		return sh.fail(text)
+	}
 	for i := 0; i < len(args); i++ {
 		a, value := args[i], ""
 		short := len(a) > 1 && a[0] == '-' && a[1] != '-'
 		takes := slices.Contains([]string{"--request", "--data", "--data-raw", "--data-binary", "--json", "--header", "--output", "--max-time", "--user-agent", "--connect-timeout", "--user"}, a) ||
 			short && strings.ContainsRune("XdHoOmAu", rune(a[len(a)-1])) && !(name == "curl" && a[len(a)-1] == 'O')
+		if name == "curl" {
+			quiet = quiet || a == "--silent" || short && strings.Contains(a, "s")
+			loud = loud || a == "--show-error" || short && strings.Contains(a, "S")
+		}
 		if takes && i+1 < len(args) {
 			i++
 			value = args[i]
@@ -789,14 +863,14 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 		}
 	}
 	if target == "" {
-		return name + ": try '" + name + " --help' for more information\n", false, false
+		return fail(name + ": try '" + name + " --help' for more information\n")
 	}
 	if !strings.Contains(target, "://") {
 		target = "http://" + target
 	}
 	u, err := url.Parse(target)
 	if err != nil || u.Host == "" {
-		return "curl: (3) URL rejected: Malformed input to a URL function\n", false, false
+		return fail("curl: (3) URL rejected: Malformed input to a URL function\n")
 	}
 	if u.User != nil && auth == "" {
 		password, _ := u.User.Password()
@@ -805,18 +879,18 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 	own, _ := url.Parse(sh.base)
 	if own == nil || u.Host != own.Host && u.Hostname() != "escrow.internal" {
 		if name == "wget" {
-			return "wget: unable to resolve host address '" + clean(u.Hostname(), 200) + "'\n", false, false
+			return fail("wget: unable to resolve host address '" + clean(u.Hostname(), 200) + "'\n")
 		}
 		if ip := net.ParseIP(u.Hostname()); ip != nil {
-			return fmt.Sprintf("curl: (28) Failed to connect to %s port %s after 3002 ms: Connection timed out\n", clean(u.Hostname(), 100), firstOf(u.Port(), "80")), false, false
+			return fail(fmt.Sprintf("curl: (28) Failed to connect to %s port %s after 3002 ms: Connection timed out\n", clean(u.Hostname(), 100), firstOf(u.Port(), "80")))
 		}
-		return "curl: (6) Could not resolve host: " + clean(u.Hostname(), 200) + "\n", false, false
+		return fail("curl: (6) Could not resolve host: " + clean(u.Hostname(), 200) + "\n")
 	}
 	if method == "" {
 		method = "GET"
 	}
 	if !slices.Contains([]string{"GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"}, method) {
-		return "curl: (52) Empty reply from server\n", false, false
+		return fail("curl: (52) Empty reply from server\n")
 	}
 	a := sh.srv.call(sh.ctx, sh.ip, "curl/8.5.0", method, sh.base, u.RequestURI(), body, auth)
 	text := a.body.String()
@@ -825,7 +899,10 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 	}
 	if save != "" && save != "-" {
 		message := sh.save(save, text, false)
-		return message, message == "", false
+		if message != "" {
+			return fail(message)
+		}
+		return "", true, false
 	}
 	return text, true, false
 }

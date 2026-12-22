@@ -86,7 +86,9 @@ func TestShellStaysInsideTheTrap(t *testing.T) {
 }
 
 func FuzzShell(f *testing.F) {
-	for _, s := range []string{"ls -la; cat /etc/passwd | grep root && echo $HOME", "\n# x\n#", "echo 'a\"b' 2>&1 >> f; sh f", `sh -c "sh -c 'sh -c id'"`, "sh /tmp/a", "cat f f f > f", "curl -X", "2>", "| | &&", "ls \\", "head -n", "find / -name [", "- - -"} {
+	for _, s := range []string{"ls -la; cat /etc/passwd | grep root && echo $HOME", "\n# x\n#", "echo 'a\"b' 2>&1 >> f; sh f", `sh -c "sh -c 'sh -c id'"`, "sh /tmp/a", "cat f f f > f", "curl -X", "2>", "| | &&", "ls \\", "head -n", "find / -name [", "- - -",
+		"cat /nope 2>&1 >/tmp/x | wc <<< a", "printf '%s%d%%' a b c", "awk -F: '/a/ {print $1,$NF}' /etc/passwd", "cut -d: -f1-3,5- /etc/passwd", "tr a-z A-Z < /etc/hosts", "sed -n 1,3p /etc/passwd",
+		`grep -E '((a*)*)*b|\\' -r /`, "sort /etc/passwd | uniq -c | sort -rn &>/tmp/y", "rm -rf /tmp ~ .", "sh -c 'sh /nope 2>&1' >&2"} {
 		f.Add(s)
 	}
 	st, err := Open(f.TempDir(), 1<<30, func(string, Event) {})

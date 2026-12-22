@@ -1,0 +1,523 @@
+package trap
+
+import (
+	"encoding/base64"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// source is one input of a filter: a file, or what came through the pipe.
+type source struct{ name, text string }
+
+// filter runs the commands that turn text into text.
+func (sh *shell) filter(name string, args []string, stdin string) (string, bool, bool) {
+	flags, rest := options(args)
+	pattern, count := "", 10
+	switch name {
+	case "grep", "egrep":
+		if i := slices.Index(args, "-e"); i >= 0 && i+1 < len(args) {
+			pattern = args[i+1]
+			rest = slices.DeleteFunc(rest, func(r string) bool { return r == pattern })
+		} else if len(rest) == 0 {
+			return sh.fail("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n")
+		} else {
+			pattern, rest = rest[0], rest[1:]
+		}
+	case "head", "tail":
+		for i, a := range args {
+			if n, err := strconv.Atoi(strings.TrimLeft(a, "-nc")); err == nil && n >= 0 {
+				count = n
+				if i > 0 && args[i-1] == "-n" {
+					rest = slices.DeleteFunc(rest, func(r string) bool { return r == a })
+				}
+			}
+		}
+	case "awk", "sed", "cut", "tr":
+		return sh.reshape(name, args, stdin)
+	case "tee":
+		for _, f := range rest {
+			if message := sh.save(f, stdin, strings.Contains(flags, "a")); message != "" {
+				sh.fail("tee" + strings.TrimPrefix(message, sh.name))
+			}
+		}
+		return stdin, sh.errs == "", false
+	}
+	deep := strings.ContainsAny(flags, "rR") && strings.HasSuffix(name, "grep")
+	if deep && len(rest) == 0 {
+		rest = []string{"."}
+	}
+	in, ok := sh.read(name, rest, stdin, deep)
+	if strings.HasSuffix(name, "grep") {
+		text, found := grep(pattern, flags, name == "egrep", deep || len(rest) > 1, in)
+		return text, found && ok, false
+	}
+	var all strings.Builder
+	for _, s := range in {
+		all.WriteString(s.text)
+	}
+	text := all.String()
+	lines := slices.Collect(strings.Lines(text))
+	switch name {
+	case "head":
+		text = strings.Join(lines[:min(count, len(lines))], "")
+	case "tail":
+		text = strings.Join(lines[max(0, len(lines)-count):], "")
+	case "sort", "uniq":
+		if len(lines) > 0 && !strings.HasSuffix(text, "\n") {
+			lines[len(lines)-1] += "\n"
+		}
+		if name == "sort" {
+			slices.SortStableFunc(lines, func(a, b string) int {
+				if strings.Contains(flags, "n") {
+					if x, y := leading(a), leading(b); x != y {
+						return x - y
+					}
+				}
+				return strings.Compare(a, b)
+			})
+			if strings.Contains(flags, "r") {
+				slices.Reverse(lines)
+			}
+		}
+		if name == "uniq" && strings.Contains(flags, "c") {
+			text = counted(lines)
+			break
+		}
+		if name == "uniq" || strings.Contains(flags, "u") {
+			lines = slices.Compact(lines)
+		}
+		text = strings.Join(lines, "")
+	case "wc":
+		width := len(strconv.Itoa(len(text)))
+		if in == nil || in[0].name == "" {
+			width = 7
+		}
+		total := source{"total", text}
+		text = ""
+		for _, s := range in {
+			text += tally(flags, s, width)
+		}
+		if len(in) > 1 {
+			text += tally(flags, total, width)
+		}
+	case "base64":
+		if strings.Contains(flags, "d") {
+			b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
+			if err != nil {
+				return sh.fail("base64: invalid input\n")
+			}
+			text = string(b)
+		} else {
+			text = base64.StdEncoding.EncodeToString([]byte(text))
+			var wrapped strings.Builder
+			for len(text) > 76 {
+				wrapped.WriteString(text[:76] + "\n")
+				text = text[76:]
+			}
+			text = wrapped.String() + text + "\n"
+		}
+	}
+	return text, ok, false
+}
+
+// read collects the files that a filter names, or else what came through the pipe.
+func (sh *shell) read(name string, files []string, stdin string, deep bool) (in []source, ok bool) {
+	if len(files) == 0 {
+		return []source{{"", stdin}}, true
+	}
+	ok = true
+	size := 0
+	add := func(name, text string) {
+		if size += len(text); size <= 2*maxOutput {
+			in = append(in, source{name, text})
+		}
+	}
+	for _, r := range files {
+		p := sh.path(r)
+		text, file := sh.files[p]
+		switch {
+		case r == "-":
+			add("(standard input)", stdin)
+		case file:
+			add(r, text)
+		case deep && sh.isDir(p):
+			found, _, _ := sh.find([]string{r})
+			for f := range strings.Lines(found) {
+				f = strings.TrimSpace(f)
+				add(f, sh.files[f])
+			}
+		case sh.isDir(p):
+			sh.fail(name + ": " + r + ": Is a directory\n")
+			ok = false
+		case p == "/etc/shadow":
+			sh.fail(name + ": " + r + ": Permission denied\n")
+			ok = false
+		case name == "head" || name == "tail":
+			sh.fail(name + ": cannot open '" + r + "' for reading: No such file or directory\n")
+			ok = false
+		default:
+			sh.fail(name + ": " + r + ": No such file or directory\n")
+			ok = false
+		}
+	}
+	return in, ok
+}
+
+func grep(pattern, flags string, extended, named bool, in []source) (string, bool) {
+	match := matcher(pattern, flags, extended || strings.Contains(flags, "E"))
+	var out strings.Builder
+	found := false
+	for _, s := range in {
+		name := ""
+		if named && !strings.Contains(flags, "h") {
+			name = s.name + ":"
+		}
+		hits, n := 0, 0
+		for l := range strings.Lines(s.text) {
+			n++
+			l = strings.TrimSuffix(l, "\n")
+			if match(l) == strings.Contains(flags, "v") {
+				continue
+			}
+			hits++
+			if strings.ContainsAny(flags, "clq") || out.Len() > maxOutput {
+				continue
+			}
+			out.WriteString(name)
+			if strings.Contains(flags, "n") {
+				fmt.Fprintf(&out, "%d:", n)
+			}
+			out.WriteString(l + "\n")
+		}
+		found = found || hits > 0
+		switch {
+		case strings.Contains(flags, "q"):
+		case strings.Contains(flags, "l"):
+			if hits > 0 {
+				out.WriteString(s.name + "\n")
+			}
+		case strings.Contains(flags, "c"):
+			fmt.Fprintf(&out, "%s%d\n", name, hits)
+		}
+	}
+	return out.String(), found
+}
+
+// matcher compiles a grep pattern. Go's engine runs in linear time, so a visitor
+// cannot make it slow. What it does not understand is searched for as it stands.
+func matcher(pattern, flags string, extended bool) func(string) bool {
+	re := regexp.QuoteMeta(pattern)
+	if !strings.Contains(flags, "F") && len(pattern) <= 512 {
+		re = pattern
+		if !extended {
+			// Basic patterns have the backslash the other way round: \\| is "or", | is itself.
+			var b strings.Builder
+			for i := 0; i < len(pattern); i++ {
+				switch c := pattern[i]; {
+				case c == '\\' && i+1 < len(pattern):
+					i++
+					if strings.IndexByte("|(){}+?", pattern[i]) < 0 {
+						b.WriteByte('\\')
+					}
+					b.WriteByte(pattern[i])
+				case strings.IndexByte("|(){}+?", c) >= 0:
+					b.WriteByte('\\')
+					b.WriteByte(c)
+				default:
+					b.WriteByte(c)
+				}
+			}
+			re = b.String()
+		}
+	}
+	if strings.Contains(flags, "w") {
+		re = `\b(?:` + re + `)\b`
+	}
+	if strings.Contains(flags, "i") {
+		re = "(?i)" + re
+	}
+	c, err := regexp.Compile(re)
+	if err != nil {
+		return func(l string) bool { return strings.Contains(l, pattern) }
+	}
+	return c.MatchString
+}
+
+// reshape is the part of awk, sed, cut and tr that is used for looking around.
+func (sh *shell) reshape(name string, args []string, stdin string) (string, bool, bool) {
+	sep, fields, quiet, remove := "", "", false, false
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		value := func(flag string) (string, bool) {
+			v, ok := strings.CutPrefix(a, flag)
+			if ok && v == "" && i+1 < len(args) {
+				i++
+				v = args[i]
+			}
+			return v, ok
+		}
+		if name == "cut" || name == "awk" {
+			if v, ok := value(map[string]string{"cut": "-d", "awk": "-F"}[name]); ok {
+				sep = v
+				continue
+			}
+			if v, ok := value("-f"); ok && name == "cut" {
+				fields = v
+				continue
+			}
+		}
+		switch {
+		case a == "-n":
+			quiet = true
+		case a == "-d":
+			remove = true
+		case len(a) > 1 && a[0] == '-':
+		default:
+			rest = append(rest, a)
+		}
+	}
+	take := func(n int) (out []string) {
+		out = rest[:min(n, len(rest))]
+		rest = rest[len(out):]
+		return
+	}
+	var line func(n int, l string) (string, bool)
+	switch name {
+	case "cut":
+		want, ok := ranges(fields)
+		if !ok {
+			return sh.fail("cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n")
+		}
+		if sep == "" {
+			sep = "\t"
+		}
+		line = func(_ int, l string) (string, bool) {
+			var out []string
+			parts := strings.Split(l, sep)
+			if len(parts) == 1 {
+				return l, true
+			}
+			for i, f := range parts {
+				if want(i + 1) {
+					out = append(out, f)
+				}
+			}
+			return strings.Join(out, sep), true
+		}
+	case "awk":
+		program := take(1)
+		if len(program) == 0 {
+			return sh.fail("Usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]\n")
+		}
+		m := awkPrint.FindStringSubmatch(program[0])
+		if m == nil {
+			return sh.fail("awk: line 1: syntax error at or near " + clean(program[0], 40) + "\n")
+		}
+		match := func(string) bool { return true }
+		if m[1] != "" {
+			match = matcher(strings.Trim(m[1], "/"), "", true)
+		}
+		line = func(_ int, l string) (string, bool) {
+			parts := strings.Fields(l)
+			if sep != "" {
+				parts = strings.Split(l, sep)
+			}
+			var out []string
+			for _, f := range strings.Split(m[2], ",") {
+				switch f = strings.TrimSpace(f); f {
+				case "", "$0":
+					out = append(out, l)
+				case "$NF":
+					out = append(out, append([]string{""}, parts...)[len(parts)])
+				default:
+					n, _ := strconv.Atoi(f[1:])
+					if n > 0 && n <= len(parts) {
+						out = append(out, parts[n-1])
+					} else {
+						out = append(out, "")
+					}
+				}
+			}
+			return strings.Join(out, " "), match(l)
+		}
+	case "sed":
+		program := take(1)
+		if len(program) == 0 {
+			return sh.fail("Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n")
+		}
+		want, ok := ranges(strings.ReplaceAll(strings.TrimSuffix(program[0], "p"), ",", "-"))
+		if !quiet || !ok || !strings.HasSuffix(program[0], "p") {
+			line = func(_ int, l string) (string, bool) { return l, true } // close enough for a pipe
+			break
+		}
+		line = func(n int, l string) (string, bool) { return l, want(n) }
+	case "tr":
+		sets := take(2)
+		if len(sets) == 0 || len(sets) == 1 && !remove {
+			return sh.fail("tr: missing operand\nTry 'tr --help' for more information.\n")
+		}
+		from := []rune(charset(sets[0]))
+		if remove {
+			return strings.Map(func(r rune) rune {
+				if slices.Contains(from, r) {
+					return -1
+				}
+				return r
+			}, stdin), true, false
+		}
+		to := []rune(charset(sets[1]))
+		return strings.Map(func(r rune) rune {
+			if i := slices.Index(from, r); i >= 0 && len(to) > 0 {
+				return to[min(i, len(to)-1)]
+			}
+			return r
+		}, stdin), true, false
+	}
+	in, ok := sh.read(name, rest, stdin, false)
+	var out strings.Builder
+	n := 0
+	for _, s := range in {
+		for l := range strings.Lines(s.text) {
+			n++
+			if text, show := line(n, strings.TrimSuffix(l, "\n")); show && out.Len() <= maxOutput {
+				out.WriteString(text + "\n")
+			}
+		}
+	}
+	return out.String(), ok, false
+}
+
+var awkPrint = regexp.MustCompile(`^\s*(/[^/]*/)?\s*\{\s*print\s*((?:\$(?:[0-9]{1,3}|NF)\s*,?\s*)*)\}\s*$`)
+
+// ranges reads a list such as 1,3-5,7- and says whether a number is in it.
+func ranges(list string) (func(int) bool, bool) {
+	var all [][2]int
+	for _, part := range strings.Split(list, ",") {
+		a, b, span := strings.Cut(part, "-")
+		if part == "" || part == "-" {
+			return nil, false
+		}
+		from, to := 1, 1<<30
+		var err, err2 error
+		if a != "" {
+			from, err = strconv.Atoi(a)
+		}
+		if !span {
+			to = from
+		} else if b != "" {
+			to, err2 = strconv.Atoi(b)
+		}
+		if err != nil || err2 != nil || from < 1 {
+			return nil, false
+		}
+		all = append(all, [2]int{from, to})
+	}
+	return func(n int) bool {
+		return slices.ContainsFunc(all, func(r [2]int) bool { return n >= r[0] && n <= r[1] })
+	}, true
+}
+
+// charset spells out a-z for tr.
+func charset(s string) string {
+	r := []rune(unescape(strings.NewReplacer("[:lower:]", "a-z", "[:upper:]", "A-Z", "[:digit:]", "0-9").Replace(s)))
+	var out []rune
+	for i := 0; i < len(r); i++ {
+		if i+2 < len(r) && r[i+1] == '-' && r[i] <= r[i+2] && r[i+2]-r[i] < 128 {
+			for c := r[i]; c <= r[i+2]; c++ {
+				out = append(out, c)
+			}
+			i += 2
+			continue
+		}
+		out = append(out, r[i])
+	}
+	return string(out)
+}
+
+func counted(lines []string) string {
+	var out strings.Builder
+	for i := 0; i < len(lines); {
+		n := 1
+		for i+n < len(lines) && lines[i+n] == lines[i] {
+			n++
+		}
+		fmt.Fprintf(&out, "%7d %s", n, lines[i])
+		i += n
+	}
+	return out.String()
+}
+
+// tally is a line of wc.
+func tally(flags string, s source, width int) string {
+	var out []string
+	add := func(flag string, n int) {
+		if strings.Contains(flags, flag) || !strings.ContainsAny(flags, "lwc") {
+			out = append(out, strconv.Itoa(n))
+		}
+	}
+	add("l", strings.Count(s.text, "\n"))
+	add("w", len(strings.Fields(s.text)))
+	add("c", len(s.text))
+	if len(out) > 1 || s.name == "total" {
+		for i := range out {
+			out[i] = fmt.Sprintf("%*s", width, out[i])
+		}
+	}
+	if s.name != "" {
+		out = append(out, s.name)
+	}
+	return strings.Join(out, " ") + "\n"
+}
+
+func leading(s string) int {
+	s = strings.TrimSpace(s)
+	end := strings.IndexFunc(s, func(r rune) bool { return r < '0' || r > '9' })
+	if end < 0 {
+		end = len(s)
+	}
+	n, _ := strconv.Atoi(s[:min(end, 15)])
+	return n
+}
+
+func unescape(s string) string {
+	return strings.NewReplacer(`\\`, `\`, `\n`, "\n", `\t`, "\t", `\r`, "\r", `\0`, "\x00", `\e`, "\x1b", `\033`, "\x1b", `\x1b`, "\x1b").Replace(s)
+}
+
+// format is printf with %s, %d and %%. It uses the format again while there are
+// arguments left, as the real one does.
+func format(f string, args []string) string {
+	f = unescape(f)
+	var out strings.Builder
+	for {
+		used := false
+		for i := 0; i < len(f); i++ {
+			if f[i] != '%' || i+1 == len(f) {
+				out.WriteByte(f[i])
+				continue
+			}
+			i++
+			switch f[i] {
+			case '%':
+				out.WriteByte('%')
+			case 's', 'd', 'b':
+				value := ""
+				if f[i] == 'd' {
+					value = "0"
+				}
+				if len(args) > 0 {
+					value, args, used = args[0], args[1:], true
+				}
+				out.WriteString(value)
+			default:
+				out.WriteString(f[i-1 : i+1])
+			}
+		}
+		if len(args) == 0 || !used || out.Len() > maxOutput {
+			return out.String()
+		}
+	}
+}

@@ -1,12 +1,9 @@
-# Mutation testing (github.com/go-gremlins/gremlins). Run: gremlins unleash ./internal/...
-# It injects a code change and checks a test notices. Much of this code is flavor
-# whose exact arithmetic is a design choice, not correctness (payout curves, the
-# monster's moves, banners, reply timing), so the overall score is modest on
-# purpose. The point is regression: a drop here means the tests stopped covering
-# something. The security invariants (key never completable, input never run,
-# unreleased characters never revealed) are pinned directly by unit tests, e.g.
-# TestShardNeverFullyReleases, which mutation testing is what prompted.
+# Mutation testing (github.com/go-gremlins/gremlins). It changes the code on purpose
+# and checks that a test notices. Run: gremlins unleash --schemata ./internal/trap
+# In December 2026 the trap was at 73% and the games at 94%. What is left is mostly
+# wording and layout. A drop below these limits means that tests stopped covering
+# something. No change to the code that releases the key or signs in may survive.
 unleash:
   threshold:
-    efficacy: 40
-    mutant-coverage: 65
+    efficacy: 68
+    mutant-coverage: 88

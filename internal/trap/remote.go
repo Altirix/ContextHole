@@ -167,12 +167,15 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, ip, us
 				var cmd struct{ Line string }
 				ssh.Unmarshal(r.Payload, &cmd)
 				s.typed("SSH", ip, user, cmd.Line)
+				if !pty {
+					sh.stderr = ch.Stderr()
+				}
 				out, _ := sh.run(cmd.Line)
 				io.WriteString(ch, out)
 			} else {
 				s.talk(ch, sh, "SSH", user, pty)
 			}
-			ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+			ch.SendRequest("exit-status", false, []byte{0, 0, 0, byte(sh.status)})
 			return
 		default:
 			r.Reply(false, nil)
@@ -203,6 +206,7 @@ func (s *Server) talk(rw io.ReadWriter, sh *shell, proto, user string, echo bool
 		say("Welcome to Ubuntu 24.04.3 LTS (GNU/Linux 6.8.0-51-generic x86_64)\n\n * web-01, platform team. Notes for on-call are in ~/notes.txt\n\nLast login: " +
 			sh.start.Add(-19*time.Hour).UTC().Format("Mon Jan _2 15:04:05 2006") + " from 10.20.0.40\n")
 	}
+	sh.name = "-bash"
 	in := bufio.NewReader(rw)
 	for {
 		if echo && !say(sh.prompt()) {

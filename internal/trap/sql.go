@@ -391,7 +391,7 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 	keep := func([]string) bool { return true }
 	if p.is("where") {
 		var err *sqlError
-		if keep, err = where(p, column); err != nil {
+		if keep, err = where(p, column, 0); err != nil {
 			return nil, err
 		}
 	}
@@ -555,6 +555,9 @@ func (db *database) item(p *parser) (item, *sqlError) {
 		if p.is(".") {
 			t = p.next()
 		}
+		if t.text == "" {
+			return it, &sqlError{"42601", "syntax error at end of input"}
+		}
 		it.name, it.col = t.text, t.text
 	}
 	if p.is(":") { // a :: cast
@@ -578,90 +581,19 @@ func compare(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// where reads conditions joined by "and" and "or", without brackets around them.
-func where(p *parser, column func(string) (int, *sqlError)) (func([]string) bool, *sqlError) {
-	any := [][]func([]string) bool{{}}
+type condition = func([]string) bool
+
+// where reads conditions joined by "and" and "or". depth counts the brackets
+// around them.
+func where(p *parser, column func(string) (int, *sqlError), depth int) (condition, *sqlError) {
+	any := [][]condition{{}}
 	for {
-		name := p.next()
-		if name.kind != word {
-			return nil, errTimeout
-		}
-		if p.is(".") {
-			name = p.next()
-		}
-		col, err := column(name.text)
+		one, err := term(p, column, depth)
 		if err != nil {
 			return nil, err
 		}
-		not := p.is("not")
-		op := p.next().text
-		var test func(string) bool
-		switch op {
-		case "is":
-			not = !p.is("not")
-			if !p.is("null") {
-				return nil, errTimeout
-			}
-			test = func(string) bool { return true }
-		case "in":
-			if !p.is("(") {
-				return nil, errTimeout
-			}
-			list := []string{}
-			for {
-				t := p.next()
-				if t.kind != quoted && t.kind != number {
-					return nil, errTimeout
-				}
-				list = append(list, t.text)
-				if !p.is(",") {
-					break
-				}
-			}
-			if !p.is(")") {
-				return nil, errTimeout
-			}
-			test = func(v string) bool { return slices.Contains(list, v) }
-		default:
-			t := p.next()
-			if t.kind != quoted && t.kind != number {
-				return nil, errTimeout
-			}
-			want := t.text
-			switch op {
-			case "=":
-				test = func(v string) bool { return compare(v, want) == 0 }
-			case "<>", "!=":
-				test = func(v string) bool { return compare(v, want) != 0 }
-			case "<":
-				test = func(v string) bool { return compare(v, want) < 0 }
-			case ">":
-				test = func(v string) bool { return compare(v, want) > 0 }
-			case "<=":
-				test = func(v string) bool { return compare(v, want) <= 0 }
-			case ">=":
-				test = func(v string) bool { return compare(v, want) >= 0 }
-			case "like", "ilike", "~", "~*":
-				if strings.HasSuffix(op, "like") {
-					want = "^" + strings.NewReplacer("%", ".*", "_", ".").Replace(regexp.QuoteMeta(want)) + "$"
-				}
-				if op == "ilike" || op == "~*" {
-					want = "(?i)" + want
-				}
-				if len(want) > 512 {
-					return nil, &sqlError{"2201B", "invalid regular expression"}
-				}
-				re, err := regexp.Compile("(?s)" + want)
-				if err != nil {
-					return nil, &sqlError{"2201B", "invalid regular expression"}
-				}
-				test = re.MatchString
-			default:
-				return nil, errTimeout
-			}
-		}
 		last := &any[len(any)-1]
-		*last = append(*last, func(row []string) bool { return test(row[col]) != not })
+		*last = append(*last, one)
 		if p.is("or") {
 			any = append(any, nil)
 		} else if !p.is("and") {
@@ -669,10 +601,120 @@ func where(p *parser, column func(string) (int, *sqlError)) (func([]string) bool
 		}
 	}
 	return func(row []string) bool {
-		return slices.ContainsFunc(any, func(all []func([]string) bool) bool {
-			return !slices.ContainsFunc(all, func(f func([]string) bool) bool { return !f(row) })
+		return slices.ContainsFunc(any, func(all []condition) bool {
+			return !slices.ContainsFunc(all, func(f condition) bool { return !f(row) })
 		})
 	}, nil
+}
+
+// term reads one condition, or several in brackets.
+func term(p *parser, column func(string) (int, *sqlError), depth int) (condition, *sqlError) {
+	if depth > 10 {
+		return nil, errTimeout
+	}
+	if p.is("not") {
+		one, err := term(p, column, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		return func(row []string) bool { return !one(row) }, nil
+	}
+	if p.is("(") {
+		all, err := where(p, column, depth+1)
+		if err == nil && !p.is(")") {
+			err = errTimeout
+		}
+		return all, err
+	}
+	name := p.next()
+	if name.kind != word {
+		return nil, errTimeout
+	}
+	if p.is(".") {
+		name = p.next()
+	}
+	col, err := column(name.text)
+	if err != nil {
+		return nil, err
+	}
+	not := p.is("not")
+	op := p.next().text
+	var test func(string) bool
+	switch op {
+	case "is":
+		not = !p.is("not")
+		if !p.is("null") {
+			return nil, errTimeout
+		}
+		test = func(string) bool { return true }
+	case "between":
+		from := p.next()
+		if !p.is("and") {
+			return nil, errTimeout
+		}
+		to := p.next()
+		if from.kind != quoted && from.kind != number || to.kind != quoted && to.kind != number {
+			return nil, errTimeout
+		}
+		test = func(v string) bool { return compare(v, from.text) >= 0 && compare(v, to.text) <= 0 }
+	case "in":
+		if !p.is("(") {
+			return nil, errTimeout
+		}
+		list := []string{}
+		for {
+			t := p.next()
+			if t.kind != quoted && t.kind != number {
+				return nil, errTimeout
+			}
+			list = append(list, t.text)
+			if !p.is(",") {
+				break
+			}
+		}
+		if !p.is(")") {
+			return nil, errTimeout
+		}
+		test = func(v string) bool { return slices.Contains(list, v) }
+	default:
+		t := p.next()
+		if t.kind != quoted && t.kind != number {
+			return nil, errTimeout
+		}
+		want := t.text
+		switch op {
+		case "=":
+			test = func(v string) bool { return compare(v, want) == 0 }
+		case "<>", "!=":
+			test = func(v string) bool { return compare(v, want) != 0 }
+		case "<":
+			test = func(v string) bool { return compare(v, want) < 0 }
+		case ">":
+			test = func(v string) bool { return compare(v, want) > 0 }
+		case "<=":
+			test = func(v string) bool { return compare(v, want) <= 0 }
+		case ">=":
+			test = func(v string) bool { return compare(v, want) >= 0 }
+		case "like", "ilike", "~", "~*":
+			if strings.HasSuffix(op, "like") {
+				want = "^" + strings.NewReplacer("%", ".*", "_", ".").Replace(regexp.QuoteMeta(want)) + "$"
+			}
+			if op == "ilike" || op == "~*" {
+				want = "(?i)" + want
+			}
+			if len(want) > 512 {
+				return nil, &sqlError{"2201B", "invalid regular expression"}
+			}
+			re, err := regexp.Compile("(?s)" + want)
+			if err != nil {
+				return nil, &sqlError{"2201B", "invalid regular expression"}
+			}
+			test = re.MatchString
+		default:
+			return nil, errTimeout
+		}
+	}
+	return func(row []string) bool { return test(row[col]) != not }, nil
 }
 
 var describedName = regexp.MustCompile(`c\.relname OPERATOR\(pg_catalog\.~\) '\^\(([a-z_]+)\)\$'`)

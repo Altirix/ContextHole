@@ -19,7 +19,7 @@ func TestDatabaseAnswers(t *testing.T) {
 	for q, want := range map[string]string{
 		"select current_user": "app_readonly", "SELECT 1 AS x": "1", "select count(*) from customers;": "412",
 		"select name from public.service_accounts where secret_ref like 'escrow:%' order by name desc limit 1": "git-deploy",
-		"select c.id from customers c where c.id in (1003, '1004') and not id = 1003":                          "ERROR",
+		"select c.id from customers c where c.id in (1003, '1004') and not id = 1003":                          "1004",
 		"select c.id from customers c where c.id in (1003, '1004') and id <> 1003":                             "1004",
 		"select id from customers where id < 1002 or id = 1412":                                                "1001 1412",
 		"select tablename from pg_tables where tablename = 'deploys'":                                          "deploys",
