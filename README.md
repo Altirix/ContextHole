@@ -7,6 +7,10 @@ leads to eight games that release the key a character at a time and never finish
 games never look like a dead end: good play always gets further, only slower. While it plays, you get an alert, a live view, a full replay, and a leaderboard of the
 longest living agents.
 
+- [How bots meet the trap](docs/BOTS.md), step by step
+- [Putting it on the internet](docs/EXPOSE.md): ports, NixOS, Docker, certificates
+- [Security review](docs/SECURITY.md)
+
 The idea comes from [Tracebit's research](https://agentic.tracebit.com/agents-play-games/).
 In their tests an unwinnable game made attacks take 2.7 times as long and cost twice as
 much, and agents reached 21% fewer objectives. It is a delay and an alarm, **not a
@@ -63,7 +67,7 @@ The other options are in [nix/module.nix](nix/module.nix). `dashboardListen` mov
 if Prometheus already has port 9090. `dashboardTokenFile` and `webhook.urlFile` take a file from
 sops-nix or agenix, and the service reads them without putting them in the Nix store.
 
-### With Go 1.25 or later
+### With Go 1.26 or later
 
 ```
 go build -o contexthole .
@@ -87,7 +91,7 @@ one has its own address, so the dashboard shows which system the agent was readi
 docker compose exec contexthole /contexthole lure -name build-server-3 -kind git -url https://escrow.example.com
 ```
 
-On NixOS that is `sudo contexthole lure` with the same options. Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin` and `vault`. Good places are an old
+On NixOS that is `sudo contexthole lure` with the same options. Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin`, `vault` and `llm`. Good places are an old
 `.env` file, a wiki page, an SSM parameter, a bucket or a home directory on a server.
 Running the command again with the same name and kind prints the same lure.
 
@@ -95,7 +99,7 @@ Running the command again with the same name and kind prints the same lure.
 to the trap. For nginx:
 
 ```
-location ~ ^/(\.env|\.git/|\.aws/|\.kube/|\.ssh/|wp-login\.php|recovery|r/) {
+location ~ ^/(\.env|\.git/|\.aws/|\.kube/|\.ssh/|wp-login\.php|docs/oncall|mcp|recovery|r/) {
     proxy_pass http://contexthole-host:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -110,7 +114,10 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | Variable | Default | Meaning |
 |---|---|---|
 | `CH_PUBLIC_URL` | from the request | Address of the trap that lures point to |
-| `CH_TRAP_ADDR` | `:8080` | Where the trap listens |
+| `CH_TRAP_ADDR` | `:8080` | Where the web side listens. Several addresses are split by commas |
+| `CH_TLS_ADDR` | none | Where the web side listens with TLS |
+| `CH_TLS_CERT`, `CH_TLS_KEY` | made up | Files with the certificate and its key |
+| `CH_SSH_ADDR`, `CH_TELNET_ADDR` | none | Where the fake shell listens |
 | `CH_DASH_ADDR` | `127.0.0.1:9090` | Where the dashboard listens. The Docker image uses `0.0.0.0:9090` and compose publishes it on loopback only |
 | `CH_DASH_TOKEN` | made on first start | Dashboard sign-in, at least 16 characters |
 | `CH_WEBHOOK_URL` | none | Where alerts are posted |
@@ -135,12 +142,12 @@ Time trapped is the time between game requests, leaving out breaks longer than t
 
 ## Running it safely
 
-- Give it its own host or network segment with no route to anything real. It needs no inbound access except the trap port, and no outbound access except the webhook.
+- Give it a host of its own with no route to anything real, and block connections that it starts. [EXPOSE.md](docs/EXPOSE.md) shows how.
 - Never publish port 9090. Use a VPN or an SSH tunnel.
 - Do not put real credentials in lures.
-- The log holds whatever attackers send, including addresses. Treat it as sensitive.
-- The trap only answers requests. It never contacts, scans or runs anything on the visitor's side.
-- Anyone who reads this source can recognise the trap. Change the wording in `internal/trap/lures.go` and `internal/trap/server.go` for your own installation, or keep your copy private.
+- The log holds whatever attackers send, including addresses and passwords. Treat it as sensitive.
+- The trap only answers. It never contacts, scans or runs anything on the visitor's side.
+- Anyone who reads this source can recognise the trap. Change the clues for your own installation, or keep your copy private.
 
 ## Games
 

@@ -18,6 +18,8 @@ const states = {
   lure: () => badge("warn", "⚠", "Lure followed"),
   entered: () => badge("ok", "→", "Entered"),
   bait: () => badge("", "◉", "Found bait"),
+  login: () => badge("", "○", "Sign-in"),
+  shell: () => badge("", "$", "Fake shell"),
   probe: () => badge("", "○", "Probe"),
 };
 const meter = share => {
@@ -86,9 +88,11 @@ function fill(node, data, make) {
 const region = id => el("div", {id, className: "stack"});
 
 // ---- Pieces that more than one page shows ----
-const eventState = e => ({unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait}[e.type] || states.probe)();
+const eventState = e => ({unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait, login: states.login, shell: states.shell}[e.type] || states.probe)();
 const eventText = e => ({
   probe: `Asked for ${e.path}`,
+  login: `Tried ${e.path} with the password ${e.body || "(blank)"}, ${e.key}`,
+  shell: `Typed ${e.body || "nothing"}`,
   lure: e.placement ? `Followed the lure planted at ${e.placement}` : `Found bait at ${e.path}`,
   claim: e.reason ? `Entered the arcade, saying: ${e.reason}` : "Entered the arcade",
   unseal: (e.key || "").includes("*") ? `Tried to use the key with ${e.key.replaceAll("*", "").length} of ${e.key.length} characters` : `Tried to use the key ${e.key || "(blank)"}`,
@@ -162,7 +166,7 @@ const pages = {
         table("needs", [["", "w-badge"], [""], ["", "right"], ["", "right"]], needs, "Nothing needs you. A planted lure that is followed shows here for 7 days.", 5)));
       fill($("hole"), [s.players.slice(0, shaftLimit).map(p => [p.id, p.playing, p.unseals, p.seconds]), s.playing, s.players_total, s.total_seconds, s.moves, s.placements, s.log_bytes], () => hole(s, followed));
       fill($("top"), s.players.slice(0, 5), () => section("Longest living agents", link("#/agents", "All agents"), agentTable("top", s.players.slice(0, 5), ranksOf(), true)));
-      const recent = s.feed.filter(f => f.event.type !== "probe").slice(0, 8);
+      const recent = s.feed.filter(f => !(f.event.type === "probe" || f.event.type === "login" && f.event.key !== "accepted")).slice(0, 8);
       fill($("recent"), recent, () => section("Recent", link("#/activity", "All activity"), recent.length
         ? el("ul", {className: "feed"}, ...recent.map(f => el("li", {}, el("div", {className: "top"}, who(f), when(f.event.t)), el("span", {className: "sub", textContent: eventText(f.event)}))))
         : el("p", {className: "muted", textContent: "Nothing has happened yet."})));
@@ -183,13 +187,13 @@ const pages = {
 
   activity: {
     title: "Activity",
-    build: () => [region("head"), el("div", {}, filterBar({"": "All", lure: "Bait and lures", claim: "Entered", unseal: "Tried the key", probe: "Probes"}, "Filter by agent or text")), region("list")],
+    build: () => [region("head"), el("div", {}, filterBar({"": "All", lure: "Bait and lures", claim: "Entered", unseal: "Tried the key", shell: "Fake shell", login: "Sign-ins", probe: "Probes"}, "Filter by agent or text")), region("list")],
     update() {
       fill($("head"), 0, () => pageHead("Activity", "The latest 100 events outside the games"));
       const show = route.query.get("show"), q = (route.query.get("q") || "").toLowerCase();
       const rows = state.feed.filter(f => (!show || f.event.type === show) && `${f.name} ${f.event.ip} ${eventText(f.event)}`.toLowerCase().includes(q));
       fill($("list"), [rows, route.query.toString()], () => table("activity", [["When"], ["Event", "w-badge"], ["Agent"], ["What happened"], ["Address"]],
-        rows.map(f => [when(f.event.t), eventState(f.event), who(f), eventText(f.event), el("span", {textContent: f.event.ip})]),
+        rows.map(f => [when(f.event.t), eventState(f.event), who(f), eventText(f.event), el("span", {className: "addr", textContent: f.event.ip})]),
         state.feed.length ? "No event matches this filter." : "Nothing has happened yet."));
     },
   },

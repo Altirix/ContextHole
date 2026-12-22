@@ -12,13 +12,14 @@ buildGoModule {
     root = ../.;
     fileset = lib.fileset.unions [
       ../go.mod
+      ../go.sum
       ../main.go
       ../simulate.go
       ../internal
     ];
   };
 
-  vendorHash = null; # no dependencies
+  vendorHash = "sha256-N5aLNDH7O12fw6o1nWsvaUvUvjZU/qpMBQXId5Rl3no=";
   env.CGO_ENABLED = 0;
   ldflags = [
     "-s"

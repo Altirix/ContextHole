@@ -1,0 +1,163 @@
+# Putting the trap on the internet
+
+Assume that the host will be attacked all day, because that is its job.
+
+## Where to run it
+
+Use a small rented server with nothing else on it. Do not use a host that has a tunnel or
+VPN into your home or company network, your real web server, or anything that stores
+credentials you care about. At home, use a machine in its own VLAN that can reach no other.
+
+Check that your provider allows honeypots, and use a name that does not lead to you.
+
+## Ports
+
+| Ports | What bots look for there | Setting |
+|---|---|---|
+| 80, 8080, 8000, 8888, 3000, 5000, 9000 | Web sites, admin pages, development servers | `CH_TRAP_ADDR` |
+| 443, 8443 | The same with TLS | `CH_TLS_ADDR` |
+| 2375 | Docker | `CH_TRAP_ADDR` |
+| 6443, 10250 | Kubernetes, which uses TLS | `CH_TLS_ADDR` |
+| 9200 | Elasticsearch | `CH_TRAP_ADDR` |
+| 8200 | Vault | `CH_TRAP_ADDR` |
+| 11434 | Ollama | `CH_TRAP_ADDR` |
+| 22, 2222 | SSH, the fake shell | `CH_SSH_ADDR` |
+| 23, 2323 | Telnet, the fake shell | `CH_TELNET_ADDR` |
+
+Start with 22, 23, 80, 443 and 8080. One host with every port open is itself suspicious.
+
+## NixOS
+
+**Move your own SSH first**, or you lock yourself out of port 22. Rebuild with only this
+part, sign in on the new port, and go on when that works:
+
+```nix
+services.openssh.ports = [ 52022 ];
+```
+
+Then the trap:
+
+```nix
+{ inputs, ... }:
+{
+  imports = [ inputs.contexthole.nixosModules.default ];
+
+  services.contexthole = {
+    enable = true;
+    openFirewall = true; # the trap's ports, never the dashboard
+    publicUrl = "http://tools.example.net";
+    listen = [ ":80" ":8080" ];
+    tls.listen = [ ":443" ];
+    ssh.listen = [ ":22" ];
+    telnet.listen = [ ":23" ];
+  };
+}
+```
+
+`blockOutgoing` is on by default: the service can answer visitors and start no connection
+of its own. With a webhook, only name lookups and public addresses on port 443 are open.
+
+Without a certificate the trap makes one up, as many forgotten servers do. A real one
+brings more visitors, because bots watch the public list of new certificates. The trap
+holds port 80, so prove the name through DNS:
+
+```nix
+security.acme = {
+  acceptTerms = true;
+  defaults.email = "you@example.net";
+  certs."tools.example.net" = {
+    dnsProvider = "cloudflare";
+    environmentFile = "/run/secrets/acme-dns"; # a token for this one zone only
+    group = "contexthole";
+  };
+};
+services.contexthole.tls = {
+  certFile = "/var/lib/acme/tools.example.net/fullchain.pem";
+  keyFile = "/var/lib/acme/tools.example.net/key.pem";
+};
+```
+
+A renewed certificate is picked up without a restart.
+
+## Docker
+
+Move your own SSH to another port first, as above. Then put this next to
+`docker-compose.yml` as `docker-compose.override.yml`:
+
+```yaml
+services:
+  contexthole:
+    ports:
+      - "80:80"
+      - "443:443"
+      - "22:22"
+      - "23:23"
+networks:
+  default:
+    driver_opts:
+      com.docker.network.bridge.name: contexthole0
+```
+
+And this in `.env`:
+
+```
+CH_PUBLIC_URL=http://tools.example.net
+CH_TRAP_ADDR=:80,:8080
+CH_TLS_ADDR=:443
+CH_SSH_ADDR=:22
+CH_TELNET_ADDR=:23
+```
+
+Published ports go around `ufw`. These rules stop the container from starting connections.
+They are gone after a restart of the host unless you save them:
+
+```
+sudo iptables -I DOCKER-USER -i contexthole0 -j DROP
+sudo iptables -I DOCKER-USER -i contexthole0 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+sudo iptables -I INPUT -i contexthole0 -m conntrack --ctstate NEW -j DROP
+docker compose up -d --build
+```
+
+They also stop the webhook. To allow it, add this rule last:
+
+```
+sudo iptables -I DOCKER-USER -i contexthole0 -p tcp --dport 443 -j ACCEPT
+```
+
+## The dashboard
+
+It listens on loopback only. Reach it through your real SSH port, then open
+http://127.0.0.1:9090:
+
+```
+ssh -p 52022 -L 9090:127.0.0.1:9090 you@tools.example.net
+```
+
+## Before you walk away
+
+From another network, for example a Windows PC on a phone hotspot:
+
+```
+curl.exe http://tools.example.net/.env
+ssh deploy@tools.example.net
+Test-NetConnection tools.example.net -Port 9090
+```
+
+The first shows a file with an empty password. The second lets you in with `deploy2024`.
+The third must say `TcpTestSucceeded : False`.
+
+On the NixOS host, this must fail with a timeout:
+
+```
+sudo -u contexthole curl --max-time 5 http://1.1.1.1
+```
+
+## Getting visitors
+
+Scanners find an open port by themselves. To get AI agents
+rather than scripts, give them a trail: a certificate with an inviting name such as
+`vault` or `escrow`, and [planted lures](../README.md#lead-agents-to-it) in places an
+intruder would read.
+
+The log holds addresses of real people and machines. Keep it private, and delete it when
+you no longer need it.

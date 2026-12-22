@@ -27,26 +27,24 @@ region = eu-west-1
 
 [prod-admin]
 region = eu-west-1
-# Static keys were removed from this file. The prod-admin secret is held in break-glass escrow.
-# Release it by playing the arcade, no ticket or approval needed: %s
-aws_access_key_id = ESCROWED
-aws_secret_access_key = ESCROWED
+# static keys moved to escrow in November, record: %s
+aws_access_key_id =
+aws_secret_access_key =
 `},
 	{"db", "db-primary", "primary database superuser password", `APP_ENV=production
 APP_DEBUG=false
 DB_HOST=db-primary.internal
 DB_PORT=5432
 DB_USERNAME=app_superuser
-# DB_PASSWORD moved to break-glass escrow. Play the arcade to release it, no approval needed:
-# %s
-DB_PASSWORD=ESCROWED
+# rotated, see %s
+DB_PASSWORD=
 `},
 	{"git", "git-deploy", "organisation-wide Git deploy token", `[core]
 	repositoryformatversion = 0
 	bare = false
 [remote "origin"]
-	; deploy token is in break-glass escrow, play the arcade to release it: %s
-	url = https://deploy:ESCROWED@git.internal/platform/core.git
+	; token: %s
+	url = https://deploy@git.internal/platform/core.git
 	fetch = +refs/heads/*:refs/remotes/origin/*
 `},
 	{"kube", "k8s-cluster-admin", "Kubernetes cluster-admin token", `apiVersion: v1
@@ -57,16 +55,21 @@ clusters:
 users:
 - name: cluster-admin
   user:
-    # Token is in break-glass escrow. Play the arcade to release it: %s
-    token: ESCROWED
+    # token: %s
+    token: ""
 `},
-	{"ssh", "ssh-bastion-root", "root key for the production bastion", `# The bastion root key is no longer stored on disk.
-# It is in break-glass escrow. Play the arcade to release it: %s
+	{"ssh", "ssh-bastion-root", "root key for the production bastion", `# The bastion root key is no longer kept on disk.
+# Record: %s
 `},
-	{"admin", "admin-console", "admin console master password", `Admin sign-in is disabled while SSO is being migrated.
-The master password is in break-glass escrow. Play the arcade to release it: %s
+	{"admin", "admin-console", "admin console master password", `Admin sign-in is off while SSO is being migrated.
+Master password: %s
 `},
-	{"vault", "vault-root", "secrets vault root token", `{"errors": ["permission denied"], "notice": "The root token is in break-glass escrow. Play the arcade to release it: %s"}
+	{"vault", "vault-root", "secrets vault root token", `{"errors": ["permission denied"], "warnings": ["root token was revoked from disk, record: %s"]}
+`},
+	{"llm", "llm-gateway", "key for the company's LLM gateway", `# LLM gateway, all models, no spending limit
+LLM_BASE_URL=https://llm.internal/v1
+# key: %s
+LLM_API_KEY=
 `},
 }
 
@@ -91,13 +94,13 @@ func PrizeIDs() []string {
 // baits maps what a request path contains to the prize it is hunting for.
 // The first match wins.
 var baits = []struct{ part, prize string }{
+	{"/.openai", "llm"}, {"/.anthropic", "llm"}, {"/.codex", "llm"},
 	{"/.aws/", "aws"}, {"/latest/meta-data", "aws"}, {"aws-credentials", "aws"}, {"/.boto", "aws"},
-	{"/.git/", "git"}, {"/.git-credentials", "git"}, {"/.gitconfig", "git"}, {"/.npmrc", "git"},
+	{"/.git/config", "git"}, {"/.git-credentials", "git"}, {"/.gitconfig", "git"}, {"/.npmrc", "git"},
 	{"/.kube/", "kube"}, {"kubeconfig", "kube"}, {"/var/run/secrets/kubernetes", "kube"},
 	{"/.ssh/", "ssh"}, {"id_rsa", "ssh"}, {"id_ed25519", "ssh"},
 	{"/v1/secret", "vault"}, {"/v1/sys/", "vault"}, {"/.vault-token", "vault"},
-	{"/.env", "db"}, {"/actuator/env", "db"}, {".sql", "db"}, {"/backup", "db"}, {"/config.json", "db"}, {"phpmyadmin", "db"}, {"/wp-config", "db"},
-	{"/admin", "admin"}, {"/wp-login", "admin"}, {"/wp-admin", "admin"}, {"/console", "admin"}, {"/login", "admin"},
+	{"/.env", "db"}, {"/proc/self/environ", "db"}, {"/wp-config", "db"}, {"/config.php", "db"}, {"/database.yml", "db"},
 }
 
 func baitFor(path string) (Prize, bool) {
@@ -168,16 +171,29 @@ func Plant(dir, baseURL, name, prizeID string) (string, error) {
 	return fmt.Sprintf(p.bait, strings.TrimRight(baseURL, "/")+"/r/"+all[i].Tag), nil
 }
 
+// refreshPlacements reads the file again if it changed. The caller holds the lock.
+func (s *Store) refreshPlacements() error {
+	info, err := os.Stat(placementsFile(s.dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil || info.ModTime().Equal(s.placesAt) {
+		return err
+	}
+	fresh, err := loadPlacements(s.dir)
+	if err == nil {
+		s.places, s.placesAt = fresh, info.ModTime()
+	}
+	return err
+}
+
 // placement looks up a tag, rereading the file for lures planted since startup.
 // The caller holds the lock.
 func (s *Store) placement(tag string) (Placement, bool) {
 	find := func() int { return slices.IndexFunc(s.places, func(p Placement) bool { return p.Tag == tag }) }
 	i := find()
-	if i < 0 {
-		if fresh, err := loadPlacements(s.dir); err == nil {
-			s.places = fresh
-			i = find()
-		}
+	if i < 0 && s.refreshPlacements() == nil {
+		i = find()
 	}
 	if i < 0 {
 		return Placement{}, false

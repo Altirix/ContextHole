@@ -1,0 +1,36 @@
+# Security review
+
+Reviewed in December 2026. The question was whether a hostile visitor could break out of
+the trap, reach the dashboard, use the host against others, or simply knock it over.
+
+## Can a visitor get out?
+
+No way was found. The trap starts no programs, opens no file whose name comes from a
+visitor, and makes no connection to an address a visitor gives. The fake shell is a set of
+Go functions over text in memory. Its `curl` calls the trap's own handler inside the
+process and answers "timed out" or "could not resolve" for everything else. SSH tunnels,
+reverse tunnels and file transfer are refused. Tests check all of this, and the shell is
+fuzzed.
+
+## Found and fixed
+
+| Severity | Problem | Now |
+|---|---|---|
+| High | One address could fill the event log in a day and so close the trap | One address may use a tenth of it. Probes stop at 90%, so games go on. An alert goes out at 80% |
+| High | One address could use up the memory with endless moves, made-up handles or claims | Moves stay on disk. 32 agents per address and 20 claims per agent. The oldest, least trapped agents are forgotten first |
+| High | Thousands of open connections were possible | 128 per address, 4,096 in total. Trusted proxies have no limit of their own |
+| Medium | A failed webhook wrote its secret address to the journal | Only the reason is logged |
+| Medium | A visitor's text could be a disguised link in a Slack or Discord alert | It is shown as code |
+| Medium | A visitor could flood you with alerts by trying the key again and again | One alert per agent, and at most one a second |
+| Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it. [EXPOSE.md](EXPOSE.md) has the rules for Docker |
+| Low | Paths such as `/a/../.env` were redirected and not logged | They are logged and answered |
+| Low | Every unknown lure address read a file again | Only when the file changed |
+| Low | The dashboard cookie could travel without TLS behind a TLS proxy | It is marked secure there |
+
+## What is left
+
+- **The dashboard shares a process with the trap.** A hole in Go or in the SSH library could reach both. That is why the host should hold nothing else of value.
+- **Many addresses together** can still fill the log. Raise `CH_MAX_LOG_MB` or move the log away when the alert comes.
+- **An expert can tell.** The SSH and TLS handshakes are those of Go, not of OpenSSH and nginx, and the fake shell knows no loops or variables. The aim is to keep AI agents, not to fool a person for long.
+- **The log is hostile text.** If you give it to an AI model to summarise, that model reads what attackers wrote. Give it no tools.
+- **One dependency.** SSH uses `golang.org/x/crypto`, kept by the Go team. Rebuild when Go or that library has a security release. The vulnerability database could not be reached during the review, so run `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` once yourself.

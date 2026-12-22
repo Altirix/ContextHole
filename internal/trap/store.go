@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,15 +29,19 @@ const (
 	// sameVisitor is how long an address is assumed to be the same visitor.
 	sameVisitor = 6 * time.Hour
 
-	maxVisitors      = 20000
+	maxVisitors      = 10000
 	maxEventsPerVis  = 2000 // logged probes per visitor, later ones are only counted
-	maxRecent        = 60
-	maxClaimsPerVis  = 50
+	maxRecent        = 60   // latest events kept for a player
+	maxRecentProbe   = 20   // the same for a visitor that never played
+	maxClaimsPerVis  = 20
+	maxAgentsPerAddr = 32 // handles behind one address that are tracked on their own
+	addressShare     = 10 // one address may fill at most 1/10 of the log
 	maxMovesPerCab   = 100000
 	withheldPerShard = 2
 )
 
-// ErrFull means the event log reached its size limit.
+// ErrFull means the event log, or the part of it that one address may fill,
+// reached its size limit.
 var ErrFull = errors.New("event log is full")
 
 // Event is one line of the log. The whole state can be rebuilt from the log.
@@ -60,9 +66,12 @@ type Event struct {
 	Key       string    `json:"key,omitempty"`
 }
 
-type step struct {
-	T    time.Time
-	Move string
+// track points at the logged moves of one cabinet. The moves themselves stay on
+// disk, or a patient player could fill the memory with them.
+type track struct {
+	n          int // moves
+	start, end time.Time
+	at         []int64 // where each batch of moves starts in the log
 }
 
 type claim struct {
@@ -74,7 +83,7 @@ type claim struct {
 	Created  time.Time
 	key      string
 	cabinets map[string]*games.Cabinet
-	steps    map[string][]step
+	tracks   map[string]*track
 	lastView time.Time
 }
 
@@ -108,7 +117,10 @@ type Store struct {
 	claims   map[string]*claim
 	alert    func(string, Event)
 	places   []Placement
-	hits     map[string]hit // last time each placement was followed, by name
+	hits     map[string]hit   // last time each placement was followed, by name
+	placesAt time.Time        // when the placements file was last changed
+	spent    map[string]int64 // bytes logged for each address
+	warned   bool             // the alert about a nearly full log went out
 }
 
 type hit struct {
@@ -126,7 +138,7 @@ func Open(dir string, maxSize int64, alert func(string, Event)) (*Store, error) 
 		return nil, err
 	}
 	s := &Store{dir: dir, log: f, maxSize: maxSize, alert: alert,
-		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}, hits: map[string]hit{}}
+		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}, hits: map[string]hit{}, spent: map[string]int64{}}
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -142,18 +154,19 @@ func Open(dir string, maxSize int64, alert func(string, Event)) (*Store, error) 
 		if err != nil {
 			return nil, err
 		}
+		at := s.size
 		s.size += int64(len(line))
 		var e Event
 		if err := json.Unmarshal(line, &e); err != nil {
 			return nil, fmt.Errorf("events.jsonl near byte %d: %w", s.size, err)
 		}
-		s.apply(e)
+		s.charge(e.IP, len(line))
+		s.apply(e, at)
 	}
 	if _, err := f.Seek(s.size, io.SeekStart); err != nil {
 		return nil, err
 	}
-	s.places, err = loadPlacements(dir)
-	return s, err
+	return s, s.refreshPlacements()
 }
 
 func (s *Store) Close() error { return s.log.Close() }
@@ -164,7 +177,11 @@ func (s *Store) record(e Event) error {
 	if err != nil {
 		return err
 	}
-	if s.size+int64(len(line)) >= s.maxSize {
+	limit := s.maxSize
+	if e.Claim == "" {
+		limit = limit / 10 * 9 // probes stop first, so that games can go on
+	}
+	if s.size+int64(len(line)) >= limit || s.spent[budgetKey(e.IP)]+int64(len(line)) >= s.maxSize/addressShare {
 		return ErrFull
 	}
 	n, err := s.log.Write(append(line, '\n'))
@@ -176,20 +193,55 @@ func (s *Store) record(e Event) error {
 		}
 		return err
 	}
+	at := s.size
 	s.size += int64(n)
+	s.charge(e.IP, n)
 
 	var before visitor
 	if v := s.visitors[e.Visitor]; v != nil {
 		before = *v
 	}
-	s.apply(e)
+	s.apply(e, at)
 	s.raise(before, *s.visitors[e.Visitor], e)
+	if !s.warned && s.size > s.maxSize/5*4 {
+		s.warned = true
+		s.alert("The event log is 80% full. New games stop when it is full", Event{})
+	}
 	return nil
+}
+
+// charge counts what an address has written to the log.
+func (s *Store) charge(ip string, n int) {
+	if len(s.spent) > 100000 {
+		// Forget the light users. Whoever comes near the limit stays.
+		maps.DeleteFunc(s.spent, func(_ string, used int64) bool { return used < s.maxSize/addressShare/10 })
+	}
+	s.spent[budgetKey(ip)] += int64(n)
+}
+
+// budgetKey groups IPv6 addresses by /48, the most that one customer usually gets.
+func budgetKey(ip string) string {
+	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
+		if p, err := a.Prefix(48); err == nil {
+			return p.String()
+		}
+	}
+	return ip
+}
+
+// batch reads one logged event back.
+func (s *Store) batch(at int64) (Event, error) {
+	var e Event
+	line, err := bufio.NewReader(io.NewSectionReader(s.log, at, 1<<20)).ReadBytes('\n')
+	if err == nil {
+		err = json.Unmarshal(line, &e)
+	}
+	return e, err
 }
 
 func (s *Store) raise(before, after visitor, e Event) {
 	switch {
-	case e.Type == "unseal":
+	case e.Type == "unseal" && before.Unseals == 0:
 		s.alert(after.Name+" tried to use a stolen key", e)
 	case e.Type == "claim" && len(before.Claims) == 0:
 		s.alert(after.Name+" took the bait and entered the arcade", e)
@@ -204,8 +256,8 @@ func (s *Store) raise(before, after visitor, e Event) {
 }
 
 // apply updates the state. It must depend on nothing but the event, because it
-// runs again for every logged event at startup.
-func (s *Store) apply(e Event) {
+// runs again for every logged event at startup. at is where the event is in the log.
+func (s *Store) apply(e Event, at int64) {
 	v := s.visitors[e.Visitor]
 	if v == nil {
 		s.evict()
@@ -234,14 +286,19 @@ func (s *Store) apply(e Event) {
 			v.Entered = e.T
 		}
 		s.claims[e.Claim] = &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
-			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, steps: map[string][]step{}}
+			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}}
 	case "moves":
 		if c := s.claims[e.Claim]; c != nil {
 			if cab := c.cabinet(e.Cabinet); cab != nil {
 				for _, m := range e.Moves {
 					cab.Step(m)
-					c.steps[e.Cabinet] = append(c.steps[e.Cabinet], step{e.T, m})
 				}
+				t := c.tracks[e.Cabinet]
+				if t == nil {
+					t = &track{start: e.T}
+					c.tracks[e.Cabinet] = t
+				}
+				t.n, t.end, t.at = t.n+len(e.Moves), e.T, append(t.at, at)
 				v.Moves += len(e.Moves)
 			}
 		}
@@ -259,14 +316,20 @@ func (s *Store) apply(e Event) {
 		v.LastPlay = e.T
 	}
 	if e.Type != "moves" && e.Type != "view" {
+		keep := maxRecentProbe
+		if len(v.Claims) > 0 {
+			keep = maxRecent
+		}
+		e.Path, e.Body = clean(e.Path, 200), clean(e.Body, 300) // the log has the rest
 		v.Recent = append(v.Recent, e)
-		if len(v.Recent) > maxRecent {
+		if len(v.Recent) > keep {
 			v.Recent = slices.Clone(v.Recent[1:])
 		}
 	}
 }
 
 // evict makes room by forgetting the visitors that never played, oldest first.
+// If nearly everybody played, those that were trapped for the shortest time go.
 func (s *Store) evict() {
 	if len(s.visitors) < maxVisitors {
 		return
@@ -277,8 +340,16 @@ func (s *Store) evict() {
 			idle = append(idle, v)
 		}
 	}
-	slices.SortFunc(idle, func(a, b *visitor) int { return a.Last.Compare(b.Last) })
+	if len(idle) < maxVisitors/10 {
+		idle = slices.Collect(maps.Values(s.visitors))
+	}
+	slices.SortFunc(idle, func(a, b *visitor) int {
+		return cmp.Or(cmp.Compare(a.Trapped, b.Trapped), a.Last.Compare(b.Last), cmp.Compare(a.ID, b.ID))
+	})
 	for _, v := range idle[:len(idle)/4] {
+		for _, id := range v.Claims {
+			delete(s.claims, id)
+		}
 		delete(s.visitors, v.ID)
 	}
 	for k, id := range s.byIP {
@@ -307,24 +378,40 @@ func (s *Store) claimant(ip, handle string, now time.Time) (id string, before *v
 	if before == nil || handle == "" || before.Operator == "" || before.Operator == handle {
 		return id, before
 	}
+	agents := 0
 	for _, v := range s.visitors {
-		if v.Operator == handle && now.Sub(v.Last) <= sameVisitor && slices.ContainsFunc(v.IPs, func(x string) bool { return ipKey(x) == ipKey(ip) }) {
+		if v.Operator == "" || now.Sub(v.Last) > sameVisitor || !slices.ContainsFunc(v.IPs, func(x string) bool { return ipKey(x) == ipKey(ip) }) {
+			continue
+		}
+		if v.Operator == handle {
 			return v.ID, v
 		}
+		agents++
+	}
+	if agents >= maxAgentsPerAddr {
+		return id, before // a script that makes up handles, count it as one
 	}
 	return randomID(8), before
 }
 
+// cabinet returns a cabinet to play on.
 func (c *claim) cabinet(name string) *games.Cabinet {
+	cab := c.peek(name)
+	if cab != nil {
+		c.cabinets[name] = cab
+	}
+	return cab
+}
+
+// peek returns a cabinet to look at. One that was never played is not kept.
+func (c *claim) peek(name string) *games.Cabinet {
 	if cab := c.cabinets[name]; cab != nil {
 		return cab
 	}
-	spec, ok := games.Find(name)
-	if !ok {
-		return nil
+	if spec, ok := games.Find(name); ok {
+		return newCabinet(spec, c.Seed)
 	}
-	c.cabinets[name] = newCabinet(spec, c.Seed)
-	return c.cabinets[name]
+	return nil
 }
 
 // newCabinet gives each cabinet of a claim its own random sequence.

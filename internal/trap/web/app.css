@@ -24,7 +24,7 @@ a:hover{color:var(--accent-hover);text-decoration-color:currentColor}
 code,pre{font:inherit}code{font-weight:500}
 .muted,.sub,.hint{color:var(--muted)}.sub,.hint{font-size:13px}.error{color:var(--danger)}
 .right{text-align:right}
-time,td.right{white-space:nowrap}
+time,td.right,td a.name,.addr{white-space:nowrap}
 /* Equipment stays dark in both themes, so the tokens inside it take their dark side. The two
    background colours are set outside it, on its holder, while the theme is still known. */
 .equip{color:var(--on-equip);box-shadow:var(--e2);border-radius:var(--r);background:var(--equip)}

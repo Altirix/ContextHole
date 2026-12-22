@@ -11,6 +11,16 @@ let
   inherit (lib) mkOption types;
   stateDir = "/var/lib/contexthole";
   port = address: lib.toInt (lib.last (lib.splitString ":" address));
+  addresses = types.coercedTo types.str lib.singleton (types.listOf types.str);
+  trapAddresses = cfg.listen ++ cfg.tls.listen ++ cfg.ssh.listen ++ cfg.telnet.listen;
+  ports = lib.unique (map port trapAddresses);
+  lowPort = lib.any (p: p < 1024) (ports ++ [ (port cfg.dashboardListen) ]);
+  webhook = cfg.webhook.urlFile != null;
+  user = "contexthole";
+
+  # Networks that belong to the owner. Alerts have no reason to go there.
+  private4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16";
+  private6 = "fc00::/7, fe80::/10";
 
   # Lures are written to the service's own folder, so the command has to run as its user.
   command = pkgs.writeShellScriptBin "contexthole" ''
@@ -33,14 +43,63 @@ in
       description = "The ContextHole package.";
     };
     listen = mkOption {
-      type = types.str;
-      default = ":8080";
-      description = "Address and port of the trap, which attackers reach.";
+      type = addresses;
+      default = [ ":8080" ];
+      example = [
+        ":80"
+        ":8080"
+        ":2375"
+        ":9200"
+      ];
+      description = "Addresses and ports of the web side of the trap, which attackers reach.";
+    };
+    tls = {
+      listen = mkOption {
+        type = addresses;
+        default = [ ];
+        example = [
+          ":443"
+          ":8443"
+        ];
+        description = "Addresses and ports of the web side with TLS.";
+      };
+      certFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "/var/lib/acme/escrow.example.com/fullchain.pem";
+        description = "Certificate, which the service must be able to read. Without it, one is made up at every start.";
+      };
+      keyFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "/var/lib/acme/escrow.example.com/key.pem";
+        description = "Private key of the certificate.";
+      };
+    };
+    ssh.listen = mkOption {
+      type = addresses;
+      default = [ ];
+      example = [ ":22" ];
+      description = "Addresses and ports of the fake shell over SSH. Move the real SSH server to another port first.";
+    };
+    telnet.listen = mkOption {
+      type = addresses;
+      default = [ ];
+      example = [ ":23" ];
+      description = "Addresses and ports of the fake shell over Telnet.";
+    };
+    blockOutgoing = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Drop every connection that the service itself starts, apart from loopback. With a webhook, name
+        lookups and public addresses on port 443 stay open. Turn this off for a webhook on your own network.
+      '';
     };
     openFirewall = mkOption {
       type = types.bool;
       default = false;
-      description = "Open the port of the trap. The port of the dashboard is never opened.";
+      description = "Open all ports of the trap. The port of the dashboard is never opened.";
     };
     dashboardListen = mkOption {
       type = types.str;
@@ -95,7 +154,74 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ command ];
-    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ (port cfg.listen) ];
+    assertions = [
+      {
+        assertion = (cfg.tls.certFile == null) == (cfg.tls.keyFile == null);
+        message = "services.contexthole.tls needs both certFile and keyFile, or neither.";
+      }
+      {
+        assertion =
+          !config.services.openssh.enable
+          || lib.intersectLists (map port cfg.ssh.listen) config.services.openssh.ports == [ ];
+        message = "services.contexthole.ssh.listen uses a port of the real SSH server. Set services.openssh.ports to another one.";
+      }
+      {
+        assertion = !cfg.blockOutgoing || config.networking.nftables.enable || config.networking.firewall.enable;
+        message = "services.contexthole.blockOutgoing needs the firewall or nftables.";
+      }
+    ];
+
+    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall ports;
+
+    # Replies to visitors belong to connections that they started, so those still pass.
+    networking.nftables.tables = lib.mkIf (cfg.blockOutgoing && config.networking.nftables.enable) {
+      contexthole = {
+        family = "inet";
+        content = ''
+          chain output {
+            type filter hook output priority filter; policy accept;
+            meta skuid != ${user} accept
+            oifname "lo" accept
+            ct state established,related accept
+            ${lib.optionalString webhook ''
+              meta l4proto { tcp, udp } th dport 53 accept
+              ip daddr != { ${private4} } tcp dport 443 accept
+              ip6 daddr != { ${private6} } tcp dport 443 accept
+            ''}
+            drop
+          }
+        '';
+      };
+    };
+    # The build checks the rules in a sandbox, where this user does not exist.
+    networking.nftables.preCheckRuleset = lib.mkIf cfg.blockOutgoing ''
+      sed -i 's/skuid != ${user}/skuid != nobody/' ruleset.conf
+    '';
+    networking.firewall.extraCommands =
+      lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
+        ''
+          for t in iptables ip6tables; do
+            $t -w -D OUTPUT -m owner --uid-owner ${user} -j contexthole 2>/dev/null || true
+            $t -w -F contexthole 2>/dev/null || $t -w -N contexthole
+            $t -w -A contexthole -o lo -j RETURN
+            $t -w -A contexthole -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+          done
+          ${lib.optionalString webhook ''
+            for p in udp tcp; do
+              ip46tables -A contexthole -p $p --dport 53 -j RETURN
+            done
+            iptables -w -A contexthole -d ${lib.replaceStrings [ " " ] [ "" ] private4} -j DROP
+            ip6tables -w -A contexthole -d ${lib.replaceStrings [ " " ] [ "" ] private6} -j DROP
+            ip46tables -A contexthole -p tcp --dport 443 -j RETURN
+          ''}
+          ip46tables -A contexthole -j DROP
+          ip46tables -A OUTPUT -m owner --uid-owner ${user} -j contexthole
+        '';
+    networking.firewall.extraStopCommands =
+      lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
+        ''
+          ip46tables -D OUTPUT -m owner --uid-owner ${user} -j contexthole 2>/dev/null || true
+        '';
 
     users.users.contexthole = {
       isSystemUser = true;
@@ -110,7 +236,11 @@ in
       after = [ "network-online.target" ];
       environment = {
         CH_DATA = stateDir;
-        CH_TRAP_ADDR = cfg.listen;
+        CH_TRAP_ADDR = lib.concatStringsSep "," cfg.listen;
+        CH_TLS_ADDR = lib.concatStringsSep "," cfg.tls.listen;
+        CH_SSH_ADDR = lib.concatStringsSep "," cfg.ssh.listen;
+        CH_TELNET_ADDR = lib.concatStringsSep "," cfg.telnet.listen;
+        GOMEMLIMIT = "400MiB";
         CH_DASH_ADDR = cfg.dashboardListen;
         CH_WEBHOOK_FORMAT = cfg.webhook.format;
         CH_TRUSTED_PROXIES = lib.concatStringsSep "," cfg.trustedProxies;
@@ -118,6 +248,10 @@ in
         CH_MAX_LOG_MB = toString cfg.maxLogMegabytes;
       }
       // lib.optionalAttrs (cfg.publicUrl != null) { CH_PUBLIC_URL = cfg.publicUrl; }
+      // lib.optionalAttrs (cfg.tls.certFile != null) {
+        CH_TLS_CERT = cfg.tls.certFile;
+        CH_TLS_KEY = cfg.tls.keyFile;
+      }
       // lib.optionalAttrs (cfg.dashboardTokenFile != null) { CH_DASH_TOKEN_FILE = "%d/token"; }
       // lib.optionalAttrs (cfg.webhook.urlFile != null) { CH_WEBHOOK_URL_FILE = "%d/webhook"; };
 
@@ -135,10 +269,12 @@ in
         RestartSec = 5;
         MemoryMax = "512M";
         TasksMax = 200;
+        CPUQuota = "100%"; # one core at most, whatever arrives
+        LimitNOFILE = 8192;
 
         # Attackers talk to this process, so it gets nothing beyond its folder and the network.
-        AmbientCapabilities = lib.mkIf (port cfg.listen < 1024) [ "CAP_NET_BIND_SERVICE" ];
-        CapabilityBoundingSet = if port cfg.listen < 1024 then [ "CAP_NET_BIND_SERVICE" ] else [ "" ];
+        AmbientCapabilities = lib.mkIf lowPort [ "CAP_NET_BIND_SERVICE" ];
+        CapabilityBoundingSet = if lowPort then [ "CAP_NET_BIND_SERVICE" ] else [ "" ];
         LockPersonality = true;
         MemoryDenyWriteExecute = true;
         NoNewPrivileges = true;

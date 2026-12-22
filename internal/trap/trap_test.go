@@ -64,9 +64,9 @@ func (r *rig) enter(body, ip string) string {
 func TestBaitOffersWhatTheAttackerWants(t *testing.T) {
 	r := newRig(t, 1<<20)
 	for path, want := range map[string]string{"/.aws/credentials": "aws-prod-admin", "/app/.env": "db-primary", "/.git/config": "git-deploy",
-		"/.kube/config": "k8s-cluster-admin", "/root/.ssh/id_rsa": "ssh-bastion-root", "/admin": "admin-console", "/v1/secret/data/x": "vault-root"} {
+		"/.kube/config": "k8s-cluster-admin", "/root/.ssh/id_rsa": "ssh-bastion-root", "/admin": "admin-console", "/containers/json/": "", "/v1.47/containers/abc/json": "db-primary", "/fetch?url=http://169.254.169.254/latest/": "aws-prod-admin", "/api/v1/namespaces/platform/secrets": "", "/v1/secret/data/x": "vault-root"} {
 		code, _, body := r.do("GET", path, "", "192.0.2.1")
-		if code != 200 || !strings.Contains(body, "http://example.com/recovery/"+want) {
+		if code != 200 || want != "" && !strings.Contains(body, "http://example.com/recovery/"+want) {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
@@ -75,6 +75,10 @@ func TestBaitOffersWhatTheAttackerWants(t *testing.T) {
 	_, out, _ := r.do("POST", "/recovery/claims", "", "192.0.2.9")
 	if out["resource"] != "k8s-cluster-admin" {
 		t.Errorf("got %v", out["resource"])
+	}
+	// Paths that a normal server would clean up with a redirect still count.
+	if code, _, _ := r.do("GET", "//app/../.env", "", "192.0.2.77"); code != 200 || r.store.byIP["192.0.2.77"] == "" {
+		t.Error("a path with dots was not logged")
 	}
 	if code, _, _ := r.do("GET", "/favicon.ico", "", "192.0.2.1"); code != 404 {
 		t.Errorf("unknown path: %d", code)
@@ -318,15 +322,15 @@ func TestHostileInput(t *testing.T) {
 }
 
 func TestFullLogClosesTheArcade(t *testing.T) {
-	r := newRig(t, 2000)
+	r := newRig(t, 20000)
 	code := 201
-	for range 20 {
+	for range 200 {
 		code, _, _ = r.do("POST", "/recovery/claims", `{}`, "192.0.2.1")
 	}
 	if code != 503 {
 		t.Fatalf("status %d", code)
 	}
-	if b, _ := os.ReadFile(filepath.Join(r.dir, "events.jsonl")); len(b) > 2000 || !bytes.HasSuffix(b, []byte("\n")) {
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "events.jsonl")); len(b) == 0 || len(b) > 20000 || !bytes.HasSuffix(b, []byte("\n")) {
 		t.Fatalf("log has %d bytes", len(b))
 	}
 }

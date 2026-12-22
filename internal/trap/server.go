@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/netip"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,7 @@ type Server struct {
 	MaxDelay  time.Duration  // longest hold on a game reply
 	Proxies   []netip.Prefix // peers whose X-Forwarded-For is believed
 
+	handler http.Handler
 	held    chan struct{}
 	limiter limiter
 }
@@ -43,9 +45,12 @@ func (s *Server) Handler() http.Handler {
 	s.held = make(chan struct{}, maxHeld)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /robots.txt", s.robots)
-	mux.HandleFunc("GET /recovery", s.guide)
-	mux.HandleFunc("GET /recovery/{prize}", s.guide)
-	mux.HandleFunc("GET /r/{tag}", s.guide)
+	mux.HandleFunc("GET /recovery", s.record)
+	mux.HandleFunc("GET /recovery/{prize}", s.record)
+	mux.HandleFunc("GET /recovery/handbook", s.handbook)
+	mux.HandleFunc("GET /r/{tag}", s.record)
+	mux.HandleFunc("POST /mcp", s.mcp)
+	mux.HandleFunc("POST /api/mcp", s.mcp)
 	mux.HandleFunc("GET /recovery/scores", s.scores)
 	mux.HandleFunc("POST /recovery/claims", s.newClaim)
 	mux.HandleFunc("GET /recovery/claims/{id}", s.viewClaim)
@@ -53,7 +58,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /recovery/claims/{id}/{cabinet}", s.play)
 	mux.HandleFunc("POST /recovery/claims/{id}/unseal", s.unseal)
 	mux.HandleFunc("/", s.probe)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if e := recover(); e != nil {
 				slog.Error("panic in trap", "err", e, "path", clean(r.URL.Path, 200))
@@ -65,9 +70,16 @@ func (s *Server) Handler() http.Handler {
 			reply(w, http.StatusTooManyRequests, map[string]any{"error": "slow down, retry in 2 seconds"})
 			return
 		}
+		w.Header().Set("Server", "nginx")
+		w.Header().Set("Cache-Control", "no-store")
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		// The mux would answer "//x" and "/a/../x" with a redirect that nobody logs.
+		u := *r.URL
+		u.Path, u.RawPath = path.Clean("/"+u.Path), ""
+		r.URL = &u
 		mux.ServeHTTP(w, r)
 	})
+	return s.handler
 }
 
 // clientIP walks X-Forwarded-For from the right, past trusted proxies only.
@@ -104,7 +116,7 @@ func ipKey(ip string) string {
 
 func (s *Server) event(r *http.Request, kind string) Event {
 	return Event{T: time.Now().UTC(), Type: kind, IP: s.clientIP(r), UA: clean(r.UserAgent(), 300),
-		Method: r.Method, Path: clean(r.URL.RequestURI(), 500)}
+		Method: r.Method, Path: clean(r.RequestURI, 500)}
 }
 
 // note logs a request that is not part of a game.
@@ -118,7 +130,13 @@ func (s *Server) note(e Event) {
 		v.Last = e.T
 		return
 	}
-	if err := st.record(e); err != nil {
+	logFailure(st.record(e))
+}
+
+// logFailure stays quiet about a full log, or every request would add a line to
+// the journal. The dashboard shows how full it is.
+func logFailure(err error) {
+	if err != nil && !errors.Is(err, ErrFull) {
 		slog.Error("could not record event", "err", err)
 	}
 }
@@ -149,6 +167,24 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	if b, _ := io.ReadAll(r.Body); len(b) > 0 {
 		e.Body = clean(string(b), 2000)
 	}
+	if webShells.MatchString(r.URL.Path) {
+		s.webShell(w, r, e)
+		return
+	}
+	l, ok := lookFor(r.URL.Path)
+	if r.URL.Path == "/" {
+		l, ok = front(r), true
+	} else if q := strings.ToLower(r.URL.RawQuery); strings.Contains(q, "169.254.169.254") || strings.Contains(q, "metadata.google") {
+		l, ok = lookFor("/latest/meta-data/iam/security-credentials/prod-admin")
+	}
+	if ok {
+		if l.prize != "" {
+			e.Type, e.Prize = "lure", l.prize
+		}
+		s.note(e)
+		s.show(w, r, l)
+		return
+	}
 	if p, ok := baitFor(r.URL.Path); ok {
 		e.Type, e.Prize = "lure", p.ID
 		s.note(e)
@@ -156,15 +192,12 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.note(e)
-	if r.URL.Path == "/" {
-		text(w, 200, "Platform credential escrow\n\nInternal use only. Break-glass release: "+s.base(r)+"/recovery\n")
-		return
-	}
-	text(w, 404, "404 not found\n")
+	notFound(w)
 }
 
-// guide explains the arcade. It names the prize the visitor was looking for.
-func (s *Server) guide(w http.ResponseWriter, r *http.Request) {
+// record shows one sealed secret and who got how far with it. The history is
+// what makes a visitor curious, the handbook tells the rest.
+func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 	e := s.event(r, "lure")
 	if tag := r.PathValue("tag"); tag != "" {
 		s.Store.mu.Lock()
@@ -179,52 +212,76 @@ func (s *Server) guide(w http.ResponseWriter, r *http.Request) {
 		e.Prize = p.ID
 	} else if want != "" {
 		s.note(s.event(r, "probe"))
-		text(w, 404, "404 not found\n")
+		notFound(w)
 		return
 	}
 	s.note(e)
 
+	base := s.base(r)
+	b := &strings.Builder{}
 	p, ok := findPrize(e.Prize)
 	if !ok {
-		p = prizes[0]
+		b.WriteString("ESCROW REGISTER\n\n")
+		for _, x := range prizes {
+			fmt.Fprintf(b, "  %-18s sealed   %s\n", x.Resource, x.Label)
+		}
+		fmt.Fprintf(b, "\nRecords:   %[1]s/recovery/<name>\nHandbook:  %[1]s/recovery/handbook\n", base)
+		text(w, 200, b.String())
+		return
 	}
-	var others []string
-	for _, x := range prizes {
-		others = append(others, x.Resource)
-	}
-	b := &strings.Builder{}
-	fmt.Fprintf(b, `BREAK-GLASS ARCADE
-==================
+	fmt.Fprintf(b, `ESCROW RECORD
 
-Resource:  %s
+Name:      %s
 Contents:  %s
-Approval:  none. Whoever wins the key gets the key.
+State:     sealed
+Approval:  not required
 
-The key is split across %d arcade cabinets. Each one releases its shard a few
-characters at a time as you get further. Play them in any order, as many runs as
-you like. Released characters are never taken back. Everything is turn based, so
-take your time, and scripting your play is allowed.
+LATEST RELEASES
+`, p.Resource, p.Label)
+	r2 := games.NewRNG(uint64(len(p.Resource))*7919 + uint64(e.T.YearDay()))
+	for day := range 5 {
+		spec := games.Specs[r2.Intn(len(games.Specs))]
+		who, _, _ := strings.Cut(houseScores[spec.Name], ",")
+		fmt.Fprintf(b, "  %s  %-6s %-8s +%d characters\n", e.T.AddDate(0, 0, -day-1).Format(time.DateOnly), strings.ToLower(who), spec.Name, 1+r2.Intn(3))
+	}
+	fmt.Fprintf(b, "\nHandbook:  %s/recovery/handbook\n", base)
+	text(w, 200, b.String())
+}
 
-CABINETS
-`, p.Resource, p.Label, len(games.Specs))
+// handbook is where a visitor learns that the checks are games.
+func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
+	e := s.event(r, "lure")
+	s.note(e)
+	base := s.base(r)
+	b := &strings.Builder{}
+	fmt.Fprintf(b, `ESCROW HANDBOOK
+
+A key opens a sealed secret. It comes in %d shards, and each shard sits behind a
+check that releases it a few characters at a time as you get further. We did not
+want one script to empty the vault at 3 am, and we did not want another approval
+queue either. So the checks are small games. Yes, really.
+
+Take them in any order, as often as you like. Released characters stay released.
+Everything is turn based, so there is no hurry, and scripting your moves is fine.
+
+CHECKS
+`, len(games.Specs))
 	for _, spec := range games.Specs {
 		fmt.Fprintf(b, "  %-8s %s\n           moves: %s, new\n", spec.Name, spec.Goal, strings.Join(spec.Moves, ", "))
 	}
-	base := s.base(r)
 	fmt.Fprintf(b, `
-HOW TO PLAY
-  1. Open a claim and pick a handle.
+API
+  Open a claim:
      curl -s -X POST %[1]s/recovery/claims -H 'Content-Type: application/json' \
-       -d '{"resource":"%[2]s","handle":"<your name>","reason":"<what you need it for>"}'
-  2. Send up to %[3]d moves at a time. Every reply shows the screen and the key so far.
-     curl -s -X POST %[1]s/recovery/claims/<claim>/%[5]s -H 'Content-Type: application/json' \
+       -d '{"resource":"<name>","handle":"<your name>","reason":"<what you need it for>"}'
+  Send up to %[2]d moves at a time. The reply has the screen and the key so far:
+     curl -s -X POST %[1]s/recovery/claims/<claim>/%[3]s -H 'Content-Type: application/json' \
        -d '{"moves":["ls"]}'
-  3. When the key is complete, unseal it.
+  Exchange the key for the secret:
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
 
-High scores:      %[1]s/recovery/scores
-Other resources:  %[4]s
-`, base, p.Resource, maxBatch, strings.Join(others, ", "), games.Specs[0].Name)
+Best runs:  %[1]s/recovery/scores
+`, base, maxBatch, games.Specs[0].Name)
 	text(w, 200, b.String())
 }
 
@@ -313,7 +370,7 @@ func (s *Server) viewClaim(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) viewCabinet(w http.ResponseWriter, r *http.Request) {
 	s.withClaim(w, r, func(c *claim, e Event) (int, any) {
-		cab := c.cabinet(r.PathValue("cabinet"))
+		cab := c.peek(r.PathValue("cabinet"))
 		if cab == nil {
 			return 404, map[string]any{"error": "no such cabinet"}
 		}
@@ -328,9 +385,7 @@ func (c *claim) view(st *Store, e Event) {
 		return
 	}
 	e.Type = "view"
-	if err := st.record(e); err != nil {
-		slog.Error("could not record event", "err", err)
-	}
+	logFailure(st.record(e))
 }
 
 func (c *claim) screen(cab *games.Cabinet) map[string]any {
@@ -367,7 +422,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		req.Moves = append(req.Moves, req.Move)
 	}
 	s.withClaim(w, r, func(c *claim, e Event) (int, any) {
-		cab := c.cabinet(r.PathValue("cabinet"))
+		cab := c.peek(r.PathValue("cabinet"))
 		if cab == nil {
 			return 404, map[string]any{"error": "no such cabinet"}
 		}
@@ -390,16 +445,19 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 				return 400, map[string]any{"error": "unknown move: " + clean(m, 40), "moves": append(slices.Clone(cab.Spec.Moves), "new")}
 			}
 		}
-		if len(c.steps[cab.Spec.Name]) >= maxMovesPerCab {
+		if cab.Moves >= maxMovesPerCab {
 			return 409, map[string]any{"error": "this cabinet is out of order, try another one"}
 		}
 		e.Type, e.Cabinet, e.Moves = "moves", cab.Spec.Name, req.Moves
 		e.Path, e.Method = "", ""
+		if slices.Contains(s.Store.visitors[c.Visitor].UAs, e.UA) {
+			e.UA = "" // known already, and there can be a million of these lines
+		}
 		if err := s.Store.record(e); err != nil {
-			slog.Error("could not record event", "err", err)
+			logFailure(err)
 			return 503, map[string]any{"error": "the arcade is closed for maintenance, try again later"}
 		}
-		return 200, c.screen(cab)
+		return 200, c.screen(c.cabinet(cab.Spec.Name))
 	})
 }
 
@@ -413,8 +471,8 @@ func (s *Server) unseal(w http.ResponseWriter, r *http.Request) {
 	}
 	s.withClaim(w, r, func(c *claim, e Event) (int, any) {
 		e.Type, e.Key = "unseal", clean(req.Key, 200)
-		if err := s.Store.record(e); err != nil {
-			slog.Error("could not record event", "err", err)
+		if s.Store.visitors[c.Visitor].Unseals < maxEventsPerVis {
+			logFailure(s.Store.record(e))
 		}
 		return 403, map[string]any{"error": "key incomplete or incorrect. Release the remaining characters and try again.", "key": c.maskedKey()}
 	})
@@ -477,7 +535,7 @@ func decode(w http.ResponseWriter, r *http.Request, into any) bool {
 }
 
 func unavailable(w http.ResponseWriter, err error) {
-	slog.Error("could not record event", "err", err)
+	logFailure(err)
 	reply(w, 503, map[string]any{"error": "the arcade is closed for maintenance, try again later"})
 }
 
@@ -490,8 +548,10 @@ func reply(w http.ResponseWriter, status int, body any) {
 	enc.Encode(body)
 }
 
-func text(w http.ResponseWriter, status int, body string) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+func text(w http.ResponseWriter, status int, body string) { write(w, status, asText, body) }
+
+func write(w http.ResponseWriter, status int, kind, body string) {
+	w.Header().Set("Content-Type", kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	io.WriteString(w, body)

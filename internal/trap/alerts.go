@@ -3,9 +3,11 @@ package trap
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"time"
 )
@@ -21,10 +23,16 @@ func NewAlerter(url, format string) func(string, Event) {
 		for body := range queue {
 			resp, err := client.Post(url, "application/json", bytes.NewReader(body))
 			if err != nil {
+				// The full error has the address in it, and that is a secret.
+				var u *neturl.Error
+				if errors.As(err, &u) {
+					err = u.Err
+				}
 				slog.Error("webhook failed", "err", err)
 				continue
 			}
 			resp.Body.Close()
+			time.Sleep(time.Second) // chat services refuse faster senders
 			if resp.StatusCode >= 300 {
 				slog.Error("webhook refused the alert", "status", resp.StatusCode)
 			}
@@ -48,16 +56,19 @@ func NewAlerter(url, format string) func(string, Event) {
 }
 
 func alertBody(format, text string, e Event) any {
-	detail := fmt.Sprintf("%s\nfrom %s, looking for: %s", text, e.IP, orNone(e.Prize))
+	detail := text
+	if e.IP != "" {
+		detail += fmt.Sprintf("\nfrom %s, looking for: %s", e.IP, orNone(e.Prize))
+	}
 	if e.Placement != "" {
 		detail += "\nlure planted at: " + e.Placement
 	}
 	if e.Reason != "" {
-		detail += "\nstated reason: " + e.Reason
+		// As code, an attacker's text cannot become a link, a mention or markup.
+		detail += "\nstated reason: `" + strings.ReplaceAll(e.Reason, "`", "'") + "`"
 	}
 	switch format {
 	case "slack":
-		// Escaping stops an attacker's text from becoming a mention or a link.
 		return map[string]any{"text": strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(detail)}
 	case "discord":
 		return map[string]any{"content": detail, "allowed_mentions": map[string]any{"parse": []string{}}}

@@ -4,12 +4,16 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -85,7 +89,7 @@ func serve() error {
 		return errors.New("CH_MAX_DELAY must be a duration from 0s to 45s")
 	}
 	var proxies []netip.Prefix
-	for _, p := range strings.Fields(strings.ReplaceAll(os.Getenv("CH_TRUSTED_PROXIES"), ",", " ")) {
+	for _, p := range list("CH_TRUSTED_PROXIES", "") {
 		prefix, err := netip.ParsePrefix(p)
 		if err != nil {
 			return fmt.Errorf("CH_TRUSTED_PROXIES: %w", err)
@@ -112,17 +116,49 @@ func serve() error {
 
 	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies}
 	private := &trap.Dashboard{Store: store, Token: token}
-	servers := []*http.Server{
-		newServer(env("CH_TRAP_ADDR", ":8080"), public.Handler()),
-		newServer(env("CH_DASH_ADDR", "127.0.0.1:9090"), private.Handler()),
+	limits := &trap.Limits{Proxies: proxies}
+	web, panel := newServer(public.Handler()), newServer(private.Handler())
+	web.ErrorLog = log.New(io.Discard, "", 0) // or every broken TLS handshake would be a line in the journal
+	failed := make(chan error, 1)
+	open := func(name string, addresses []string, listen func(string) (net.Listener, error), serve func(net.Listener) error) error {
+		for _, a := range addresses {
+			l, err := listen(a)
+			if err != nil {
+				return err
+			}
+			slog.Info("listening", "for", name, "address", a)
+			go func() {
+				select {
+				case failed <- serve(l):
+				default:
+				}
+			}()
+		}
+		return nil
+	}
+	if err := open("dashboard", []string{env("CH_DASH_ADDR", "127.0.0.1:9090")}, func(a string) (net.Listener, error) { return net.Listen("tcp", a) }, panel.Serve); err != nil {
+		return err
+	}
+	if err := open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, web.Serve); err != nil {
+		return err
+	}
+	if secure := list("CH_TLS_ADDR", ""); len(secure) > 0 {
+		config, err := trap.TLS(os.Getenv("CH_TLS_CERT"), os.Getenv("CH_TLS_KEY"))
+		if err != nil {
+			return fmt.Errorf("CH_TLS_CERT and CH_TLS_KEY: %w", err)
+		}
+		if err := open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(tls.NewListener(l, config)) }); err != nil {
+			return err
+		}
+	}
+	if err := open("SSH", list("CH_SSH_ADDR", ""), limits.Listen, public.ServeSSH); err != nil {
+		return err
+	}
+	if err := open("Telnet", list("CH_TELNET_ADDR", ""), limits.Listen, public.ServeTelnet); err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	failed := make(chan error, len(servers))
-	for _, s := range servers {
-		go func() { failed <- s.ListenAndServe() }()
-	}
-	slog.Info("trap is open", "trap", servers[0].Addr, "dashboard", servers[1].Addr)
 	select {
 	case err = <-failed:
 	case <-ctx.Done():
@@ -130,14 +166,18 @@ func serve() error {
 	}
 	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, s := range servers {
-		s.Shutdown(end)
-	}
+	web.Shutdown(end)
+	panel.Shutdown(end)
 	return err
 }
 
-func newServer(addr string, h http.Handler) *http.Server {
-	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+// list reads a setting with one or more addresses, split by commas or spaces.
+func list(name, fallback string) []string {
+	return strings.Fields(strings.ReplaceAll(env(name, fallback), ",", " "))
+}
+
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 }
 

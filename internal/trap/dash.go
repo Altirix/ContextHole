@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -68,7 +69,8 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]any{"error": "wrong token"})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
+	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
 	reply(w, 200, map[string]any{"ok": true})
 }
 
@@ -144,8 +146,8 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 			playing++
 		}
 	}
-	if fresh, err := loadPlacements(st.dir); err == nil {
-		st.places = fresh
+	if err := st.refreshPlacements(); err != nil {
+		slog.Error("could not read the placements", "err", err)
 	}
 	places := []map[string]any{}
 	for _, p := range st.places {
@@ -192,13 +194,13 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 	for _, id := range v.Claims {
 		c := st.claims[id]
 		for _, spec := range games.Specs {
-			steps := c.steps[spec.Name]
-			if len(steps) == 0 {
+			t := c.tracks[spec.Name]
+			if t == nil {
 				continue
 			}
 			cab := c.cabinets[spec.Name]
-			replays = append(replays, map[string]any{"claim": id, "cabinet": spec.Name, "moves": len(steps), "runs": cab.Runs,
-				"status": cab.Status(), "start": steps[0].T, "end": steps[len(steps)-1].T, "key": c.maskedKey()})
+			replays = append(replays, map[string]any{"claim": id, "cabinet": spec.Name, "moves": t.n, "runs": cab.Runs,
+				"status": cab.Status(), "start": t.start, "end": t.end, "key": c.maskedKey()})
 		}
 	}
 	events := slices.Clone(v.Recent)
@@ -224,20 +226,20 @@ func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
 	st := d.Store
 	st.mu.Lock()
 	c := st.claims[r.PathValue("claim")]
-	var steps []step
+	var t track
 	var seed uint64
 	var engine int
 	var created time.Time
-	if c != nil {
-		steps, seed, engine, created = c.steps[name], c.Seed, c.Engine, c.Created
+	if c != nil && c.tracks[name] != nil {
+		t, seed, engine, created = *c.tracks[name], c.Seed, c.Engine, c.Created
 	}
 	st.mu.Unlock()
-	if !ok || len(steps) == 0 {
+	if !ok || t.n == 0 {
 		reply(w, 404, map[string]any{"error": "no such replay"})
 		return
 	}
 	from, _ := strconv.Atoi(r.URL.Query().Get("from"))
-	from = min(max(from, 0), len(steps))
+	from = min(max(from, 0), t.n)
 	const window = 300
 	cab := newCabinet(spec, seed)
 	frames := []frame{}
@@ -247,9 +249,22 @@ func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	add(0, created, "")
-	for i, s := range steps[:min(len(steps), from+window)] {
-		cab.Step(s.Move)
-		add(i+1, s.T, s.Move)
+	n := 0
+	for _, at := range t.at {
+		if n >= from+window {
+			break
+		}
+		e, err := st.batch(at)
+		if err != nil {
+			slog.Error("could not read the log", "err", err)
+			reply(w, 500, map[string]any{"error": "the log could not be read"})
+			return
+		}
+		for _, m := range e.Moves {
+			n++
+			cab.Step(m)
+			add(n, e.T, m)
+		}
 	}
-	reply(w, 200, map[string]any{"total": len(steps) + 1, "window": window, "frames": frames, "same_engine": engine == games.EngineVersion})
+	reply(w, 200, map[string]any{"total": t.n + 1, "window": window, "frames": frames, "same_engine": engine == games.EngineVersion})
 }
