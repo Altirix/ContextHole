@@ -381,3 +381,27 @@ func TestWebhookTextCannotMention(t *testing.T) {
 		t.Error(out["text"])
 	}
 }
+
+// The key-completability invariant must hold by construction, not only under the
+// random play that TestKeyIsNeverComplete happens to reach. Crank every input
+// that feeds a shard's release past its ceiling and check the cap still holds:
+// released can never exceed shardLen-withheldPerShard, so maskedKey always keeps
+// at least withheldPerShard characters of every shard hidden. (Mutation testing
+// found the old test missed a change that made the key completable.)
+func TestShardNeverFullyReleases(t *testing.T) {
+	c := &claim{key: makeKey(7), Seed: 7, cabinets: map[string]*games.Cabinet{}, bonus: map[string]int{}}
+	c.head = keyLen // far past any real value
+	for _, spec := range games.Specs {
+		c.cabinet(spec.Name)
+		c.bonus[spec.Name] = keyLen
+	}
+	for i, spec := range games.Specs[:games.Work] {
+		if got := c.released(spec.Name); got > shardLen-withheldPerShard {
+			t.Fatalf("%s releases %d of %d, over the %d cap", spec.Name, got, shardLen, shardLen-withheldPerShard)
+		}
+		shard := c.maskedKey()[i*shardLen : (i+1)*shardLen]
+		if hidden := strings.Count(shard, "*"); hidden < withheldPerShard {
+			t.Fatalf("%s shard %q hides %d, need %d", spec.Name, shard, hidden, withheldPerShard)
+		}
+	}
+}

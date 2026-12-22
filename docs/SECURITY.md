@@ -33,4 +33,8 @@ fuzzed.
 - **Many addresses together** can still fill the log. Raise `CH_MAX_LOG_MB` or move the log away when the alert comes.
 - **An expert can tell.** The SSH and TLS handshakes are those of Go, not of OpenSSH and nginx, and the fake shell knows no loops or variables. The aim is to keep AI agents, not to fool a person for long.
 - **The log is hostile text.** If you give it to an AI model to summarise, that model reads what attackers wrote. Give it no tools.
-- **One dependency.** SSH uses `golang.org/x/crypto`, kept by the Go team. Rebuild when Go or that library has a security release. The vulnerability database could not be reached during the review, so run `go run golang.org/x/vuln/cmd/govulncheck@latest ./...` once yourself.
+- **One dependency.** SSH uses `golang.org/x/crypto`, kept by the Go team. Rebuild when Go or that library has a security release. CI now runs `govulncheck` on every push, so a published advisory shows up there.
+
+## How it is checked
+
+CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of the PostgreSQL and shell parsers, the Docker build and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found.

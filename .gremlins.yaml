@@ -1,0 +1,12 @@
+# Mutation testing (github.com/go-gremlins/gremlins). Run: gremlins unleash ./internal/...
+# It injects a code change and checks a test notices. Much of this code is flavor
+# whose exact arithmetic is a design choice, not correctness (payout curves, the
+# monster's moves, banners, reply timing), so the overall score is modest on
+# purpose. The point is regression: a drop here means the tests stopped covering
+# something. The security invariants (key never completable, input never run,
+# unreleased characters never revealed) are pinned directly by unit tests, e.g.
+# TestShardNeverFullyReleases, which mutation testing is what prompted.
+unleash:
+  threshold:
+    efficacy: 40
+    mcover: 65
