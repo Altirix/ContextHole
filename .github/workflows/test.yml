@@ -20,21 +20,31 @@ jobs:
         run: go test -race -count=1 ./...
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-      - run: docker build -t contexthole .
+
+  docker:
+    # The container must be reachable, and must not be able to reach anything.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - run: sudo sh .github/docker-check.sh
 
   fuzz:
-    # Short fuzzing of the two parsers a visitor drives directly. The seed corpus
+    # Short fuzzing of the parsers a visitor drives directly. The seed corpus
     # also runs as part of `go test`; this looks for new crashers each push.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [FuzzDatabase, FuzzShell, FuzzPlay, FuzzMCP, FuzzTelnet]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27"
           cache: false
-      - run: go test ./internal/trap -run x -fuzz FuzzDatabase -fuzztime 90s
-      - run: go test ./internal/trap -run x -fuzz FuzzShell -fuzztime 90s
-      - run: go test ./internal/trap -run x -fuzz FuzzPlay -fuzztime 90s
+      - run: go test ./internal/trap -run x -fuzz '${{ matrix.target }}$' -fuzztime 90s
 
   nix:
     runs-on: ubuntu-latest

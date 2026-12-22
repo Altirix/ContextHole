@@ -9,4 +9,4 @@
 unleash:
   threshold:
     efficacy: 40
-    mcover: 65
+    mutant-coverage: 65

@@ -31,7 +31,7 @@ networks:
   # Not "internal: true": Docker publishes no ports on an internal network.
   # Without masquerading, replies from the internet never find their way back to a
   # connection the trap starts. The host itself stays reachable until
-  # docker-firewall.sh has run. A webhook needs both, see docs/EXPOSE.md.
+  # "docker-firewall.sh install" has run. A webhook needs both, see docs/EXPOSE.md.
   trap:
     driver_opts:
       com.docker.network.bridge.name: contexthole0

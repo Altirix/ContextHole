@@ -1,13 +1,59 @@
 #!/bin/sh
 # Blocks every connection that the trap's container starts, to the internet, the
 # LAN and this host. Replies to visitors still pass. Safe to run again.
-# Usage: sudo sh docker-firewall.sh [webhook]
+# Usage: sudo sh docker-firewall.sh [install|remove] [webhook]
 # With "webhook", lookups at 1.1.1.1 and public addresses on port 443 stay open.
+# "install" also sets the rules at every boot, before Docker starts any container.
 set -eu
+usage() { echo "usage: $0 [install|remove] [webhook]" >&2; exit 2; }
+unit=/etc/systemd/system/contexthole-firewall.service
+self=/usr/local/sbin/contexthole-firewall
+action=
+case ${1:-} in install | remove) action=$1; shift ;; esac
 mode=${1:-}
-case $mode in "" | webhook) ;; *) echo "usage: $0 [webhook]" >&2; exit 2 ;; esac
+case $mode in "" | webhook) ;; *) usage ;; esac
+
+if [ "$action" = install ]; then
+  install -m 755 "$0" $self
+  cat > $unit <<UNIT
+[Unit]
+Description=Keep the ContextHole container from starting connections
+Before=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$self $mode
+
+[Install]
+WantedBy=docker.service
+UNIT
+  systemctl daemon-reload
+  systemctl enable contexthole-firewall
+  systemctl restart contexthole-firewall
+  systemctl is-active --quiet contexthole-firewall
+  echo "contexthole-firewall runs at every boot"
+  exit
+fi
+if [ "$action" = remove ]; then
+  if [ -e $unit ]; then
+    systemctl disable --now contexthole-firewall
+    rm -f $unit $self
+    systemctl daemon-reload
+  fi
+  iptables -D DOCKER-USER -i contexthole0 -m conntrack --ctstate NEW -j CONTEXTHOLE 2>/dev/null || true
+  iptables -D INPUT -i contexthole0 -m conntrack --ctstate NEW -j DROP 2>/dev/null || true
+  iptables -F CONTEXTHOLE 2>/dev/null || true
+  iptables -X CONTEXTHOLE 2>/dev/null || true
+  echo "contexthole0: firewall removed"
+  exit
+fi
+
 chain=CONTEXTHOLE
 iptables -N $chain 2>/dev/null || true
+# At boot Docker has not made its chain yet. It keeps one that is there already.
+iptables -N DOCKER-USER 2>/dev/null || true
 # Closed first, so that there is no gap while the rest is added.
 iptables -I $chain -j DROP
 while iptables -D $chain 2 2>/dev/null; do :; done

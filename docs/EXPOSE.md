@@ -107,16 +107,20 @@ CH_TELNET_ADDR=:23
 CH_POSTGRES_ADDR=:5432
 ```
 
-Then start it, and block every connection the trap would start itself:
+Then block every connection the trap would start itself, and start it:
 
 ```
+sudo sh docker-firewall.sh install
 docker compose up -d --build
-sudo sh docker-firewall.sh
 ```
 
-Run the script again after every reboot, because the rules do not survive one. Without it,
-the trap has no internet, but it can still reach services on the Docker host itself. It
-needs a Linux host with iptables. Check it, both must fail:
+`install` adds a systemd service that sets the rules at every boot before Docker starts, so
+the trap never runs without them. `sudo sh docker-firewall.sh remove` takes it all back.
+Without the firewall the trap has no internet, but it can still reach services on the
+Docker host itself. It needs a Linux host with systemd and iptables. If you reload another
+firewall that clears iptables, run `sudo systemctl restart contexthole-firewall`.
+
+Check it, both must fail:
 
 ```
 docker run --rm --network container:$(docker compose ps -q contexthole) busybox wget -T3 -qO- https://example.com
@@ -141,8 +145,8 @@ Then make the network again, and open only name lookups there and public address
 
 ```
 docker compose down
+sudo sh docker-firewall.sh install webhook
 docker compose up -d
-sudo sh docker-firewall.sh webhook
 ```
 
 ## The dashboard

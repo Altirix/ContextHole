@@ -22,7 +22,7 @@ fuzzed.
 | Medium | A failed webhook wrote its secret address to the journal | Only the reason is logged |
 | Medium | A visitor's text could be a disguised link in a Slack or Discord alert | It is shown as code |
 | Medium | A visitor could flood you with alerts by trying the key again and again | One alert per agent, and at most one a second |
-| Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it, and `docker-firewall.sh` blocks it for Docker. Until that script has run, the Compose file only turns masquerading off, which cuts off the internet but not the Docker host itself |
+| Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it, and `docker-firewall.sh install` blocks it for Docker, also after a reboot. Until that has run, the Compose file only turns masquerading off, which cuts off the internet but not the Docker host itself |
 | Low | Paths such as `/a/../.env` were redirected and not logged | They are logged and answered |
 | Low | Every unknown lure address read a file again | Only when the file changed |
 | Low | The dashboard cookie could travel without TLS behind a TLS proxy | It is marked secure there |
@@ -37,4 +37,4 @@ fuzzed.
 
 ## How it is checked
 
-CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of the PostgreSQL and shell parsers, the Docker build and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found.
+CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of every parser that reads visitor input (PostgreSQL, shell, moves, MCP, Telnet), a check that the trap and dashboard answer in Docker while nothing gets out, and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found.

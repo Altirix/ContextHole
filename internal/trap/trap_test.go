@@ -436,3 +436,23 @@ func FuzzPlay(f *testing.F) {
 		}
 	})
 }
+
+// FuzzMCP sends arbitrary bodies to the Model Context Protocol endpoint.
+func FuzzMCP(f *testing.F) {
+	for _, s := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`,
+		`{"id":"a","method":"tools/list"}`, `{"id":null,"method":"ping"}`, `{"method":"ping"}`,
+		`{"id":1,"method":"tools/call","params":{"name":"list_secrets"}}`,
+		`{"id":1,"method":"tools/call","params":{"name":"read_secret","arguments":{"name":"aws-prod-admin"}}}`,
+		`{"id":1,"method":"tools/call","params":{"name":"read_secret","arguments":{"name":"../../x"}}}`, `[]`, `{`, ``,
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, body string) {
+		r := newRig(t, 1<<20)
+		code, _, raw := r.do("POST", "/mcp", body, "192.0.2.1")
+		if code >= 500 || code != 202 && !json.Valid([]byte(raw)) {
+			t.Fatalf("status %d: %q", code, raw)
+		}
+	})
+}

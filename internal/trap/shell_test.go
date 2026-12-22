@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -189,6 +191,47 @@ func TestTelnet(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+// FuzzTelnet checks that option negotiation is taken out the same way however the
+// bytes are split over packets, and that reading a line from it stays bounded.
+func FuzzTelnet(f *testing.F) {
+	for _, s := range []string{"root\r\nroot\r\nid\r\n", "\xff\xfd\x01\xff\xfa\x18\x00x\xff\xf0ls\r\n", "\xff", "\xff\xfa\xff\xff\xff\xf0a", "\xff\xffa\x7f\x7f\x03\x04", "a\x00\r\n"} {
+		f.Add([]byte(s), uint8(1))
+	}
+	f.Fuzz(func(t *testing.T, sent []byte, size uint8) {
+		read := func(size int) []byte {
+			b, err := io.ReadAll(iotest.OneByteReader(&telnetConn{Conn: fakeConn{Reader: bytes.NewReader(sent)}}))
+			if size > 0 {
+				b, err = io.ReadAll(bufio.NewReaderSize(&telnetConn{Conn: fakeConn{Reader: bytes.NewReader(sent)}}, size))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		if one, many := read(0), read(16+int(size)); !bytes.Equal(one, many) {
+			t.Fatalf("%q one byte at a time, %q in packets", one, many)
+		}
+		in := bufio.NewReader(&telnetConn{Conn: fakeConn{Reader: bytes.NewReader(sent)}})
+		for range len(sent) + 1 {
+			line, err := readLine(in, io.Discard, true, true)
+			if err != nil {
+				return
+			}
+			if len(line) > len(sent) {
+				t.Fatalf("a line of %d bytes from %d", len(line), len(sent))
+			}
+		}
+		t.Fatal("reading never reached the end")
+	})
+}
+
+type fakeConn struct {
+	net.Conn
+	io.Reader
+}
+
+func (c fakeConn) Read(b []byte) (int, error) { return c.Reader.Read(b) }
 
 func TestConnectionLimit(t *testing.T) {
 	limits := &Limits{}
