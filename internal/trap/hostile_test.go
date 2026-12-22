@@ -18,6 +18,20 @@ import (
 	"time"
 )
 
+// cheap fails the test if something that a visitor may send takes too much. The caller
+// defers what it returns.
+func cheap(t *testing.T) func() {
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	return func() {
+		runtime.ReadMemStats(&after)
+		if took, used := time.Since(start), (after.TotalAlloc-before.TotalAlloc)>>20; took > 5*time.Second || used > 300 {
+			t.Errorf("one input took %s and %d MB", took, used)
+		}
+	}
+}
+
 // Each of these lines is short, and each used to cost far more than it should.
 func TestOneLineCannotWearOutTheTrap(t *testing.T) {
 	r := newRig(t, 1<<24)
@@ -384,5 +398,124 @@ func TestPlacesInTheLogAreLimited(t *testing.T) {
 	last := s.claims["4"].tracks["pin-store"]
 	if len(s.visitors["4"].at) != 0 || len(last.at) != 0 || last.n != 1 {
 		t.Error("there is no limit", len(s.visitors["4"].at), len(last.at), last.n)
+	}
+}
+
+func TestOneQueryCannotWearOutTheTrap(t *testing.T) {
+	r := newRig(t, 1<<24)
+	states := strings.Repeat("(.?){1000}", 50)
+	for name, q := range map[string]string{
+		"a pattern with many states": "select id from customers where company ~ '" + states + "$'",
+		"many patterns":              "select id from customers where " + strings.Repeat("company ~* '(.?){90}x$' or ", 500) + "id = 1",
+		"many like patterns":         "select id from customers where " + strings.Repeat("company like '%a%b%c%d%e%f%' or ", 450) + "id = 1",
+		"many conditions":            "select id from customers where " + strings.Repeat("id=1 or ", 1900) + "id=2",
+		"sorted by many keys":        "select id from customers order by 4" + strings.Repeat(",4,6", 4000),
+		"a wide list":                "select id" + strings.Repeat(",id", 5400) + " from customers",
+		"a wide list of long texts":  "select 1" + strings.Repeat(",version()", 1400) + " from customers",
+		"many statements":            strings.Repeat("select id from customers order by 4,6;", maxStatements),
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := &database{srv: r.srv, ip: "192.0.2.1", now: start, until: time.Now().Add(maxQuery)}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			begin, size := time.Now(), 0
+			for _, one := range statementsOf(q) {
+				if db.late() {
+					break
+				}
+				res, _ := db.query(one)
+				if res != nil {
+					for _, row := range res.rows {
+						for _, v := range row {
+							size += len(v) + 16
+						}
+					}
+				}
+			}
+			took := time.Since(begin)
+			runtime.ReadMemStats(&after)
+			t.Logf("%s, %d MB, %d KB of answer", took.Round(time.Millisecond), (after.TotalAlloc-before.TotalAlloc)>>20, size>>10)
+			if took > 3*time.Second || after.TotalAlloc-before.TotalAlloc > 300<<20 || len(statementsOf(q)) == 1 && size > maxResult {
+				t.Error("too much for one message")
+			}
+		})
+	}
+}
+
+func TestBigPatternsAreRefused(t *testing.T) {
+	for p, ok := range map[string]bool{"^root:.*[0-9]{1,3}$": true, "(password|secret|token|key)=.{8,64}": true, "(.?){1000}": false, "((a{30}){30}){1}": false, "((((x{9}){9}){9}){9})": false, "(": false} {
+		if _, err := compile(p); (err == nil) != ok {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
+// All connections of an address share the time that it may keep the trap busy.
+func TestAnAddressRunsOutOfWork(t *testing.T) {
+	r := newRig(t, 1<<22)
+	if left := r.srv.workLeft("192.0.2.1"); left > 2*time.Second || left < 1900*time.Millisecond {
+		t.Error(left)
+	}
+	r.srv.worked("2001:db8::1", 10*time.Second)
+	if r.srv.workLeft("2001:db8::2") > 0 || r.srv.workLeft("2001:db8:0:1::1") <= 0 || r.srv.workLeft("192.0.2.1") <= 0 {
+		t.Error("the wrong address has to wait")
+	}
+	if out, _ := r.srv.newShell("2001:db8::1", "deploy").run("grep root /etc/passwd; whoami"); out != "Killed\ndeploy\n" {
+		t.Errorf("%q", out)
+	}
+	r.srv.work.m[ipKey("2001:db8::1")].last = time.Now().Add(-time.Hour)
+	if r.srv.workLeft("2001:db8::1") < 1900*time.Millisecond {
+		t.Error("it never gets time back")
+	}
+}
+
+func TestSearchingAFolderAgainAndAgain(t *testing.T) {
+	r := newRig(t, 1<<22)
+	sh := r.srv.newShell("192.0.2.1", "root")
+	for i := range 250 {
+		sh.files[fmt.Sprintf("/tmp/%s-%d", strings.Repeat("n", 200), i)] = ""
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	sh.run("grep -rc z" + strings.Repeat(" /tmp", 800))
+	runtime.ReadMemStats(&after)
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 20 {
+		t.Errorf("%d MB", used)
+	}
+}
+
+func TestMCPDoesNotRepeatAStrangeID(t *testing.T) {
+	r := newRig(t, 1<<22)
+	for id, want := range map[string]int{`7`: 200, `"abc"`: 200, strings.Repeat("[", 4000) + strings.Repeat("]", 4000): 400, `{"a":1}`: 400, `"` + strings.Repeat("x", 300) + `"`: 400} {
+		code, _, body := r.do("POST", "/mcp", `{"jsonrpc":"2.0","method":"ping","id":`+id+`}`, "192.0.2.1")
+		if code != want || len(body) > 300 {
+			t.Errorf("%.20s: %d, %d bytes", id, code, len(body))
+		}
+	}
+}
+
+// Visitors that are known already must not get past the limit on claims.
+func TestKnownVisitorsCannotOpenEndlessClaims(t *testing.T) {
+	s := newStore(t.TempDir(), 1<<30, nil)
+	const visitors = 2000
+	for i := range visitors {
+		s.apply(Event{T: start.Add(time.Duration(i) * time.Second), Type: "probe", Visitor: fmt.Sprint(i), IP: fmt.Sprint(i)}, 0)
+	}
+	for i := range maxClaims + 10000 {
+		v := fmt.Sprint(i % visitors)
+		if s.visitors[v] == nil {
+			continue // it would be a new one
+		}
+		s.apply(Event{T: start, Type: "claim", Visitor: v, IP: v, Claim: fmt.Sprint("c", i)}, 0)
+		if s.visitors[v] == nil || len(s.claims) > maxClaims {
+			t.Fatal("no limit, or the visitor of the request is gone", len(s.claims))
+		}
+	}
+	n := 0
+	for _, v := range s.visitors {
+		n += len(v.Claims)
+	}
+	if n != len(s.claims) || n < maxClaims/2 {
+		t.Error(n, len(s.claims))
 	}
 }

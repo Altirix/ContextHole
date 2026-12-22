@@ -241,7 +241,11 @@ func (p *pgConn) answer(db *database, q string, log bool) (*result, *sqlError) {
 		}
 		return &result{tag: "BEGIN"}, nil
 	}
-	r, e := db.query(q)
+	r, e := (*result)(nil), errTimeout
+	if start := time.Now(); !db.late() {
+		r, e = db.query(q)
+		db.srv.worked(db.ip, time.Since(start))
+	}
 	if e == errTimeout && log {
 		time.Sleep(queryTime)
 	}
@@ -260,6 +264,10 @@ func (p *pgConn) serve(db *database) {
 			continue
 		}
 		time.Sleep(20 * time.Millisecond)
+		if !db.srv.limiter.allow(ipKey(db.ip), time.Now()) {
+			time.Sleep(2 * time.Second)
+		}
+		db.until = time.Now().Add(min(maxQuery, db.srv.workLeft(db.ip)))
 		f := &fields{b: body}
 		var e *sqlError
 		switch kind {

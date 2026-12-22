@@ -59,6 +59,7 @@ func TestBackupMatchesTheDatabase(t *testing.T) {
 	r := newRig(t, 1<<24)
 	_, _, dump := r.do("GET", "/backup/platform.sql", "", "192.0.2.1")
 	db := &database{srv: r.srv, now: start}
+	db.until = start.AddDate(10, 0, 0)
 	n := 0
 	for _, x := range db.tables() {
 		if x.schema != "public" {

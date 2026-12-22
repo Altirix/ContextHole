@@ -45,6 +45,7 @@ type Server struct {
 	handler http.Handler
 	held    chan struct{}
 	limiter limiter
+	work    limiter // seconds of real work
 }
 
 func (s *Server) Handler() http.Handler {
@@ -733,9 +734,39 @@ type limiter struct {
 	m  map[string]*bucket
 }
 
+// Filters and database queries are the only things that a visitor can make expensive.
+// One address may keep the only core busy for this long, and gets that much back.
+const (
+	workBurst  = 2.0  // seconds
+	workPerSec = 0.05 // seconds each second
+)
+
+// workLeft is how long an address may still keep the trap busy.
+func (s *Server) workLeft(ip string) time.Duration {
+	s.work.mu.Lock()
+	defer s.work.mu.Unlock()
+	return time.Duration(s.work.bucket(ipKey(ip), time.Now(), workBurst, workPerSec).tokens * float64(time.Second))
+}
+
+func (s *Server) worked(ip string, d time.Duration) {
+	s.work.mu.Lock()
+	defer s.work.mu.Unlock()
+	s.work.bucket(ipKey(ip), time.Now(), workBurst, workPerSec).tokens -= d.Seconds()
+}
+
 func (l *limiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	b := l.bucket(key, now, rateBurst, ratePerSec)
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// bucket brings the bucket of an address up to date. The caller holds the lock.
+func (l *limiter) bucket(key string, now time.Time, burst, perSec float64) *bucket {
 	if l.m == nil {
 		l.m = map[string]*bucket{}
 	}
@@ -744,19 +775,15 @@ func (l *limiter) allow(key string, now time.Time) bool {
 		// live rate-limit state, so an attacker rotating addresses can't use
 		// them to flush the buckets that are actively holding someone back.
 		maps.DeleteFunc(l.m, func(_ string, b *bucket) bool {
-			return b.tokens+now.Sub(b.last).Seconds()*ratePerSec >= rateBurst
+			return b.tokens+now.Sub(b.last).Seconds()*perSec >= burst
 		})
 	}
 	b := l.m[key]
 	if b == nil {
-		b = &bucket{rateBurst, now}
+		b = &bucket{burst, now}
 		l.m[key] = b
 	}
-	b.tokens = min(rateBurst, b.tokens+now.Sub(b.last).Seconds()*ratePerSec)
+	b.tokens = min(burst, b.tokens+now.Sub(b.last).Seconds()*perSec)
 	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
-	return true
+	return b
 }

@@ -10,7 +10,7 @@ import (
 )
 
 func newDatabase(r *rig) *database {
-	return &database{srv: r.srv, ip: "192.0.2.1", now: time.Now().UTC()}
+	return &database{srv: r.srv, ip: "192.0.2.1", now: time.Now().UTC(), until: time.Now().Add(time.Minute)}
 }
 
 func TestDatabaseAnswers(t *testing.T) {
@@ -167,8 +167,10 @@ func FuzzDatabase(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Cleanup(func() { st.Close() })
-	db := &database{srv: &Server{Store: st}, ip: "192.0.2.1", now: time.Now()}
+	db := &database{srv: &Server{Store: st}, ip: "192.0.2.1", now: time.Now(), until: time.Now().Add(time.Hour)}
+	f.Add("select id,id from customers where company ~ '(.?){30}x' order by 4,6", []byte{})
 	f.Fuzz(func(t *testing.T, q string, b []byte) {
+		defer cheap(t)()
 		q = (&fields{b: b}).bind(q)
 		for _, one := range statementsOf(q) {
 			r, e := db.query(one)

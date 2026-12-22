@@ -29,7 +29,17 @@ type database struct {
 	srv *Server
 	ip  string
 	now time.Time
+
+	until time.Time // when the statements of the current message have to be done
 }
+
+const (
+	maxEntries = 1664      // in a select list, as in the real one
+	maxResult  = 512 << 10 // bytes of an answer, which has to be kept until the visitor has read it
+	maxQuery   = 300 * time.Millisecond
+)
+
+func (db *database) late() bool { return time.Now().After(db.until) }
 
 type table struct {
 	schema, name string
@@ -337,7 +347,9 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 			if err != nil {
 				return nil, err
 			}
-			items = append(items, it)
+			if items = append(items, it); len(items) > maxEntries {
+				return nil, &sqlError{"54011", fmt.Sprintf("target lists can have at most %d entries", maxEntries)}
+			}
 		}
 		if !p.is(",") {
 			break
@@ -418,7 +430,9 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 			}
 			o := order{col: i, down: p.is("desc")}
 			p.is("asc")
-			orders = append(orders, o)
+			if !slices.ContainsFunc(orders, func(x order) bool { return x.col == o.col }) {
+				orders = append(orders, o)
+			}
 			if !p.is(",") {
 				break
 			}
@@ -439,6 +453,9 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 
 	rows := [][]string{}
 	for _, row := range tab.rows() {
+		if db.late() {
+			return nil, errTimeout
+		}
 		if keep(row) {
 			rows = append(rows, row)
 		}
@@ -469,15 +486,22 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 	if all {
 		r.cols = slices.Clone(tab.cols)
 	}
-	from := make([]int, len(items))
+	from, size := make([]int, len(items)), 0
 	for i, it := range items {
-		if it.value == nil {
+		size += 24
+		if it.value != nil {
+			size += len(*it.value)
+		} else {
+			size += 16
 			var err *sqlError
 			if from[i], err = column(it.col); err != nil {
 				return nil, err
 			}
 		}
 		r.cols = append(r.cols, it.name)
+	}
+	if size*len(rows) > maxResult {
+		return nil, errTimeout
 	}
 	for _, row := range rows {
 		out := []string{}
@@ -705,7 +729,7 @@ func term(p *parser, column func(string) (int, *sqlError), depth int) (condition
 			if len(want) > 512 {
 				return nil, &sqlError{"2201B", "invalid regular expression"}
 			}
-			re, err := regexp.Compile("(?s)" + want)
+			re, err := compile("(?s)" + want)
 			if err != nil {
 				return nil, &sqlError{"2201B", "invalid regular expression"}
 			}

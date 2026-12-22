@@ -207,7 +207,7 @@ func TestEvictionKeepsPlayers(t *testing.T) {
 		add(id, "c"+id)
 		s.visitors[id].Trapped = time.Duration(maxVisitors-i) * time.Second
 	}
-	s.evict()
+	s.evict("")
 	if last := fmt.Sprintf("p%05d", maxVisitors-1); len(s.visitors) != maxVisitors/4*3 || s.visitors["p00000"] == nil || s.visitors[last] != nil || s.claims["c"+last] != nil {
 		t.Errorf("%d players left", len(s.visitors))
 	}

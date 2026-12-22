@@ -599,9 +599,11 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 		return sh.ls(flags+map[bool]string{true: "la"}[name == "ll"], rest)
 	case "cat", "head", "tail", "less", "more", "grep", "egrep", "wc", "sort", "uniq", "strings", "base64", "awk", "sed", "cut", "tr", "xxd", "tee":
 		start := time.Now()
-		sh.until = start.Add(maxBusy - sh.quota.busy)
+		sh.until = start.Add(min(maxBusy-sh.quota.busy, sh.srv.workLeft(sh.ip)))
 		text, ok, _ := sh.filter(name, args, stdin)
-		sh.quota.busy += time.Since(start)
+		took := time.Since(start)
+		sh.quota.busy += took
+		sh.srv.worked(sh.ip, took)
 		if sh.late() {
 			sh.code = 137
 			return no("Killed\n") // what the kernel does to a command that takes too much

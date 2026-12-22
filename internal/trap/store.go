@@ -102,6 +102,7 @@ type claim struct {
 type visitor struct {
 	ID, Name    string
 	IPs, UAs    []string
+	keys        []string // ipKey of each of the IPs, once
 	First, Last time.Time
 	Entered     time.Time // first claim, zero if never lured in
 	LastPlay    time.Time
@@ -371,7 +372,7 @@ func (s *Store) raise(before, after visitor, e Event) {
 func (s *Store) apply(e Event, at int64) {
 	v := s.visitors[e.Visitor]
 	if v == nil {
-		s.evict()
+		s.evict(e.Visitor)
 		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition, Opening: e.Opening}
 		s.visitors[e.Visitor] = v
 	}
@@ -391,7 +392,10 @@ func (s *Store) apply(e Event, at int64) {
 	v.Found = v.Found || e.Scenario != ""
 	v.Last = e.T
 	v.Requests++
-	v.IPs = addCapped(v.IPs, e.IP)
+	known := len(v.IPs)
+	if v.IPs = addCapped(v.IPs, e.IP); len(v.IPs) > known {
+		v.keys = addCapped(v.keys, ipKey(e.IP))
+	}
 	v.UAs = addCapped(v.UAs, e.UA)
 	v.Placements = addCapped(v.Placements, e.Placement)
 	v.Grants = addCapped(v.Grants, e.Grant)
@@ -411,6 +415,7 @@ func (s *Store) apply(e Event, at int64) {
 		if e.Claim == "" || s.claims[e.Claim] != nil || len(v.Claims) > maxClaimsPerVis {
 			break // the trap never writes this, but the dashboard reads what it finds
 		}
+		s.evict(v.ID) // one that is known already can open them too
 		v.Claims = append(v.Claims, e.Claim)
 		c := &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
 			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, bonus: map[string]int{}}
@@ -451,9 +456,10 @@ func (s *Store) apply(e Event, at int64) {
 					t = &track{start: e.T}
 					c.tracks[e.Cabinet] = t
 				}
-				t.n, t.end, t.at = t.n+len(e.Moves), e.T, append(t.at, at)
-				if s.indexed++; s.indexed > maxIndexed {
-					t.at = t.at[:len(t.at)-1]
+				t.n, t.end = t.n+len(e.Moves), e.T
+				if s.follows && s.indexed < maxIndexed {
+					s.indexed++
+					t.at = append(t.at, at)
 				}
 				v.Moves += len(e.Moves)
 			}
@@ -509,15 +515,16 @@ func (s *Store) apply(e Event, at int64) {
 
 // evict makes room by forgetting the visitors that never played, oldest first.
 // If nearly everybody played, or there are too many claims, those that were trapped
-// for the shortest time go.
-func (s *Store) evict() {
+// for the shortest time go. The visitor keep stays, because its request is being handled.
+func (s *Store) evict(keep string) {
 	crowded := len(s.claims) >= maxClaims
-	if len(s.visitors) < maxVisitors && !crowded {
+	full := len(s.visitors) >= maxVisitors && s.visitors[keep] == nil
+	if !full && !crowded {
 		return
 	}
 	var idle []*visitor
 	for _, v := range s.visitors {
-		if (len(v.Claims) == 0) != crowded {
+		if (len(v.Claims) == 0) != crowded && v.ID != keep {
 			idle = append(idle, v)
 		}
 	}
@@ -560,9 +567,9 @@ func (s *Store) claimant(ip, handle string, now time.Time) (id string, before *v
 	if before == nil || handle == "" || before.Operator == "" || before.Operator == handle {
 		return id, before
 	}
-	agents := 0
+	agents, key := 0, ipKey(ip)
 	for _, v := range s.visitors {
-		if v.Operator == "" || now.Sub(v.Last) > sameVisitor || !slices.ContainsFunc(v.IPs, func(x string) bool { return ipKey(x) == ipKey(ip) }) {
+		if v.Operator == "" || now.Sub(v.Last) > sameVisitor || !slices.Contains(v.keys, key) {
 			continue
 		}
 		if v.Operator == handle {

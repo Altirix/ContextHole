@@ -97,7 +97,10 @@ func FuzzShell(f *testing.F) {
 	}
 	srv := &Server{Store: st}
 	srv.Handler()
+	f.Add("cat /etc/passwd | tr '!-y!-y' x | grep -E '(.?){30}' | awk '{print $0,$0}'")
 	f.Fuzz(func(t *testing.T, line string) {
+		defer cheap(t)()
+		srv.work.m = nil
 		sh := srv.newShell("192.0.2.1", "deploy")
 		srv.limiter.m = nil
 		start := time.Now()

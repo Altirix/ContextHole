@@ -393,7 +393,11 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	fail := func(status, code int, message string) {
 		reply(w, status, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": code, "message": message}})
 	}
-	if json.Unmarshal(b, &req) != nil {
+	bad := json.Unmarshal(b, &req) != nil
+	if len(req.ID) > 0 && (len(req.ID) > 200 || req.ID[0] == '[' || req.ID[0] == '{') {
+		req.ID, bad = nil, true // only a text or a number, which are the same length in the reply
+	}
+	if bad {
 		fail(400, -32700, "Parse error")
 		return
 	}

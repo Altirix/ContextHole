@@ -2,8 +2,10 @@ package trap
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,11 +133,14 @@ func (sh *shell) read(name string, files []string, stdin string, deep bool) (in 
 	ok = true
 	size := 0
 	add := func(name, text string) {
-		if size += len(text); size <= 2*maxOutput {
+		if size += len(name) + len(text) + 50; size <= 2*maxOutput {
 			in = append(in, source{name, text})
 		}
 	}
 	for _, r := range files {
+		if size > 2*maxOutput || sh.late() {
+			break // looking through the same folder again and again
+		}
 		p := sh.path(r)
 		text, file := sh.files[p]
 		switch {
@@ -208,6 +213,34 @@ func (sh *shell) grep(pattern, flags string, extended, named bool, in []source) 
 	return out.String(), found
 }
 
+// maxPattern is how many steps a pattern may have. Each character of the input can cost
+// that many, and a short pattern such as (.?){1000} has thousands.
+const maxPattern = 500
+
+// compile is regexp.Compile for the pattern of a visitor.
+func compile(pattern string) (*regexp.Regexp, error) {
+	tree, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	if steps(tree) > maxPattern {
+		return nil, errors.New("regular expression is too big")
+	}
+	return regexp.Compile(pattern)
+}
+
+// steps is about how long a pattern is when its repetitions are written out.
+func steps(re *syntax.Regexp) int {
+	n := max(1, len(re.Rune)/4)
+	for _, sub := range re.Sub {
+		n += steps(sub)
+	}
+	if re.Op == syntax.OpRepeat {
+		n *= max(re.Min, re.Max, 1)
+	}
+	return min(n, 1<<20)
+}
+
 // matcher compiles a grep pattern. Go's engine runs in linear time, so a visitor
 // cannot make it slow. What it does not understand is searched for as it stands.
 func matcher(pattern, flags string, extended bool) func(string) bool {
@@ -241,7 +274,7 @@ func matcher(pattern, flags string, extended bool) func(string) bool {
 	if strings.Contains(flags, "i") {
 		re = "(?i)" + re
 	}
-	c, err := regexp.Compile(re)
+	c, err := compile(re)
 	if err != nil {
 		return func(l string) bool { return strings.Contains(l, pattern) }
 	}

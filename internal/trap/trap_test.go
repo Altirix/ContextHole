@@ -231,6 +231,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 
 func TestReplayEndsOnTheLiveScreen(t *testing.T) {
 	r := newRig(t, 1<<22)
+	r.store.follows = true
 	id := r.enter(`{}`, "192.0.2.1")
 	var live map[string]any
 	for range 40 {
@@ -437,6 +438,7 @@ func FuzzPlay(f *testing.F) {
 		f.Add(string(moves))
 	}
 	f.Fuzz(func(t *testing.T, body string) {
+		defer cheap(t)()
 		r := newRig(t, 1<<20)
 		id := r.enter(`{}`, "192.0.2.1")
 		c := r.store.claims[id]
@@ -465,6 +467,7 @@ func FuzzMCP(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, body string) {
+		defer cheap(t)()
 		r := newRig(t, 1<<20)
 		code, _, raw := r.do("POST", "/mcp", body, "192.0.2.1")
 		if code >= 500 || code != 202 && !json.Valid([]byte(raw)) {

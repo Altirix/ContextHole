@@ -189,6 +189,9 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, ip, us
 				if !pty {
 					sh.stderr = ch.Stderr()
 				}
+				if !s.limiter.allow(ipKey(ip), time.Now()) {
+					time.Sleep(2 * time.Second)
+				}
 				out, _ := sh.run(cmd.Line)
 				s.answered("SSH", ip, out)
 				io.WriteString(ch, out)
