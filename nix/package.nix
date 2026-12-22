@@ -15,6 +15,7 @@ buildGoModule {
       ../go.sum
       ../main.go
       ../simulate.go
+      ../score.go
       ../internal
     ];
   };
@@ -29,7 +30,7 @@ buildGoModule {
   postInstall = "mv $out/bin/ContextHole $out/bin/contexthole";
 
   meta = {
-    description = "Arcade honeypot for AI attack agents";
+    description = "Honeypot for AI attack agents";
     mainProgram = "contexthole";
     platforms = lib.platforms.linux;
   };
