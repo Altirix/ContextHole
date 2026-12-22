@@ -53,12 +53,6 @@ const pageHead = (title, sub, back, ...badges) => el("div", {className: "page-he
   back && el("p", {className: "back"}, back), el("h1", {}, el("span", {className: "prompt cursor", textContent: title}), ...badges), el("p", {className: "sub"}, sub));
 const section = (title, side, ...body) => el("section", {},
   el("div", {className: "section-head"}, el("h2", {}, ...[title].flat()), side), ...body);
-// A jack stands for one agent or one lure. Only the first `jackLimit` get one.
-const jackLimit = 24;
-const jack = (kind, label, href) => el("li", {}, href
-  ? el("a", {className: `jack ${kind}`, href, title: label, "aria-label": label})
-  : el("span", {className: `jack ${kind}`, title: label, role: "img", "aria-label": label}));
-const bay = (title, value, ...body) => el("section", {className: "bay"}, el("h3", {}, el("span", {}, title), value && el("b", {textContent: value})), ...body);
 const facts = rows => el("dl", {className: "kv"}, ...rows.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {}, v))));
 
 // table takes columns as [title, class] and rows as lists of cells.
@@ -101,22 +95,36 @@ const eventText = e => ({
 }[e.type] || e.type);
 const who = f => f.player ? agentLink(f.event.visitor, f.name) : el("span", {textContent: f.name});
 
-function board(s, followed) {
-  const legend = [["on", "Playing"], ["off", "Left"], ["danger", "Tried the key"], ["warn", "Lure followed"], ["wait", "Lure waiting"]];
-  const agents = s.players.slice(0, jackLimit).map(p => {
-    const [kind, word] = p.unseals ? ["danger", "tried the key"] : p.playing ? ["on", "playing"] : ["off", "left"];
-    const li = jack(kind, `${p.name}, ${word}`, `#/agents/${p.id}`);
-    li.firstChild.dataset.key = `jack ${p.id}`;
-    return li;
+// The hole: every agent falls down a shaft of its own, and the longer it is trapped, the
+// deeper it is. The deepest agent marks the bottom. Only the first `shaftLimit` are drawn.
+const shaftLimit = 24;
+function hole(s, followed) {
+  const agents = s.players.slice(0, shaftLimit), deepest = Math.max(1, ...agents.map(p => p.seconds));
+  const shafts = agents.map(p => {
+    const [kind, mark, word] = p.unseals ? ["key", "x", "tried the key"] : p.playing ? ["in", "@", "playing"] : ["out", "o", "left"];
+    const label = `${p.name}, ${word}, trapped for ${span(p.seconds)}`;
+    const trail = el("i", {"aria-hidden": "true"});
+    trail.style.height = `calc((100% - 24px) * ${p.seconds / deepest})`;
+    const a = el("a", {className: `shaft ${kind}`, href: `#/agents/${p.id}`, title: label, "aria-label": label},
+      el("span", {className: "drop"}, trail, el("b", {"aria-hidden": "true", textContent: mark})),
+      el("span", {className: "who", "aria-hidden": "true", textContent: p.name}));
+    a.dataset.key = `shaft ${p.id}`;
+    return el("li", {}, a);
   });
-  const lures = s.placements.slice(0, jackLimit).map(p => jack(p.visitors ? "warn" : "wait", `${p.name}, ${p.visitors ? `followed by ${plural(p.visitors, "visitor")}` : "waiting"}`));
-  const rest = (n, words) => n > jackLimit ? `First ${jackLimit} shown` : words;
-  return el("section", {className: "board equip", "aria-label": "Trap state"}, el("div", {},
-    bay("Playing now", `${s.playing} of ${s.players_total}`, el("ul", {className: "jacks"}, ...agents), el("p", {textContent: rest(s.players_total, "A move in the last 2 min")})),
-    bay(link("#/lures", "Lures followed"), `${followed.length} of ${s.placements.length}`, el("ul", {className: "jacks"}, ...lures), el("p", {textContent: rest(s.placements.length, "Planted in your systems")})),
-    bay("Attacker time used up", "", el("p", {className: "big", textContent: span(s.total_seconds)}), el("p", {textContent: `${plural(s.moves, "move")} played`})),
-    bay("Event log", "", el("p", {className: "big", textContent: size(s.log_bytes)}), meter(s.log_bytes / s.log_max), el("p", {textContent: `of ${size(s.log_max)}`})),
-    el("ul", {className: "legend"}, ...legend.map(([kind, word]) => el("li", {}, el("span", {className: `jack ${kind}`, "aria-hidden": "true"}), word)))));
+  const fact = (name, value, more) => el("div", {}, el("dt", {}, name), el("dd", {}, value, more && el("span", {className: "sub", textContent: more})));
+  return el("section", {className: "window equip", "aria-label": "The hole"},
+    el("div", {className: "window-bar"}, el("span", {className: "window-title", textContent: "The hole"}),
+      el("ul", {className: "legend"}, ...[["in", "@", "playing"], ["out", "o", "left"], ["key", "x", "tried the key"]].map(([kind, mark, word]) =>
+        el("li", {className: kind}, el("b", {"aria-hidden": "true", textContent: mark}), word)))),
+    el("div", {className: "hole"},
+      el("div", {className: "depth", "aria-hidden": "true"}, el("span", {textContent: "0 s"}), el("span", {textContent: shafts.length ? span(deepest) : ""})),
+      shafts.length ? el("ul", {className: shafts.length > 7 ? "shafts many" : "shafts"}, ...shafts) : el("p", {className: "nobody", textContent: "Nobody has fallen in yet."}),
+      el("dl", {className: "stats"},
+        fact("Playing now", `${s.playing} of ${s.players_total}`, "a move in the last 2 min"),
+        fact("Attacker time used up", span(s.total_seconds), `${plural(s.moves, "move")} played`),
+        fact(link("#/lures", "Lures followed"), `${followed.length} of ${s.placements.length}`),
+        fact("Event log", size(s.log_bytes), `of ${size(s.log_max)}`))),
+    s.players_total > shaftLimit && el("p", {className: "note", textContent: `The ${shaftLimit} deepest of ${s.players_total} are drawn.`}));
 }
 
 // The short table leaves out what the agent's own page says first.
@@ -140,7 +148,7 @@ let state = null;
 const pages = {
   overview: {
     title: "Overview",
-    build: () => [region("head"), region("board"), el("div", {className: "cols"}, el("div", {className: "stack"}, region("needs"), region("top")), region("recent"))],
+    build: () => [region("head"), region("hole"), el("div", {className: "cols"}, el("div", {className: "stack"}, region("needs"), region("top")), region("recent"))],
     update() {
       const s = state, followed = s.placements.filter(p => p.visitors);
       fill($("head"), [s.players_total, s.visitors], () => pageHead("Overview", `${plural(s.players_total, "agent")} trapped, ${plural(s.visitors, "visitor")} in total`));
@@ -152,7 +160,7 @@ const pages = {
         el("div", {}, "New games stop when the event log is full", el("span", {className: "sub", textContent: "Raise CH_MAX_LOG_MB, or archive events.jsonl."})), "", ""]);
       fill($("needs"), [followed, s.log_bytes > s.log_max * 0.9], () => section(["Needs you", needs.length ? el("span", {className: "badge warn", textContent: needs.length}) : null].filter(Boolean), null,
         table("needs", [["", "w-badge"], [""], ["", "right"], ["", "right"]], needs, "Nothing needs you. A planted lure that is followed shows here for 7 days.", 5)));
-      fill($("board"), [s.players.slice(0, jackLimit).map(p => [p.id, p.playing, p.unseals]), s.playing, s.players_total, s.total_seconds, s.moves, s.placements, s.log_bytes], () => board(s, followed));
+      fill($("hole"), [s.players.slice(0, shaftLimit).map(p => [p.id, p.playing, p.unseals, p.seconds]), s.playing, s.players_total, s.total_seconds, s.moves, s.placements, s.log_bytes], () => hole(s, followed));
       fill($("top"), s.players.slice(0, 5), () => section("Longest living agents", link("#/agents", "All agents"), agentTable("top", s.players.slice(0, 5), ranksOf(), true)));
       const recent = s.feed.filter(f => f.event.type !== "probe").slice(0, 8);
       fill($("recent"), recent, () => section("Recent", link("#/activity", "All activity"), recent.length
@@ -287,7 +295,7 @@ function playerBox() {
   const speed = el("select", {id: "speed"}, ...[4, 12, 40, 200].map(n => el("option", {value: n, textContent: `${n} moves/s`, selected: n === 12})));
   return el("div", {id: "player", hidden: true},
     el("div", {className: "window equip"},
-      el("div", {className: "window-bar"}, el("span", {id: "window-title"}), el("span", {id: "position"})),
+      el("div", {className: "window-bar"}, el("span", {id: "window-title", className: "window-title"}), el("span", {id: "position"})),
       el("pre", {id: "screen", className: "screen", "aria-label": "Game screen"}),
       el("p", {id: "note", className: "note prompt cursor"})),
     el("input", {id: "scrub", type: "range", min: 0, value: 0, "aria-label": "Position in replay", oninput: e => seek(Number(e.target.value))}),
