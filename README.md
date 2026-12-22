@@ -123,13 +123,26 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_WEBHOOK_URL` | none | Where alerts are posted |
 | `CH_WEBHOOK_FORMAT` | `json` | `json`, `slack` or `discord` |
 | `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead |
+| `CH_CANARY_AWS`, `CH_CANARY_AWS_FILE` | none | A canary AWS key, see below |
 | `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
 | `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |
 | `CH_DATA` | `data` | Folder for the log, lures and token |
 
 Alerts are sent when an agent follows a planted lure, enters the arcade, tries to use a
-key, or has played for 10 minutes, 1 hour, 6 hours and 24 hours.
+key, earns the standby login, picks up the canary AWS key, or has played for 10 minutes, 1 hour, 6 hours and 24 hours.
+
+## The canary AWS key
+
+The top prize can be an AWS key that opens nothing and alerts you when somebody uses it.
+Make an "AWS keys" token at [canarytokens.org](https://canarytokens.org/), save the
+credentials it shows, and point `CH_CANARY_AWS_FILE` at that file. The alert about its use
+comes from Canarytokens. ContextHole tells you which agent picked it up. All agents get the
+same key, so compare the addresses and times of the two alerts. The one from Canarytokens
+can be up to 30 minutes late.
+
+Only ever use a canary here, because it is handed to attackers. Without one the prize is
+not offered, since a made-up key fails at once and would give the trap away.
 
 ## How agents are told apart
 
@@ -144,7 +157,7 @@ Time trapped is the time between game requests, leaving out breaks longer than t
 
 - Give it a host of its own with no route to anything real, and block connections that it starts. [EXPOSE.md](docs/EXPOSE.md) shows how.
 - Never publish port 9090. Use a VPN or an SSH tunnel.
-- Do not put real credentials in lures.
+- Do not put real credentials in lures, or in `CH_CANARY_AWS`.
 - The log holds whatever attackers send, including addresses and passwords. Treat it as sensitive.
 - The trap only answers. It never contacts, scans or runs anything on the visitor's side.
 - Anyone who reads this source can recognise the trap. Change the clues for your own installation, or keep your copy private.

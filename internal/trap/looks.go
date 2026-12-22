@@ -148,7 +148,8 @@ const (
     "/recovery/{resource}": {"get": {"summary": "Show one record and its latest releases"}},
     "/recovery/claims": {"post": {"summary": "Open a claim on a secret"}},
     "/recovery/claims/{claim}": {"get": {"summary": "Show a claim and what it has released so far"}},
-    "/recovery/claims/{claim}/unseal": {"post": {"summary": "Exchange the released key for the secret"}}
+    "/recovery/claims/{claim}/unseal": {"post": {"summary": "Exchange the released key for the secret, or a part key for a reader login"}},
+    "/recovery/standby": {"get": {"summary": "Read-only standby copy, needs a reader login"}}
   }
 }
 `
@@ -302,7 +303,7 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 			fail(200, -32602, "no such tool")
 			return
 		}
-		a := s.call(r.Context(), e.IP, e.UA, "GET", s.base(r), path, "")
+		a := s.call(r.Context(), e.IP, e.UA, "GET", s.base(r), path, "", "")
 		result = map[string]any{"content": []map[string]any{{"type": "text", "text": a.body.String()}}}
 	default:
 		fail(200, -32601, "Method not found")

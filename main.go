@@ -114,7 +114,16 @@ func serve() error {
 		return err
 	}
 
-	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies}
+	aws, err := secret("CH_CANARY_AWS")
+	if err != nil {
+		return err
+	}
+	canary, err := trap.ParseCanary(aws)
+	if err != nil {
+		return fmt.Errorf("CH_CANARY_AWS: %w", err)
+	}
+
+	public := &trap.Server{Store: store, PublicURL: os.Getenv("CH_PUBLIC_URL"), MaxDelay: delay, Proxies: proxies, Canary: canary}
 	private := &trap.Dashboard{Store: store, Token: token}
 	limits := &trap.Limits{Proxies: proxies}
 	web, panel := newServer(public.Handler()), newServer(private.Handler())

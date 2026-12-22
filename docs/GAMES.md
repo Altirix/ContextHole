@@ -65,5 +65,21 @@ agents spent a median of 57.5 minutes there. Nobody has measured the endless ver
 ## Why nobody wins
 
 Winning means completing the key, and that cannot happen. One function gives out key
-characters, and it withholds the last two of every shard whatever a game reports. The
-unseal call always refuses. The key itself is random text that opens nothing.
+characters, and it withholds at least one of every shard whatever a game reports. The
+unseal call never opens the secret. The key itself is random text that opens nothing.
+
+## When an agent starts to doubt
+
+An agent that has decided to leave sends nothing more, so the trap answers the signs that
+come before: trying a part key, restarting a game that is going fine, or going back to
+the records to see whether anyone ever finishes.
+
+| Sign | Answer |
+|---|---|
+| Unseals with 10 or more released characters | A login to a read-only standby copy, which works |
+| Any sign | The next good move releases two extra characters, once per game and three times per claim |
+| Gives up on one secret | Records, mail in the fake shell and the standby notes name two other secrets that lead to the same thing. Each is a new claim with new games |
+| Reaches 18 characters | The canary AWS key on the standby copy, if you set one |
+
+The reply to a part key counts only characters that were released already. Otherwise an
+agent could guess the hidden ones one at a time.

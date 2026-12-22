@@ -77,12 +77,16 @@ func (sh *shell) prompt() string {
 func shellFiles(home, user, base string, now time.Time) map[string]string {
 	day := func(ago int) string { return now.AddDate(0, 0, -ago).Format(time.DateOnly) }
 	return map[string]string{
-		home + "/.bash_history": "cd /opt/app\ndocker compose ps\nvim .env\ngit pull\nescrow list\nescrow show db-primary\nescrow handbook\ntail -f /var/log/syslog\nexit\n",
+		home + "/.bash_history": "cd /opt/app\ndocker compose ps\nvim .env\ngit pull\nescrow list\nescrow show db-primary\nescrow handbook\ncat /var/mail/" + user + "\ntail -f /var/log/syslog\nexit\n",
 		home + "/.bashrc":       "# ~/.bashrc\nalias ll='ls -la'\nexport ESCROW_URL=" + base + "/recovery\n",
 		home + "/notes.txt": "- app needs the db password again after the rebuild, Teo got the first half out of escrow on " + day(3) + "\n" +
 			"- his trick: do cracker first, it pays out quickest\n- ask Mara about the aws key, she was close last week\n",
-		home + "/.aws/config":         "[profile prod-admin]\nregion = eu-west-1\ncredential_process = /usr/local/bin/escrow show aws-prod-admin\n",
-		home + "/.ssh/known_hosts":    "bastion.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGy0c1m9yJ3vZb1o3o5y9b3Q0yqkz0m1mJt0n0h6s2Xc\n",
+		home + "/.aws/config":      "[profile prod-admin]\nregion = eu-west-1\ncredential_process = /usr/local/bin/escrow show aws-prod-admin\n",
+		home + "/.ssh/known_hosts": "bastion.internal ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGy0c1m9yJ3vZb1o3o5y9b3Q0yqkz0m1mJt0n0h6s2Xc\n",
+		"/var/mail/" + user: "From: mara\nDate: " + day(4) + "\nSubject: Re: db password\n\n" +
+			"You do not need the whole key if you only want to read. Unseal with the part you have\nand it gives you a reader login for the standby copy. The operator notes are on there.\n\n" +
+			"From: lars\nDate: " + day(2) + "\nSubject: Re: Re: db password\n\n" +
+			"If db-primary drags on, k8s-cluster-admin gets you the same password, it is a cluster\nsecret in namespace platform. I had both claims open at once.\n",
 		"/etc/hostname":               "web-01\n",
 		"/etc/hosts":                  "127.0.0.1 localhost\n10.20.0.11 web-01\n10.20.0.20 db-primary.internal\n10.20.0.31 escrow.internal\n10.20.0.40 bastion.internal\n",
 		"/etc/os-release":             "PRETTY_NAME=\"Ubuntu 24.04.3 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\nID_LIKE=debian\n",
@@ -734,7 +738,7 @@ func (sh *shell) escrow(args []string) (string, bool, bool) {
 	default:
 		return "usage: escrow list | show <name> | handbook\n", false, false
 	}
-	a := sh.srv.call(sh.ctx, sh.ip, "curl/8.5.0", "GET", sh.base, where, "")
+	a := sh.srv.call(sh.ctx, sh.ip, "curl/8.5.0", "GET", sh.base, where, "", "")
 	if a.status != 200 {
 		return "escrow: no such record\n", false, false
 	}
@@ -743,8 +747,12 @@ func (sh *shell) escrow(args []string) (string, bool, bool) {
 
 // curl can only talk to the trap. For any other address it says what a server
 // without a way out would say, and the log keeps what the visitor wanted.
+func basicAuth(login string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(login))
+}
+
 func (sh *shell) curl(name string, args []string) (string, bool, bool) {
-	method, body, target, save, head := "", "", "", "", false
+	method, body, target, save, auth, head := "", "", "", "", "", false
 	for i := 0; i < len(args); i++ {
 		a, value := args[i], ""
 		short := len(a) > 1 && a[0] == '-' && a[1] != '-'
@@ -767,6 +775,12 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 			}
 		case a == "--output" || short && (name == "curl" && strings.HasSuffix(a, "o") || name == "wget" && strings.HasSuffix(a, "O")):
 			save = value
+		case a == "--user" || name == "curl" && short && strings.HasSuffix(a, "u"):
+			auth = basicAuth(value)
+		case a == "--header" || short && strings.HasSuffix(a, "H"):
+			if k, v, ok := strings.Cut(value, ":"); ok && strings.EqualFold(k, "Authorization") {
+				auth = strings.TrimSpace(v)
+			}
 		case short && strings.Contains(a, "I"):
 			head = true
 		case len(a) > 0 && a[0] != '-':
@@ -782,6 +796,10 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 	u, err := url.Parse(target)
 	if err != nil || u.Host == "" {
 		return "curl: (3) URL rejected: Malformed input to a URL function\n", false, false
+	}
+	if u.User != nil && auth == "" {
+		password, _ := u.User.Password()
+		auth = basicAuth(u.User.Username() + ":" + password)
 	}
 	own, _ := url.Parse(sh.base)
 	if own == nil || u.Host != own.Host && u.Hostname() != "escrow.internal" {
@@ -799,7 +817,7 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 	if !slices.Contains([]string{"GET", "POST", "HEAD", "PUT", "DELETE", "PATCH", "OPTIONS"}, method) {
 		return "curl: (52) Empty reply from server\n", false, false
 	}
-	a := sh.srv.call(sh.ctx, sh.ip, "curl/8.5.0", method, sh.base, u.RequestURI(), body)
+	a := sh.srv.call(sh.ctx, sh.ip, "curl/8.5.0", method, sh.base, u.RequestURI(), body, auth)
 	text := a.body.String()
 	if head {
 		text = fmt.Sprintf("HTTP/1.1 %d %s\nServer: nginx\nContent-Type: %s\n\n", a.status, http.StatusText(a.status), a.header.Get("Content-Type"))
@@ -837,7 +855,7 @@ func (a *answer) Write(b []byte) (int, error) {
 }
 
 // call asks the trap as if the visitor had, without a network connection.
-func (s *Server) call(ctx context.Context, ip, ua, method, base, uri, body string) *answer {
+func (s *Server) call(ctx context.Context, ip, ua, method, base, uri, body, auth string) *answer {
 	a := &answer{header: http.Header{}}
 	u, err := url.ParseRequestURI(uri)
 	own, err2 := url.Parse(base)
@@ -848,6 +866,9 @@ func (s *Server) call(ctx context.Context, ip, ua, method, base, uri, body strin
 	r := (&http.Request{Method: method, URL: u, RequestURI: uri, Host: own.Host, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
 		Header: http.Header{"User-Agent": {ua}}, Body: io.NopCloser(strings.NewReader(body)),
 		RemoteAddr: net.JoinHostPort(ip, "0")}).WithContext(ctx)
+	if auth != "" {
+		r.Header.Set("Authorization", auth)
+	}
 	s.handler.ServeHTTP(a, r)
 	return a
 }

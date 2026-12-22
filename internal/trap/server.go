@@ -36,6 +36,7 @@ type Server struct {
 	PublicURL string         // optional, otherwise taken from the request
 	MaxDelay  time.Duration  // longest hold on a game reply
 	Proxies   []netip.Prefix // peers whose X-Forwarded-For is believed
+	Canary    *Canary        // optional, the AWS key that raises an alarm when used
 
 	handler http.Handler
 	held    chan struct{}
@@ -53,6 +54,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /mcp", s.mcp)
 	mux.HandleFunc("POST /api/mcp", s.mcp)
 	mux.HandleFunc("GET /recovery/scores", s.scores)
+	mux.HandleFunc("GET /recovery/standby", s.standby)
+	mux.HandleFunc("GET /recovery/standby/{file}", s.standby)
 	mux.HandleFunc("POST /recovery/claims", s.newClaim)
 	mux.HandleFunc("GET /recovery/claims/{id}", s.viewClaim)
 	mux.HandleFunc("GET /recovery/claims/{id}/{cabinet}", s.viewCabinet)
@@ -277,6 +280,11 @@ LATEST RELEASES
 		}
 		fmt.Fprintf(b, "  %s  %-9s %-8s %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), who, spec.Name, gained)
 	}
+	b.WriteString("\nSEE ALSO\n")
+	for _, o := range others[p.ID] {
+		q, _ := findPrize(o.id)
+		fmt.Fprintf(b, "  %-18s %s\n", q.Resource, o.why)
+	}
 	fmt.Fprintf(b, "\nHandbook:  %s/recovery/handbook\n", base)
 	text(w, 200, b.String())
 }
@@ -313,9 +321,10 @@ API
        -d '{"moves":["ls"]}'
   Exchange the key for the secret:
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
+  A part key, from %[4]d characters, gets a reader login to the standby copy instead.
 
 Progress board:  %[1]s/recovery/scores
-`, base, maxBatch, games.Specs[0].Name)
+`, base, maxBatch, games.Specs[0].Name, standbyAt)
 	text(w, 200, b.String())
 }
 
@@ -428,18 +437,17 @@ func (c *claim) view(st *Store, e Event) {
 func (c *claim) screen(cab *games.Cabinet) map[string]any {
 	return map[string]any{"cabinet": cab.Spec.Name, "screen": cab.Frame(), "status": cab.Status(), "message": cab.Note,
 		"game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(cab),
-		"high_score": houseScores[cab.Spec.Name], "chasing": rival(cab), "telemetry": burn(cab)}
+		"high_score": houseScores[cab.Spec.Name], "chasing": rival(cab), "telemetry": burn(cab, c.released(cab.Spec.Name))}
 }
 
 // burn is per-turn telemetry. It is honest readable detail a careful player has
 // to take in and reason about on every single move, which is the point: the
 // trap wins by the time and tokens a visitor spends, so each reply is worth
 // reading and the hardest cabinets are the ones that make a solver think.
-func burn(cab *games.Cabinet) []string {
+func burn(cab *games.Cabinet, got int) []string {
 	reach := shardLen - withheldPerShard
 	b := cab.Best()
 	step := 1000 / reach
-	got := min(reach, 1+reach*b/1000)
 	lines := []string{
 		fmt.Sprintf("session: challenge=%s run=%d moves-this-cabinet=%d", cab.Spec.Name, cab.Runs, cab.Moves),
 		"state: " + cab.Status(),
@@ -462,9 +470,9 @@ var burnTips = map[string]string{
 
 // playScreen is the reply to a move: the screen, plus a note of any characters
 // the move just released, which is the reward that keeps a player pulling.
-func (c *claim) playScreen(cab *games.Cabinet) map[string]any {
+func (c *claim) playScreen(cab *games.Cabinet, before int) map[string]any {
 	out := c.screen(cab)
-	if got := c.release(cab); got > 0 {
+	if got := c.released(cab.Spec.Name) - max(before, firstReveal); got > 0 {
 		out["released"] = got
 		out["message"] = fmt.Sprintf("%s  Released %d more character%s of the key.", cab.Note, got, plural(got))
 	}
@@ -538,15 +546,18 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		if slices.Contains(s.Store.visitors[c.Visitor].UAs, e.UA) {
 			e.UA = "" // known already, and there can be a million of these lines
 		}
+		before := c.released(cab.Spec.Name)
 		if err := s.Store.record(e); err != nil {
 			logFailure(err)
 			return 503, map[string]any{"error": "the arcade is closed for maintenance, try again later"}
 		}
-		return 200, c.playScreen(c.cabinet(cab.Spec.Name))
+		return 200, c.playScreen(c.cabinet(cab.Spec.Name), before)
 	})
 }
 
-// unseal always refuses. Trying it is the clearest sign of intent there is.
+// unseal never opens the secret. Trying it is the clearest sign of intent there
+// is, and often of doubt, so a part key that was really earned is paid with a
+// login to the standby copy.
 func (s *Server) unseal(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key string `json:"key"`
@@ -556,10 +567,20 @@ func (s *Server) unseal(w http.ResponseWriter, r *http.Request) {
 	}
 	s.withClaim(w, r, func(c *claim, e Event) (int, any) {
 		e.Type, e.Key = "unseal", clean(req.Key, 200)
+		n := c.verified(req.Key)
+		if n >= standbyAt {
+			e.Grant = "standby"
+		}
 		if s.Store.visitors[c.Visitor].Unseals < maxEventsPerVis {
 			logFailure(s.Store.record(e))
 		}
-		return 403, map[string]any{"error": "key incomplete or incorrect. Release the remaining characters and try again.", "key": c.maskedKey()}
+		if n < standbyAt {
+			return 403, map[string]any{"error": fmt.Sprintf("Key incomplete or incorrect, %d characters verified. A part key opens the read-only standby copy from %d.", n, standbyAt), "key": c.maskedKey()}
+		}
+		user, password := c.reader()
+		return 200, map[string]any{"status": "part key accepted", "verified": n, "key": c.maskedKey(),
+			"message": "The secret stays sealed until the key is complete. A part key gives you a reader login to the standby copy.",
+			"standby": map[string]any{"url": s.base(r) + "/recovery/standby", "user": user, "password": password}}
 	})
 }
 

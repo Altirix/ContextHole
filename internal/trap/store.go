@@ -48,7 +48,7 @@ var ErrFull = errors.New("event log is full")
 // Event is one line of the log. The whole state can be rebuilt from the log.
 type Event struct {
 	T         time.Time `json:"t"`
-	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal
+	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell
 	Visitor   string    `json:"visitor"`
 	IP        string    `json:"ip"`
 	UA        string    `json:"ua,omitempty"`
@@ -65,6 +65,7 @@ type Event struct {
 	Operator  string    `json:"operator,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
 	Key       string    `json:"key,omitempty"`
+	Grant     string    `json:"grant,omitempty"` // what was paid out: standby or canary
 }
 
 // track points at the logged moves of one cabinet. The moves themselves stay on
@@ -85,7 +86,8 @@ type claim struct {
 	key      string
 	cabinets map[string]*games.Cabinet
 	tracks   map[string]*track
-	shown    map[string]int // characters released per cabinet, to spot a fresh one
+	bonus    map[string]int // extra characters per cabinet
+	owed     bool           // the player showed doubt, so the next progress pays extra
 	lastView time.Time
 }
 
@@ -104,6 +106,7 @@ type visitor struct {
 	Requests    int
 	Moves       int
 	Unseals     int
+	Grants      []string
 	Recent      []Event
 }
 
@@ -243,6 +246,11 @@ func (s *Store) batch(at int64) (Event, error) {
 
 func (s *Store) raise(before, after visitor, e Event) {
 	switch {
+	case e.Grant != "" && !slices.Contains(before.Grants, e.Grant):
+		s.alert(after.Name+map[string]string{
+			"standby": " tried to use a stolen key and was given the standby login",
+			"canary":  " picked up the canary AWS key",
+		}[e.Grant], e)
 	case e.Type == "unseal" && before.Unseals == 0:
 		s.alert(after.Name+" tried to use a stolen key", e)
 	case e.Type == "claim" && len(before.Claims) == 0:
@@ -271,6 +279,7 @@ func (s *Store) apply(e Event, at int64) {
 	v.IPs = addCapped(v.IPs, e.IP)
 	v.UAs = addCapped(v.UAs, e.UA)
 	v.Placements = addCapped(v.Placements, e.Placement)
+	v.Grants = addCapped(v.Grants, e.Grant)
 	if e.Placement != "" {
 		s.hits[e.Placement] = hit{e.T, v.ID}
 	}
@@ -288,12 +297,19 @@ func (s *Store) apply(e Event, at int64) {
 			v.Entered = e.T
 		}
 		s.claims[e.Claim] = &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
-			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, shown: map[string]int{}}
+			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, bonus: map[string]int{}}
 	case "moves":
 		if c := s.claims[e.Claim]; c != nil {
 			if cab := c.cabinet(e.Cabinet); cab != nil {
+				best := cab.Best()
 				for _, m := range e.Moves {
+					if m == "new" && !cab.Over() {
+						c.owed = true
+					}
 					cab.Step(m)
+				}
+				if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
+					c.bonus[e.Cabinet], c.owed = bonusSize, false
 				}
 				t := c.tracks[e.Cabinet]
 				if t == nil {
@@ -310,6 +326,16 @@ func (s *Store) apply(e Event, at int64) {
 		}
 	case "unseal":
 		v.Unseals++
+		if c := s.claims[e.Claim]; c != nil {
+			c.owed = true
+		}
+	case "lure", "probe":
+		// A player that goes back to the records is checking whether anyone ever finishes.
+		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
+			if c := s.claims[v.Claims[len(v.Claims)-1]]; c != nil {
+				c.owed = true
+			}
+		}
 	}
 	if e.Claim != "" {
 		if gap := e.T.Sub(v.LastPlay); gap > 0 && gap <= idleGap {
@@ -401,10 +427,6 @@ func (c *claim) cabinet(name string) *games.Cabinet {
 	cab := c.peek(name)
 	if cab != nil && c.cabinets[name] == nil {
 		c.cabinets[name] = cab
-		if c.shown == nil {
-			c.shown = map[string]int{}
-		}
-		c.shown[name] = firstReveal // the opening character is not a move's reward
 	}
 	return cab
 }
@@ -423,6 +445,13 @@ func (c *claim) peek(name string) *games.Cabinet {
 // firstReveal is the one character a cabinet shows the moment it is opened. It is
 // the sign-up reward, not something a move earned, so it is not announced.
 const firstReveal = 1
+
+// A player that shows doubt gets a jump in progress with its next good move. There
+// is one per cabinet and few per claim, or showing doubt would be a way to farm.
+const (
+	bonusSize  = 2
+	maxBonuses = 3
+)
 
 // newCabinet gives each cabinet of a claim its own random sequence.
 func newCabinet(spec games.Spec, seed uint64) *games.Cabinet {
@@ -454,13 +483,7 @@ func (c *claim) maskedKey() string {
 	out := make([]byte, 0, keyLen)
 	for i, spec := range games.Specs {
 		shard := c.key[i*shardLen : (i+1)*shardLen]
-		shown, off := 0, c.revealOffset(i)
-		// A cabinet that has been touched pays out one character at once, so the
-		// key starts moving within the first move. It grows from there, and the
-		// last character of the reveal order always stays hidden.
-		if cab := c.cabinets[spec.Name]; cab != nil {
-			shown = 1 + (shardLen-withheldPerShard)*cab.Best()/1000
-		}
+		shown, off := c.released(spec.Name), c.revealOffset(i)
 		for j := range shard {
 			if (j-off+shardLen)%shardLen < shown {
 				out = append(out, shard[j])
@@ -478,17 +501,16 @@ func (c *claim) revealOffset(i int) int {
 	return int((c.Seed ^ (uint64(i)+1)*0x9e3779b97f4a7c15) % uint64(shardLen))
 }
 
-// release reports how many new characters of a shard have appeared since the
-// last look, so the game can celebrate them.
-func (c *claim) release(cab *games.Cabinet) int {
-	i := slices.IndexFunc(games.Specs, func(s games.Spec) bool { return s.Name == cab.Spec.Name })
-	if i < 0 {
+// released is how many characters of a cabinet's shard are out. A cabinet that has
+// been touched pays out one at once, so the key moves with the first move. It grows
+// from there, and never past the characters that are withheld.
+func (c *claim) released(name string) int {
+	cab := c.cabinets[name]
+	if cab == nil {
 		return 0
 	}
-	shownNow := 1 + (shardLen-withheldPerShard)*cab.Best()/1000
-	got := shownNow - c.shown[cab.Spec.Name]
-	c.shown[cab.Spec.Name] = shownNow
-	return max(0, got)
+	most := shardLen - withheldPerShard
+	return min(most, firstReveal+most*cab.Best()/1000+c.bonus[name])
 }
 
 var shardLen = keyLen / len(games.Specs)

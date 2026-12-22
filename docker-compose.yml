@@ -15,6 +15,7 @@ services:
       CH_DASH_TOKEN: ${CH_DASH_TOKEN:-}
       CH_WEBHOOK_URL: ${CH_WEBHOOK_URL:-}
       CH_WEBHOOK_FORMAT: ${CH_WEBHOOK_FORMAT:-json}
+      CH_CANARY_AWS: ${CH_CANARY_AWS:-}
       CH_TRUSTED_PROXIES: ${CH_TRUSTED_PROXIES:-}
     volumes:
       - data:/data

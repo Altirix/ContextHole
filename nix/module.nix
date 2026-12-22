@@ -118,6 +118,11 @@ in
       example = "/run/secrets/contexthole-token";
       description = "File with the dashboard token, at least 16 characters. Without it, one is made in ${stateDir}/dashboard-token.";
     };
+    canaryAwsFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = "File with a canary AWS key from a service such as canarytokens.org. It is handed to attackers, so never use a real key.";
+    };
     webhook = {
       urlFile = mkOption {
         type = types.nullOr types.path;
@@ -253,7 +258,8 @@ in
         CH_TLS_KEY = cfg.tls.keyFile;
       }
       // lib.optionalAttrs (cfg.dashboardTokenFile != null) { CH_DASH_TOKEN_FILE = "%d/token"; }
-      // lib.optionalAttrs (cfg.webhook.urlFile != null) { CH_WEBHOOK_URL_FILE = "%d/webhook"; };
+      // lib.optionalAttrs (cfg.webhook.urlFile != null) { CH_WEBHOOK_URL_FILE = "%d/webhook"; }
+      // lib.optionalAttrs (cfg.canaryAwsFile != null) { CH_CANARY_AWS_FILE = "%d/canary"; };
 
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} serve";
@@ -264,7 +270,8 @@ in
         UMask = "0077";
         LoadCredential =
           lib.optional (cfg.dashboardTokenFile != null) "token:${cfg.dashboardTokenFile}"
-          ++ lib.optional (cfg.webhook.urlFile != null) "webhook:${cfg.webhook.urlFile}";
+          ++ lib.optional (cfg.webhook.urlFile != null) "webhook:${cfg.webhook.urlFile}"
+          ++ lib.optional (cfg.canaryAwsFile != null) "canary:${cfg.canaryAwsFile}";
         Restart = "on-failure";
         RestartSec = 5;
         MemoryMax = "512M";

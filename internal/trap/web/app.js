@@ -15,6 +15,7 @@ const states = {
   playing: () => badge("ok", "●", "Playing"),
   left: () => badge("", "○", "Left"),
   key: () => badge("danger", "✕", "Tried the key"),
+  standby: () => badge("danger", "✕", "On the standby"),
   lure: () => badge("warn", "⚠", "Lure followed"),
   entered: () => badge("ok", "→", "Entered"),
   bait: () => badge("", "◉", "Found bait"),
@@ -88,10 +89,11 @@ function fill(node, data, make) {
 const region = id => el("div", {id, className: "stack"});
 
 // ---- Pieces that more than one page shows ----
-const eventState = e => ({unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait, login: states.login, shell: states.shell}[e.type] || states.probe)();
+const eventState = e => ({unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait, login: states.login, shell: states.shell, standby: states.standby}[e.type] || states.probe)();
 const eventText = e => ({
   probe: `Asked for ${e.path}`,
   login: `Tried ${e.path} with the password ${e.body || "(blank)"}, ${e.key}`,
+  standby: e.grant === "canary" ? "Picked up the canary AWS key" : `Read ${e.path} on the standby copy`,
   shell: `Typed ${e.body || "nothing"}`,
   lure: e.placement ? `Followed the lure planted at ${e.placement}` : `Found bait at ${e.path}`,
   claim: e.reason ? `Entered the arcade, saying: ${e.reason}` : "Entered the arcade",
@@ -187,7 +189,7 @@ const pages = {
 
   activity: {
     title: "Activity",
-    build: () => [region("head"), el("div", {}, filterBar({"": "All", lure: "Bait and lures", claim: "Entered", unseal: "Tried the key", shell: "Fake shell", login: "Sign-ins", probe: "Probes"}, "Filter by agent or text")), region("list")],
+    build: () => [region("head"), el("div", {}, filterBar({"": "All", lure: "Bait and lures", claim: "Entered", unseal: "Tried the key", standby: "Standby copy", shell: "Fake shell", login: "Sign-ins", probe: "Probes"}, "Filter by agent or text")), region("list")],
     update() {
       fill($("head"), 0, () => pageHead("Activity", "The latest 100 events outside the games"));
       const show = route.query.get("show"), q = (route.query.get("q") || "").toLowerCase();
