@@ -4,6 +4,7 @@
 # checks that the firewall is back after Docker restarts with the rules gone.
 set -eu
 cd "$(dirname "$0")/.."
+export COMPOSE_FILE=docker-compose.yml:.github/docker-check.yml
 failed=0
 result() { if [ "$2" = "$3" ]; then echo "ok    $1: $2"; else echo "FAIL  $1: $2, want $3"; failed=1; fi; }
 answers() { curl --noproxy '*' -s -m 5 -o /dev/null -w '%{http_code}' "$1" || true; }

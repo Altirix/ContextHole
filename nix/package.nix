@@ -22,6 +22,7 @@ buildGoModule {
 
   vendorHash = "sha256-N5aLNDH7O12fw6o1nWsvaUvUvjZU/qpMBQXId5Rl3no=";
   env.CGO_ENABLED = 0;
+  doCheck = false; # CI runs the tests on their own, with the race detector
   ldflags = [
     "-s"
     "-w"

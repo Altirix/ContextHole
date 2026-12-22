@@ -1,27 +1,40 @@
 name: mutation
-# Mutation testing is slow (it re-runs the tests once per code change it injects,
-# --schemata at least builds them only once), so it runs weekly and on demand rather than on every push. It fails if too many
-# injected bugs slip past the tests, which guards the invariants the tests exist to
-# protect: the key is never completable, visitor input is never run, and unreleased
-# key characters are never revealed.
+# Mutation testing changes the code on purpose and checks that a test notices. All of
+# it takes about an hour, so it runs weekly for the packages that changed that week, and
+# on demand. test.yml does the changed lines on every push. It fails if too many
+# injected bugs slip past the tests, which guard what must never break: the key is never
+# completable, visitor input is never run, and unreleased key characters are never
+# revealed.
 on:
   workflow_dispatch:
   schedule:
     - cron: "0 4 * * 1"
 permissions:
   contents: read
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   gremlins:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        pkg: [./internal/trap, ./internal/games]
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27"
-          cache: false
-      - run: go run github.com/go-gremlins/gremlins/cmd/gremlins@latest unleash --schemata ${{ matrix.pkg }}
+      - name: gremlins
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          failed=0
+          for pkg in ./internal/trap ./internal/games; do
+            if [ "$EVENT" = schedule ] && [ -z "$(git log -1 --since='8 days ago' --format=%h -- "$pkg" go.mod .gremlins.yaml)" ]; then
+              echo "$pkg did not change this week"
+              continue
+            fi
+            go run github.com/go-gremlins/gremlins/cmd/gremlins@latest unleash --schemata "$pkg" || failed=1
+          done
+          exit $failed
