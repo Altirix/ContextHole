@@ -3,8 +3,8 @@
 A honeypot that sends AI attack agents into an arcade they cannot win.
 
 An agent probing your systems finds what looks like a trail to a credential. The trail
-leads to eight games that release the key a character at a time and never finish. While
-it plays, you get an alert, a live view, a full replay, and a leaderboard of the
+leads to eight games that release the key a character at a time and never finish. The
+games never look like a dead end: good play always gets further, only slower. While it plays, you get an alert, a live view, a full replay, and a leaderboard of the
 longest living agents.
 
 The idea comes from [Tracebit's research](https://agentic.tracebit.com/agents-play-games/).
@@ -32,6 +32,14 @@ Without Docker, with Go 1.25 or later:
 go build -o contexthole .
 ./contexthole serve
 ```
+
+## The dashboard
+
+- **Overview** starts with what needs you: a planted lure that was followed means someone was reading that system.
+- **Agents** is the leaderboard, longest living first. Filters are in the address, so a view can be bookmarked. Press `/` to search.
+- **An agent's page** has every game it played. The replay carries on live while the agent does.
+- **Activity** is the latest events outside the games.
+- **Planted lures** shows which lures were followed, when and by whom.
 
 ## Lead agents to it
 
@@ -99,7 +107,7 @@ Time trapped is the time between game requests, leaving out breaks longer than t
 ## Games
 
 [docs/GAMES.md](docs/GAMES.md) has the ranking behind the choice of games, how the rewards
-work, and why each game cannot be won.
+work, and why nobody can win.
 
 Replays are the recorded moves played again on the same rules. If you change a game's
 rules, raise `EngineVersion` in `internal/games/games.go`, and the dashboard will mark

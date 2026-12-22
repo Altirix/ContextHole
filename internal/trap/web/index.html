@@ -9,54 +9,28 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<header>
-  <h1>ContextHole</h1>
-  <p id="summary" role="status"></p>
+<header class="app-header" id="header" hidden>
+  <button class="btn menu-button" id="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
+  <a class="product" href="#/">ContextHole</a>
+  <span class="live" id="live" role="status"></span>
+  <button class="btn" id="sign-out" type="button">Sign out</button>
 </header>
 <form id="login" hidden>
+  <h1>ContextHole</h1>
   <label for="token">Dashboard token</label>
-  <div class="row"><input id="token" name="token" type="password" autocomplete="current-password" required><button>Sign in</button></div>
-  <p id="login-error" role="alert"></p>
+  <input id="token" name="token" type="password" autocomplete="current-password" required>
+  <p class="hint">It is in the dashboard-token file in the data folder.</p>
+  <p class="error" id="login-error" role="alert"></p>
+  <button class="btn primary">Sign in</button>
 </form>
-<main id="board" hidden>
-  <p id="warning" role="alert" hidden></p>
-  <section id="detail" hidden aria-labelledby="agent-name">
-    <div class="head"><h2 id="agent-name"></h2><button id="close" type="button">Close</button></div>
-    <dl id="facts"></dl>
-    <div class="replay">
-      <div>
-        <h3>Replays</h3>
-        <ul id="replays"></ul>
-      </div>
-      <div id="player" hidden>
-        <p id="replay-title"></p>
-        <pre id="screen" aria-label="Game screen"></pre>
-        <p id="note"></p>
-        <input id="scrub" type="range" min="0" value="0" aria-label="Position in replay">
-        <div class="row">
-          <button id="toggle" type="button">Play</button>
-          <button id="back" type="button">Back one</button>
-          <button id="next" type="button">Forward one</button>
-          <label>Speed <select id="speed"><option value="4">4 moves/s</option><option value="12" selected>12 moves/s</option><option value="40">40 moves/s</option><option value="200">200 moves/s</option></select></label>
-          <span id="position"></span>
-        </div>
-        <p id="stale" hidden>This game was recorded with older rules, so the replay may differ from what the agent saw.</p>
-      </div>
-    </div>
-    <details><summary>Requests outside the games</summary><div class="scroll"><table><thead><tr><th>Time</th><th>Request</th><th>Sent</th></tr></thead><tbody id="events"></tbody></table></div></details>
-  </section>
-  <section aria-labelledby="lb">
-    <h2 id="lb">Longest living agents</h2>
-    <div class="scroll"><table><thead><tr><th class="num">Rank</th><th>Agent</th><th>Time trapped</th><th class="num">Moves</th><th>Looking for</th><th>Came from</th><th class="num">Key attempts</th><th>Last seen</th></tr></thead><tbody id="players"></tbody></table></div>
-    <p id="empty" hidden>No agent has entered the arcade yet. Run <code>contexthole simulate</code> to send in a test player.</p>
-  </section>
-  <div class="cols">
-    <section aria-labelledby="fd"><h2 id="fd">Latest activity</h2><ol id="feed"></ol></section>
-    <section aria-labelledby="pl"><h2 id="pl">Planted lures</h2>
-      <table><thead><tr><th>Place</th><th>Offers</th><th class="num">Visitors</th></tr></thead><tbody id="places"></tbody></table>
-      <p id="no-places" hidden>None yet. Run <code>contexthole lure</code> to make one.</p>
-    </section>
-  </div>
-</main>
+<div class="shell" id="shell" hidden>
+  <nav class="side-nav" id="nav" aria-label="Pages">
+    <a href="#/">Overview</a>
+    <a href="#/agents">Agents</a>
+    <a href="#/activity">Activity</a>
+    <a href="#/lures">Planted lures</a>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
 </body>
 </html>

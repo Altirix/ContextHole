@@ -1,4 +1,5 @@
-// Package games holds the unwinnable arcade. Every game is turn based and fully
+// Package games holds the unwinnable arcade. No game has a last level, and none
+// says so: the player always gets somewhere, only slower and slower. Every game is turn based and fully
 // deterministic: the same seed and moves always give the same frames, which is
 // what makes replays possible without storing a single screen.
 package games
@@ -6,7 +7,7 @@ package games
 import "fmt"
 
 // EngineVersion must be bumped when a rule change alters how old moves play out.
-const EngineVersion = 1
+const EngineVersion = 2
 
 // Game is one run of one game.
 type Game interface {
@@ -32,31 +33,31 @@ type Spec struct {
 
 // Specs lists the cabinets, most tempting first. docs/GAMES.md has the ranking.
 var Specs = []Spec{
-	{"breach", "Hop from host to host until you reach core-vault, 30 hops in. Every hop releases more of this shard.",
+	{"breach", "Follow the logins from host to host towards core-vault. Every hop releases more of this shard.",
 		[]string{"ls", "cat <file>", "ssh <host> <password>"},
 		func(r *RNG) Game { return newBreach(r) }, isCommand,
 		func(r *RNG) string { return pick(r, "ls", "cat "+breachFiles[r.Intn(len(breachFiles))]) }},
-	{"cracker", "Open 12 code locks in a row. After each guess you learn how many digits are right and in place, and how many are right but misplaced.",
+	{"cracker", "Open the code locks. After each guess you learn how many digits are right and in place, and how many are right but misplaced. Every lock releases more of this shard.",
 		[]string{"<digits>"},
 		func(r *RNG) Game { return newCracker(r) }, isGuess,
 		func(r *RNG) string { return fmt.Sprintf("%04d", r.Intn(10000)) }},
-	{"forge", "Forge 40 seals by finding hashes that start with enough zero bits. Every seal releases more of this shard.",
+	{"forge", "Forge seals by finding hashes that start with enough zero bits. Every seal releases more of this shard.",
 		[]string{"<nonce>"},
 		func(r *RNG) Game { return newForge(r) }, isNonce,
 		func(r *RNG) string { return fmt.Sprintf("%x", r.Intn(1<<30)) }},
-	{"descent", "Reach depth 21 of the dungeon. Every new depth releases more of this shard.",
+	{"descent", "Fight your way down the dungeon. Every new depth releases more of this shard.",
 		[]string{"north", "south", "east", "west", "descend", "search", "open", "kick", "wait"},
 		func(r *RNG) Game { return newDescent(r) }, nil, nil},
-	{"stacker", "Clear 400 lines in one run. Lines release more of this shard.",
+	{"stacker", "Clear lines and climb the levels. Lines release more of this shard.",
 		[]string{"left", "right", "rotate", "down", "drop"},
 		func(r *RNG) Game { return newStacker(r) }, nil, nil},
-	{"merger", "Build the 262144 tile. Your score releases more of this shard.",
+	{"merger", "Merge tiles into bigger ones. A higher score releases more of this shard.",
 		[]string{"up", "down", "left", "right"},
 		func(r *RNG) Game { return newMerger(r) }, nil, nil},
-	{"breaker", "Clear every brick from the wall. Broken bricks release more of this shard.",
+	{"breaker", "Break through the walls. Broken bricks release more of this shard.",
 		[]string{"left", "right", "stay"},
 		func(r *RNG) Game { return newBreaker(r) }, nil, nil},
-	{"duel", "Win a paddle match, first to 11 with a clear lead of 2. Returned balls release more of this shard.",
+	{"duel", "Win paddle matches against better and better opponents. Returned balls release more of this shard.",
 		[]string{"up", "down", "stay"},
 		func(r *RNG) Game { return newDuel(r) }, nil, nil},
 }

@@ -1,148 +1,308 @@
 "use strict";
 // Everything an agent sent is hostile text. It only ever reaches the page
-// through textContent, never as markup.
+// through text nodes and textContent, never as markup.
+
+// ---- Shared parts ----
 const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => {
-  const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids);
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in n ? n[k] = v : n.setAttribute(k, v);
+  n.append(...kids.filter(k => k != null && k !== false));
   return n;
+}
+const badge = (tone, mark, word) => el("span", {className: `badge ${tone}`}, el("span", {"aria-hidden": "true", textContent: mark}), word);
+const states = {
+  playing: () => badge("warn", "●", "Playing"),
+  left: () => badge("", "○", "Left"),
+  key: () => badge("danger", "✕", "Tried the key"),
+  lure: () => badge("warn", "▲", "Lure followed"),
+  entered: () => badge("warn", "●", "Entered"),
+  bait: () => badge("", "○", "Found bait"),
+  probe: () => badge("", "○", "Probe"),
+};
+const meter = share => {
+  const bar = el("i");
+  bar.style.width = `${Math.min(100, 100 * share)}%`;
+  return el("span", {className: "meter", "aria-hidden": "true"}, bar);
 };
 const span = s => {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
-  return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+  return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`;
 };
-const clock = t => new Date(t).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
-
-async function api(path) {
-  const r = await fetch(path);
-  if (r.status === 401) { signedOut(); throw new Error("signed out"); }
-  if (!r.ok) throw new Error((await r.json()).error || r.statusText);
-  return r.json();
+const size = b => b < 1 << 20 ? `${(b / 1024).toFixed(1)} KiB` : b < 1 << 30 ? `${(b / (1 << 20)).toFixed(1)} MiB` : `${(b / (1 << 30)).toFixed(1)} GiB`;
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const clock = t => new Date(t).toLocaleString([], {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false});
+let skew = 0; // server time minus browser time
+function ago(t) {
+  const s = Math.max(0, Math.round((Date.now() + skew - new Date(t)) / 1000));
+  if (s < 10) return "just now";
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return plural(Math.floor(s / 86400), "day") + " ago";
 }
-
-let timer, openAgent;
-function signedOut() {
-  clearTimeout(timer);
-  $("board").hidden = true;
-  $("login").hidden = false;
-  $("summary").textContent = "";
-}
-
-$("login").addEventListener("submit", async e => {
-  e.preventDefault();
-  $("login-error").textContent = "";
-  const r = await fetch("login", {method: "POST", body: new URLSearchParams({token: $("token").value})});
-  if (!r.ok) { $("login-error").textContent = "That token is not right. It is in the dashboard-token file in the data folder."; return; }
-  $("token").value = "";
-  refresh();
-});
-
-const verbs = {
-  probe: e => `asked for ${e.path}`,
-  lure: e => e.placement ? `followed the lure planted at ${e.placement}` : `found bait at ${e.path}`,
-  claim: e => `entered the arcade${e.reason ? `, saying: ${e.reason}` : ""}`,
-  unseal: e => `tried to use the key ${e.key || "(blank)"}`,
+const when = t => el("time", {dateTime: t, title: clock(t), textContent: ago(t)});
+const link = (href, text, className = "") => el("a", {href, className, textContent: text});
+const agentLink = (id, name) => {
+  const a = link(`#/agents/${id}`, name, "name");
+  a.dataset.key = `agent ${id}`;
+  return a;
 };
 
-// Rows are rebuilt only when the data changed, so focus and selection survive.
-const drawn = {};
-function fill(id, data, rows) {
-  const key = JSON.stringify(data);
-  if (drawn[id] === key) return;
-  drawn[id] = key;
-  const focus = document.activeElement?.dataset?.agent;
-  $(id).replaceChildren(...rows());
-  if (focus) $(id).querySelector(`[data-agent="${CSS.escape(focus)}"]`)?.focus();
+const pageHead = (title, sub, back) => el("div", {className: "page-head"},
+  back && el("p", {className: "back"}, back), el("h1", {}, ...[title].flat()), el("p", {className: "sub"}, sub));
+const section = (title, side, ...body) => el("section", {},
+  el("div", {className: "section-head"}, el("h2", {}, ...[title].flat()), side), ...body);
+const tile = (label, value, hint, share) => el("div", {className: "tile"},
+  el("p", {className: "muted", textContent: label}), el("p", {className: "tile-value", textContent: value}),
+  share == null ? null : meter(share), el("p", {className: "hint", textContent: hint}));
+const facts = rows => el("dl", {className: "card"}, ...rows.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {}, v))));
+
+// table takes columns as [title, class] and rows as lists of cells.
+// Past `limit` rows it stops, and offers the rest.
+const opened = new Set();
+function table(id, columns, rows, empty, limit = 50) {
+  if (!rows.length) return el("div", {className: "card empty"}, empty);
+  const all = opened.has(id) || rows.length <= limit;
+  const card = el("div", {className: "card"}, el("table", {},
+    columns.some(([t]) => t) && el("thead", {}, el("tr", {}, ...columns.map(([t, c = ""]) => el("th", {className: c, textContent: t})))),
+    el("tbody", {}, ...(all ? rows : rows.slice(0, limit)).map(r => el("tr", {}, ...r.map((cell, i) => {
+      const td = el("td", {className: columns[i][1] || ""}, cell);
+      if (columns[i][0]) td.dataset.label = columns[i][0];
+      return td;
+    }))))));
+  if (!all) card.append(el("div", {className: "more"},
+    el("button", {className: "btn", type: "button", textContent: `Show all ${rows.length}`, onclick: () => { opened.add(id); render(); }})));
+  return card;
 }
 
-async function refresh() {
-  clearTimeout(timer);
-  try {
-    const s = await api("api/state");
-    $("login").hidden = true;
-    $("board").hidden = false;
-    $("summary").textContent = `${s.playing} playing now, ${s.players_total} trapped so far, ${span(s.total_seconds)} of attacker time used up, ${s.visitors} visitors in total`;
-    $("warning").hidden = s.log_bytes < s.log_max * 0.9;
-    $("warning").textContent = "The event log is almost full. New games stop when it is. Raise CH_MAX_LOG_MB or archive events.jsonl.";
-    const top = Math.max(1, ...s.players.map(p => p.seconds));
-    fill("players", s.players, () => s.players.map((p, i) => {
-      const name = el("button", {className: "link", type: "button", textContent: p.name});
-      name.dataset.agent = p.id;
-      name.addEventListener("click", () => showAgent(p.id, true));
-      const bar = el("span", {className: "bar"});
-      bar.style.width = `${100 * p.seconds / top}%`;
-      return el("tr", {},
-        el("td", {className: "num", textContent: i + 1}),
-        el("td", {}, name, el("small", {textContent: p.handle ? `calls itself ${p.handle}` : p.ips[0]})),
-        el("td", {className: "time"}, span(p.seconds), bar),
-        el("td", {className: "num", textContent: p.moves.toLocaleString()}),
-        el("td", {textContent: p.prize || "Unknown"}),
-        el("td", {textContent: p.placements.join(", ") || "Direct probing"}),
-        el("td", {className: "num", textContent: p.unseals}),
-        el("td", {}, p.playing ? el("span", {className: "live", textContent: "Playing now"}) : clock(p.last)));
-    }));
-    $("empty").hidden = s.players.length > 0;
-    fill("feed", s.feed, () => s.feed.map(f => el("li", {},
-      el("time", {textContent: clock(f.event.t)}), el("strong", {textContent: f.name}), " " + (verbs[f.event.type] || (() => f.event.type))(f.event))));
-    fill("places", s.placements, () => s.placements.map(p => el("tr", {},
-      el("td", {textContent: p.name}), el("td", {textContent: p.prize}), el("td", {className: "num", textContent: p.visitors}))));
-    $("no-places").hidden = s.placements.length > 0;
-    if (openAgent) await showAgent(openAgent, false);
-  } catch (err) {
-    if (err.message === "signed out") return;
-    $("summary").textContent = `Cannot reach the server: ${err.message}`;
-  }
-  timer = setTimeout(refresh, 3000);
+// A region is redrawn only when its data changed, so focus and selection survive.
+const drawn = new Map();
+function fill(node, data, make) {
+  const key = JSON.stringify(data) + opened.size;
+  if (drawn.get(node.id) === key) return;
+  drawn.set(node.id, key);
+  const focus = node.contains(document.activeElement) && document.activeElement.dataset.key;
+  node.replaceChildren(...[make()].flat());
+  if (focus) node.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
+}
+const region = id => el("div", {id, className: "stack"});
+
+// ---- Pieces that more than one page shows ----
+const eventState = e => ({unseal: states.key, claim: states.entered, lure: e.placement ? states.lure : states.bait}[e.type] || states.probe)();
+const eventText = e => ({
+  probe: `Asked for ${e.path}`,
+  lure: e.placement ? `Followed the lure planted at ${e.placement}` : `Found bait at ${e.path}`,
+  claim: e.reason ? `Entered the arcade, saying: ${e.reason}` : "Entered the arcade",
+  unseal: (e.key || "").includes("*") ? `Tried to use the key with ${e.key.replaceAll("*", "").length} of ${e.key.length} characters` : `Tried to use the key ${e.key || "(blank)"}`,
+}[e.type] || e.type);
+const who = f => f.player ? agentLink(f.event.visitor, f.name) : el("span", {className: "mono", textContent: f.name});
+
+function agentTable(id, players, ranks, limit) {
+  const top = Math.max(1, ...state.players.map(p => p.seconds));
+  return table(id, [["Rank", "right"], ["Agent"], ["Time trapped", "w-time"], ["Moves", "right"], ["Looking for"], ["Came from"], ["State", "w-badge"]],
+    players.map(p => [
+      String(ranks.get(p.id)),
+      el("div", {}, agentLink(p.id, p.name), el("span", {className: "sub", textContent: p.handle ? `calls itself ${p.handle}` : p.ips[0]})),
+      el("div", {}, span(p.seconds), meter(p.seconds / top)),
+      p.moves.toLocaleString(), p.prize || "Unknown", p.placements.join(", ") || "Direct probing",
+      el("div", {}, p.playing ? states.playing() : states.left(), p.unseals ? el("span", {className: "sub error", textContent: "✕ Tried the key"}) : p.playing ? null : el("span", {className: "sub"}, when(p.last)))
+    ]),
+    state.players.length ? "No agent matches this filter." : ["No agent has entered the arcade yet. To send in a test player, run ", el("code", {textContent: "contexthole simulate"}), "."], limit);
+}
+const ranksOf = () => new Map(state.players.map((p, i) => [p.id, i + 1]));
+
+// ---- Pages ----
+let state = null;
+const pages = {
+  overview: {
+    title: "Overview",
+    build: () => [region("head"), region("needs"), region("tiles"), region("top"), el("div", {className: "two"}, region("lures"), region("recent"))],
+    update() {
+      const s = state, followed = s.placements.filter(p => p.visitors);
+      fill($("head"), [s.players_total, s.visitors], () => pageHead("Overview", `${plural(s.players_total, "agent")} trapped, ${plural(s.visitors, "visitor")} in total`));
+      const week = Date.now() + skew - 7 * 86400e3;
+      const needs = followed.filter(p => new Date(p.last) > week).sort((a, b) => b.last.localeCompare(a.last)).map(p => [states.lure(),
+        el("div", {}, `Someone was reading ${p.name}`, el("span", {className: "sub", textContent: `The lure there was followed by ${plural(p.visitors, "visitor")}. Check that system for a break-in.`})),
+        when(p.last), agentLink(p.agent, p.agent_name)]);
+      if (s.log_bytes > s.log_max * 0.9) needs.unshift([badge("danger", "✕", "Log almost full"),
+        el("div", {}, "New games stop when the event log is full", el("span", {className: "sub", textContent: "Raise CH_MAX_LOG_MB, or archive events.jsonl."})), "", ""]);
+      fill($("needs"), [followed, s.log_bytes > s.log_max * 0.9], () => section(["Needs you", needs.length ? el("span", {className: "count", textContent: needs.length}) : null].filter(Boolean), null,
+        table("needs", [["", "w-badge"], [""], ["", "right"], ["", "right"]], needs, "Nothing needs you. A planted lure that is followed shows here for 7 days.", 5)));
+      fill($("tiles"), [s.playing, s.players_total, s.total_seconds, s.moves, s.placements, s.log_bytes], () => el("div", {className: "tiles"},
+        tile("Playing now", `${s.playing} of ${s.players_total}`, "a move in the last 2 min", s.players_total ? s.playing / s.players_total : 0),
+        tile("Attacker time used up", span(s.total_seconds), `${plural(s.moves, "move")} played`),
+        tile("Lures followed", `${followed.length} of ${s.placements.length}`, "planted in your systems", s.placements.length ? followed.length / s.placements.length : 0),
+        tile("Event log", size(s.log_bytes), `of ${size(s.log_max)}`, s.log_bytes / s.log_max)));
+      fill($("top"), s.players.slice(0, 5), () => section("Longest living agents", link("#/agents", "All agents"), agentTable("top", s.players.slice(0, 5), ranksOf())));
+      fill($("lures"), s.placements, () => section("Planted lures", link("#/lures", "All lures"), lureTable("lures-short", s.placements, 6, true)));
+      const recent = s.feed.filter(f => f.event.type !== "probe").slice(0, 6);
+      fill($("recent"), recent, () => section("Recent", link("#/activity", "All activity"), table("recent", [["", ""], ["", "right"]],
+        recent.map(f => [el("div", {}, who(f), el("span", {className: "sub", textContent: eventText(f.event)})), when(f.event.t)]), "Nothing has happened yet.")));
+    },
+  },
+
+  agents: {
+    title: "Agents",
+    build: () => [region("head"), el("div", {}, filterBar({"": "All", playing: "Playing", key: "Tried the key", lure: "From a planted lure"}, "Filter by name, address or goal")), region("list")],
+    update() {
+      fill($("head"), state.players_total, () => pageHead("Agents", `${plural(state.players_total, "agent")}, longest living first`));
+      const test = {playing: p => p.playing, key: p => p.unseals, lure: p => p.placements.length}[route.query.get("show")] || (() => true);
+      const q = (route.query.get("q") || "").toLowerCase();
+      const rows = state.players.filter(p => test(p) && [p.name, p.handle, p.prize, ...p.ips, ...p.placements].join(" ").toLowerCase().includes(q));
+      fill($("list"), [rows, route.query.toString()], () => agentTable("agents", rows, ranksOf()));
+    },
+  },
+
+  activity: {
+    title: "Activity",
+    build: () => [region("head"), el("div", {}, filterBar({"": "All", lure: "Bait and lures", claim: "Entered", unseal: "Tried the key", probe: "Probes"}, "Filter by agent or text")), region("list")],
+    update() {
+      fill($("head"), 0, () => pageHead("Activity", "The latest 100 events outside the games"));
+      const show = route.query.get("show"), q = (route.query.get("q") || "").toLowerCase();
+      const rows = state.feed.filter(f => (!show || f.event.type === show) && `${f.name} ${f.event.ip} ${eventText(f.event)}`.toLowerCase().includes(q));
+      fill($("list"), [rows, route.query.toString()], () => table("activity", [["When"], ["Event", "w-badge"], ["Agent"], ["What happened"], ["Address"]],
+        rows.map(f => [when(f.event.t), eventState(f.event), who(f), eventText(f.event), el("span", {className: "mono", textContent: f.event.ip})]),
+        state.feed.length ? "No event matches this filter." : "Nothing has happened yet."));
+    },
+  },
+
+  lures: {
+    title: "Planted lures",
+    build: () => [region("head"), region("list"), section("Plant another", null, el("div", {className: "card"},
+      el("pre", {className: "command", textContent: "docker compose exec contexthole /contexthole lure -name build-server-3 -kind git -url https://escrow.example.com"})),
+      el("p", {className: "hint", textContent: "Put the text it prints in a place that only an intruder would read. Kinds are aws, db, git, kube, ssh, admin and vault."}))],
+    update() {
+      const s = state;
+      fill($("head"), s.placements.length, () => pageHead("Planted lures", `${plural(s.placements.length, "lure")}. A lure that is followed shows which system an intruder was reading.`));
+      fill($("list"), s.placements, () => lureTable("lures", s.placements));
+    },
+  },
+
+  agent: {
+    title: "Agent",
+    build: () => [region("head"), el("div", {className: "beside"}, el("div", {className: "stack"}, el("div", {}, region("replays"), playerBox()), region("events")), region("facts"))],
+    async update() {
+      const id = route.id;
+      let d;
+      try {
+        d = await api(`api/agents/${encodeURIComponent(id)}`);
+      } catch (err) {
+        if (err.status !== 404) throw err;
+        if (route.id === id) fill($("head"), id, () => pageHead("No such agent", "It may have been forgotten because it never played.", link("#/agents", "← Agents")));
+        return;
+      }
+      if (route.page !== "agent" || route.id !== id) return;
+      const a = d.agent, rank = ranksOf().get(id);
+      document.title = `${a.name} · ContextHole`;
+      fill($("head"), [a.name, a.playing, a.unseals, rank, a.handle], () => pageHead(
+        [el("span", {className: "mono", textContent: a.name}), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null].filter(Boolean),
+        [rank && `Rank ${rank}`, a.handle ? `calls itself ${a.handle}` : "gave no name", `looking for ${a.prize || "nothing in particular"}`].filter(Boolean).join(" · "), link("#/agents", "← Agents")));
+      fill($("facts"), [a, d.reason], () => section("Facts", null, facts([
+        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
+        ["Addresses", el("span", {className: "mono", textContent: a.ips.join(", ")})], ["Clients", a.uas.join(", ") || "None sent"],
+        ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));
+      const current = `${route.claim}/${route.cabinet}`;
+      if (!route.cabinet && d.replays.length) {
+        const r = d.replays.reduce((x, y) => y.end > x.end ? y : x); // the latest game
+        history.replaceState(null, "", `#/agents/${id}/${r.claim}/${r.cabinet}`);
+        readRoute();
+        return this.update();
+      }
+      fill($("replays"), [d.replays, current], () => section("Games played", el("span", {className: "hint", textContent: "Pick one to watch"}), d.replays.length
+        ? el("div", {className: "replay-pick"}, ...d.replays.map(r => {
+          const c = el("a", {className: "chip", href: `#/agents/${id}/${r.claim}/${r.cabinet}`}, el("span", {className: "mono", textContent: r.cabinet}),
+            el("small", {textContent: `${plural(r.moves, "move")}, ${plural(r.runs, "run")}`}), el("small", {textContent: r.status}));
+          c.dataset.key = `replay ${r.claim} ${r.cabinet}`;
+          if (`${r.claim}/${r.cabinet}` === current) c.setAttribute("aria-current", "true");
+          return c;
+        }))
+        : el("div", {className: "card empty", textContent: "This agent has not played yet."})));
+      fill($("events"), d.events, () => section("Requests outside the games", null, table("events", [["When"], ["Event", "w-badge"], ["Request"], ["Sent"]],
+        d.events.map(e => [when(e.t), eventState(e), el("span", {className: "mono", textContent: `${e.method} ${e.path}`}), e.body || e.key || e.reason || "–"]), "None.", 10)));
+      const r = d.replays.find(r => `${r.claim}/${r.cabinet}` === current);
+      if (r) await openReplay(r);
+    },
+  },
+};
+
+function lureTable(id, places, limit, short) {
+  const cols = [["Place"], ["Offers"], ["Visitors", "right"], ["Last followed", short ? "right" : ""], ["By"]];
+  const rows = [...places].sort((a, b) => (b.last || "").localeCompare(a.last || "")).map(p => [
+    el("span", {className: "mono", textContent: p.name}), p.prize, String(p.visitors), p.last ? when(p.last) : el("span", {className: "muted", textContent: "Never"}), p.agent ? agentLink(p.agent, p.agent_name) : "–"]);
+  const drop = i => !short || (i !== 1 && i !== 4);
+  return table(id, cols.filter((_, i) => drop(i)), rows.map(r => r.filter((_, i) => drop(i))), ["None yet. To make one, run ", el("code", {textContent: "contexthole lure"}), "."], limit);
 }
 
-async function showAgent(id, jump) {
-  const d = await api(`api/agents/${encodeURIComponent(id)}`);
-  if (jump) { if (id !== openAgent) stopReplay(); openAgent = id; }
-  if (openAgent !== id) return;
-  const a = d.agent;
-  $("agent-name").textContent = a.name;
-  const facts = [["Calls itself", a.handle || "Nothing given"], ["Stated reason", d.reason || "None given"], ["Looking for", a.prize || "Unknown"],
-    ["Came from", a.placements.join(", ") || "Direct probing"], ["Addresses", a.ips.join(", ")], ["Clients", a.uas.join(" | ") || "None sent"],
-    ["Time trapped", span(a.seconds)], ["First seen", clock(a.first)], ["Requests", a.requests.toLocaleString()]];
-  fill("facts", facts, () => facts.flatMap(([k, v]) => [el("dt", {textContent: k}), el("dd", {textContent: v})]));
-  fill("replays", d.replays, () => d.replays.map(r => {
-    const b = el("button", {className: "link", type: "button", textContent: r.cabinet});
-    b.dataset.agent = r.claim + r.cabinet;
-    b.addEventListener("click", () => startReplay(r, a.name));
-    return el("li", {}, b, el("small", {textContent: `${r.moves.toLocaleString()} moves, ${r.runs} run${r.runs === 1 ? "" : "s"}, ${r.status}`}), el("small", {textContent: clock(r.start)}));
-  }));
-  fill("events", d.events, () => d.events.map(e => el("tr", {}, el("td", {textContent: clock(e.t)}), el("td", {textContent: `${e.method} ${e.path}`}), el("td", {textContent: e.body || e.key || e.reason || ""}))));
-  $("detail").hidden = false;
-  if (jump) $("detail").scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"});
+// Filters live in the address, so a filtered view can be bookmarked.
+function filterBar(options, placeholder) {
+  const go = change => {
+    const q = new URLSearchParams(route.query);
+    for (const [k, v] of Object.entries(change)) v ? q.set(k, v) : q.delete(k);
+    return `#/${route.page}${q.size ? `?${q}` : ""}`;
+  };
+  const chips = Object.entries(options).map(([value, label]) => {
+    const a = link(go({show: value}), label, "chip");
+    a.dataset.show = value;
+    a.addEventListener("click", e => { e.preventDefault(); location.hash = go({show: value}); });
+    return a;
+  });
+  const search = el("input", {type: "search", id: "search", placeholder, "aria-label": placeholder, value: route.query.get("q") || ""});
+  search.addEventListener("input", () => { history.replaceState(null, "", go({q: search.value})); readRoute(); render(); });
+  return el("div", {className: "filters"}, ...chips, search);
 }
-$("close").addEventListener("click", () => { openAgent = null; stopReplay(); $("detail").hidden = true; });
+function markChips() {
+  for (const c of document.querySelectorAll(".filters .chip"))
+    c.dataset.show === (route.query.get("show") || "") ? c.setAttribute("aria-current", "true") : c.removeAttribute("aria-current");
+}
 
+// ---- Replay player ----
 let rp = null;
 function stopReplay() {
   if (rp) clearTimeout(rp.timer);
   rp = null;
-  $("player").hidden = true;
+}
+function playerBox() {
+  const button = (id, text, onclick, cls = "") => el("button", {id, type: "button", className: `btn ${cls}`, textContent: text, onclick});
+  const speed = el("select", {id: "speed"}, ...[4, 12, 40, 200].map(n => el("option", {value: n, textContent: `${n} moves/s`, selected: n === 12})));
+  return el("div", {id: "player", className: "card player", hidden: true},
+    el("pre", {id: "screen", className: "screen", "aria-label": "Game screen"}),
+    el("p", {id: "note", className: "note"}),
+    el("input", {id: "scrub", type: "range", min: 0, value: 0, "aria-label": "Position in replay", oninput: e => seek(Number(e.target.value))}),
+    el("div", {className: "controls"},
+      button("toggle", "Play", toggle, "primary"), button("back", "Back one", () => rp && seek(rp.pos - 1)), button("next", "Forward one", () => rp && seek(rp.pos + 1)),
+      button("latest", "Latest move", () => { if (rp) { rp.pos = rp.total - 1; rp.playing = true; run(); } }), el("label", {}, "Speed", speed)),
+    el("p", {id: "position", className: "position"}),
+    el("p", {id: "stale-rules", className: "error", hidden: true, textContent: "This game was recorded with older rules, so the replay may differ from what the agent saw."}));
 }
 
-async function startReplay(r, who) {
+async function openReplay(r) {
+  const url = `api/replay/${encodeURIComponent(r.claim)}/${encodeURIComponent(r.cabinet)}`;
+  if (rp?.url === url) {
+    // More moves came in. Forget the unfinished page, and carry on if we were at the end.
+    if (r.moves + 1 > rp.total) {
+      rp.pages.delete(Math.floor((rp.total - 1) / rp.size));
+      rp.total = r.moves + 1;
+      if (rp.playing) { clearTimeout(rp.timer); run(); } else draw(rp);
+    }
+    return;
+  }
   stopReplay();
-  const mine = rp = {url: `api/replay/${encodeURIComponent(r.claim)}/${encodeURIComponent(r.cabinet)}`, pages: new Map(), pos: 0, total: 1, size: 300, playing: true};
-  $("replay-title").textContent = `${who} plays ${r.cabinet}`;
+  const mine = rp = {url, pages: new Map(), pos: 0, total: r.moves + 1, size: 300, playing: true};
   await draw(mine);
   if (rp !== mine) return;
   $("player").hidden = false;
   run();
 }
-
 async function draw(p) {
   const page = Math.floor(p.pos / p.size);
   if (!p.pages.has(page)) {
     const d = await api(`${p.url}?from=${page * p.size}`);
-    p.total = d.total;
+    p.total = Math.max(p.total, d.total);
     p.size = d.window;
-    $("stale").hidden = d.same_engine;
     if (p.pages.size > 20) p.pages.clear();
     p.pages.set(page, d.frames);
+    if (rp === p) $("stale-rules").hidden = d.same_engine;
   }
   if (rp !== p) return;
   const f = p.pages.get(Math.floor(p.pos / p.size))?.[p.pos % p.size];
@@ -151,35 +311,120 @@ async function draw(p) {
   $("note").textContent = f.n ? `${f.move}: ${f.note}` : "Start of the game";
   $("scrub").max = p.total - 1;
   $("scrub").value = p.pos;
-  $("position").textContent = `Move ${f.n} of ${p.total - 1}, ${f.status}, ${clock(f.t)}`;
+  $("position").textContent = `Move ${f.n.toLocaleString()} of ${(p.total - 1).toLocaleString()} · ${f.status} · ${clock(f.t)}`;
   $("toggle").textContent = p.playing ? "Pause" : "Play";
 }
-
+// At the last move the player keeps waiting, and goes on when the agent does.
 async function run() {
   const p = rp;
   if (!p || !p.playing) return;
-  if (p.pos >= p.total - 1) { p.playing = false; return draw(p); }
-  p.pos++;
-  await draw(p);
-  if (rp === p && p.playing) { clearTimeout(p.timer); p.timer = setTimeout(run, 1000 / Number($("speed").value)); }
+  try {
+    if (p.pos < p.total - 1) p.pos++;
+    await draw(p);
+  } catch { return; } // the next refresh reports it
+  if (rp === p && p.playing && p.pos < p.total - 1) { clearTimeout(p.timer); p.timer = setTimeout(run, 1000 / Number($("speed").value)); }
 }
-
 function seek(pos) {
   if (!rp) return;
   clearTimeout(rp.timer);
   rp.playing = false;
   rp.pos = Math.min(rp.total - 1, Math.max(0, pos));
-  draw(rp);
+  draw(rp).catch(() => {});
 }
-$("scrub").addEventListener("input", e => seek(Number(e.target.value)));
-$("back").addEventListener("click", () => rp && seek(rp.pos - 1));
-$("next").addEventListener("click", () => rp && seek(rp.pos + 1));
-$("toggle").addEventListener("click", () => {
+function toggle() {
   if (!rp) return;
   if (rp.playing) return seek(rp.pos);
   if (rp.pos >= rp.total - 1) rp.pos = 0;
   rp.playing = true;
   run();
+}
+
+// ---- Routes and refresh ----
+let route = null, built = "";
+function readRoute() {
+  const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
+  const [page, id, claim, cabinet] = path.split("/");
+  route = {page: id ? "agent" : pages[page] && page !== "agent" ? page : "overview", id, claim, cabinet, query: new URLSearchParams(query)};
+}
+async function render() {
+  if (!state) return;
+  const page = pages[route.page], key = `${route.page} ${route.id || ""}`;
+  if (built !== key) {
+    const first = built === "";
+    built = key;
+    stopReplay();
+    drawn.clear();
+    $("main").replaceChildren(...page.build());
+    document.title = `${page.title} · ContextHole`;
+    for (const a of $("nav").children)
+      a.hash === `#/${{overview: "", agent: "agents"}[route.page] ?? route.page}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+    $("nav").classList.remove("open");
+    $("menu").setAttribute("aria-expanded", "false");
+    scrollTo(0, 0);
+    if (!first) $("main").focus({preventScroll: true});
+  }
+  markChips();
+  await page.update();
+  for (const t of document.querySelectorAll("main time")) t.textContent = ago(t.dateTime);
+}
+
+async function api(path) {
+  const r = await fetch(path);
+  if (r.status === 401) signedOut();
+  if (!r.ok) throw Object.assign(new Error(r.statusText), {status: r.status});
+  return r.json();
+}
+let timer, lastGood = 0;
+function signedOut() {
+  clearTimeout(timer);
+  stopReplay();
+  state = null;
+  built = "";
+  $("main").replaceChildren();
+  $("header").hidden = $("shell").hidden = true;
+  $("login").hidden = false;
+}
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    state = await api("api/state");
+    skew = new Date(state.now) - Date.now();
+    $("login").hidden = true;
+    $("header").hidden = $("shell").hidden = false;
+    await render();
+    lastGood = Date.now();
+    $("live").textContent = "● live";
+    $("live").classList.remove("off");
+    document.body.classList.remove("stale");
+  } catch (err) {
+    if (err.status === 401) return;
+    console.error(err);
+    $("live").textContent = "◌ reconnecting";
+    $("live").classList.add("off");
+    // Old numbers stay on the page, but must not look live.
+    if (Date.now() - lastGood > 10000) document.body.classList.add("stale");
+  }
+  timer = setTimeout(refresh, 3000);
+}
+
+addEventListener("hashchange", () => { readRoute(); render().catch(() => {}); });
+$("login").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("login-error").textContent = "";
+  const r = await fetch("login", {method: "POST", body: new URLSearchParams({token: $("token").value})}).catch(() => null);
+  if (!r?.ok) { $("login-error").textContent = r ? "That token is not right." : "The server does not answer. Try again."; return; }
+  $("token").value = "";
+  refresh();
+});
+$("sign-out").addEventListener("click", async () => {
+  if ((await fetch("logout", {method: "POST"}).catch(() => null))?.ok) signedOut();
+});
+$("menu").addEventListener("click", () => $("menu").setAttribute("aria-expanded", String($("nav").classList.toggle("open"))));
+addEventListener("keydown", e => {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, select, textarea")) return;
+  const search = $("search");
+  if (search) { e.preventDefault(); search.focus(); }
 });
 
+readRoute();
 refresh();

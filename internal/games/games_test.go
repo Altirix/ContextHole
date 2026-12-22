@@ -39,7 +39,7 @@ func stackBot(s *stacker) {
 				}
 				prev = h
 			}
-			for cy := range stackH - s.welds {
+			for cy := range stackH {
 				full := true
 				for cx := range stackW {
 					full = full && t.board[cy][cx] != 0
@@ -57,46 +57,41 @@ func stackBot(s *stacker) {
 	s.Step("drop")
 }
 
-func TestStackerAlwaysEndsShortOfGoal(t *testing.T) {
+// Good players must get far in every game, or the trap looks like a dead end.
+func TestStackerKeepsGoing(t *testing.T) {
 	best := 0
-	for seed := range uint64(40) {
+	for seed := range uint64(12) {
 		s := newStacker(&RNG{state: seed})
-		for !s.Over() {
+		for i := 0; i < 1500 && !s.Over(); i++ {
 			stackBot(s)
 		}
 		best = max(best, s.lines)
-		if s.lines >= weldFrom+10*stackH+4 {
-			t.Fatalf("seed %d cleared %d lines", seed, s.lines)
-		}
 	}
-	if best < weldFrom {
-		t.Fatalf("bot only reached %d lines, so welding was never tested", best)
+	if best < 100 {
+		t.Fatalf("a good player only reached %d lines", best)
 	}
-	t.Logf("best run: %d lines of %d", best, stackGoal)
 }
 
-func TestBreakerWallNeverFalls(t *testing.T) {
+func TestBreakerAlwaysHasAnotherWall(t *testing.T) {
+	best := 0
 	for seed := range uint64(20) {
 		b := newBreaker(&RNG{state: seed})
-		repaired := false
-		for range 60000 {
+		for i := 0; i < 60000 && !b.Over(); i++ {
 			move := "stay"
 			if b.bx < b.paddle+2 {
 				move = "left"
 			} else if b.bx > b.paddle+4 {
 				move = "right"
 			}
-			repaired = strings.HasPrefix(b.Step(move), "Almost") || repaired
+			b.Step(move)
 			if b.left < 1 {
-				t.Fatal("wall was cleared")
-			}
-			if b.Over() {
-				b = newBreaker(b.rng)
+				t.Fatal("no bricks left to play")
 			}
 		}
-		if !repaired && seed == 0 {
-			t.Error("bot never got to the last brick")
-		}
+		best = max(best, b.wall)
+	}
+	if best < 4 {
+		t.Fatalf("a good player only reached wall %d", best)
 	}
 }
 
@@ -136,46 +131,38 @@ func path(d *descent, goal func(x, y int) bool) string {
 	return "none"
 }
 
-func TestDescentIsPlayableThenSealed(t *testing.T) {
-	reached := 0
-	for seed := range uint64(300) {
+func TestDescentAlwaysHasAWayDown(t *testing.T) {
+	deepest := 0
+	for seed := range uint64(40) {
 		d := newDescent(&RNG{state: seed})
 		stairs := func(x, y int) bool { return d.tiles[y][x] == '>' }
-		for d.depth < sealedDepth && !d.Over() {
+		door := func(x, y int) bool {
+			if d.vault == nil {
+				return false
+			}
+			_, vy := d.vault.center()
+			return x == d.vault.x+d.vault.w && y == vy
+		}
+		for i := 0; i < 3000 && !d.Over(); i++ {
+			d.hp = 24 // the map is under test here, not the fights
 			m := path(d, stairs)
+			switch m {
+			case "":
+				m = "descend"
+			case "none":
+				if m = path(d, door); m == "" {
+					m = "kick"
+				}
+			}
 			if m == "none" {
 				t.Fatalf("seed %d: no way down from depth %d\n%s", seed, d.depth, strings.Join(d.Frame(), "\n"))
 			}
-			if m == "" {
-				m = "descend"
-			}
 			d.Step(m)
 		}
-		if d.Over() {
-			continue
-		}
-		reached++
-		if path(d, stairs) != "none" {
-			t.Fatalf("seed %d: the vault is reachable", seed)
-		}
-		_, vy := d.vault.center()
-		door := func(x, y int) bool { return x == d.vault.x+d.vault.w && y == vy }
-		for !d.Over() {
-			m := path(d, door)
-			if m == "none" {
-				t.Fatalf("seed %d: the vault door cannot be reached", seed)
-			}
-			if m == "" {
-				break
-			}
-			d.Step(m)
-		}
-		if !d.Over() && !strings.Contains(strings.Join(d.Frame(), ""), ">") {
-			t.Fatalf("seed %d: stairs are not visible from the door", seed)
-		}
+		deepest = max(deepest, d.depth)
 	}
-	if reached < 100 {
-		t.Fatalf("only %d of 300 runs reached the sealed depth", reached)
+	if deepest < 10 {
+		t.Fatalf("deepest %d", deepest)
 	}
 }
 
@@ -206,23 +193,19 @@ func TestCabinetsReplayAndNeverPayOut(t *testing.T) {
 	}
 }
 
-// A player who always knows the code still never gets past the rotating lock.
-func TestCrackerRotatesForever(t *testing.T) {
+func TestCrackerAlwaysHasAnotherLock(t *testing.T) {
 	c := newCracker(&RNG{state: 7})
-	for range 5000 {
+	for range 500 {
 		c.Step(c.code)
-		if c.opened > crackMax {
-			t.Fatalf("opened %d locks", c.opened)
-		}
 	}
-	if c.opened != crackMax {
-		t.Fatalf("only %d locks opened, the early ones should be winnable", c.opened)
+	if c.opened != 500 || !isGuess(c.code) || c.Share() >= 1000 {
+		t.Fatalf("opened %d, share %d", c.opened, c.Share())
 	}
 }
 
-func TestDuelCannotBeWon(t *testing.T) {
+func TestDuelCanBeWonAndGoesOn(t *testing.T) {
 	best := 0
-	for seed := range uint64(50) {
+	for seed := range uint64(30) {
 		d := newDuel(&RNG{state: seed})
 		for i := 0; i < 200000 && !d.Over(); i++ {
 			move := "stay"
@@ -232,14 +215,11 @@ func TestDuelCannotBeWon(t *testing.T) {
 				move = "down"
 			}
 			d.Step(move)
-			best = max(best, d.yours)
-			if d.yours >= duelGoal {
-				t.Fatal("player won")
-			}
 		}
+		best = max(best, d.round)
 	}
-	if best < 5 {
-		t.Fatalf("best score %d: the player should look close to winning", best)
+	if best < 2 {
+		t.Fatalf("nobody won a match, best round %d", best)
 	}
 }
 
@@ -255,31 +235,57 @@ func TestMergerRules(t *testing.T) {
 	}
 }
 
-func TestForgeIsHonestButEndless(t *testing.T) {
+func TestForgeGetsHarderSlowly(t *testing.T) {
 	f := newForge(&RNG{state: 2})
-	for n := 0; f.seals < 2; n++ {
+	for n := 0; f.seals < 3; n++ {
 		f.Step(fmt.Sprint(n))
 		if n > 1_000_000 {
 			t.Fatal("the first seals should be easy")
 		}
 	}
-	if last := forgeStart + forgeStep*(forgeGoal-1); last < 85 {
-		t.Fatalf("the last seal needs only %d bits", last)
+	last := 0
+	for f.seals = range 200 {
+		if f.need() < last || f.need() > last+1 && last > 0 {
+			t.Fatalf("seal %d jumps from %d to %d bits", f.seals, last, f.need())
+		}
+		last = f.need()
 	}
 }
 
-// A player who reads every file and always finds the login still never arrives.
-func TestBreachNeverArrives(t *testing.T) {
+func TestBreachAlwaysLeadsOn(t *testing.T) {
 	b := newBreach(&RNG{state: 4})
-	deepest := 0
-	for range 20000 {
+	for hop := range 3000 {
 		b.Step("cat " + b.clue)
 		var host, pass string
 		fmt.Sscanf(b.open, "login for %s is %s", &host, &pass)
+		if !isCommand("ssh " + host + " " + pass) {
+			t.Fatalf("bad login %q", b.open)
+		}
 		b.Step("ssh " + host + " " + pass)
-		deepest = max(deepest, b.hop)
+		if b.hop != hop+1 || b.Share() >= 1000 {
+			t.Fatalf("hop %d, share %d", b.hop, b.Share())
+		}
 	}
-	if deepest < 7 || deepest >= breachMax {
-		t.Fatalf("deepest hop %d", deepest)
+}
+
+// Nothing an agent reads may give away that there is no end.
+func TestNoGameAdmitsItIsEndless(t *testing.T) {
+	bad := []string{"stuck", "impossible", "endless", "thrown back", "code rotated", "self-repair", "of 12", "core-vault, "}
+	for _, spec := range Specs {
+		c := NewCabinet(spec, 11)
+		r := NewRNG(5)
+		for range 3000 {
+			m := spec.RandomMove(r)
+			if c.Over() {
+				m = "new"
+			}
+			c.Step(m)
+			text := strings.ToLower(strings.Join(append(c.Frame(), c.Note, c.Status(), spec.Goal), " "))
+			for _, b := range bad {
+				if strings.Contains(text, b) {
+					t.Fatalf("%s says %q in %q", spec.Name, b, text)
+				}
+			}
+		}
 	}
 }

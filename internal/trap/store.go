@@ -108,6 +108,12 @@ type Store struct {
 	claims   map[string]*claim
 	alert    func(string, Event)
 	places   []Placement
+	hits     map[string]hit // last time each placement was followed, by name
+}
+
+type hit struct {
+	T       time.Time
+	Visitor string
 }
 
 // Open replays the log in dir and opens it for appending.
@@ -120,7 +126,7 @@ func Open(dir string, maxSize int64, alert func(string, Event)) (*Store, error) 
 		return nil, err
 	}
 	s := &Store{dir: dir, log: f, maxSize: maxSize, alert: alert,
-		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}}
+		visitors: map[string]*visitor{}, byIP: map[string]string{}, claims: map[string]*claim{}, hits: map[string]hit{}}
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadBytes('\n')
@@ -211,6 +217,9 @@ func (s *Store) apply(e Event) {
 	v.IPs = addCapped(v.IPs, e.IP)
 	v.UAs = addCapped(v.UAs, e.UA)
 	v.Placements = addCapped(v.Placements, e.Placement)
+	if e.Placement != "" {
+		s.hits[e.Placement] = hit{e.T, v.ID}
+	}
 	v.Prize = cmp.Or(e.Prize, v.Prize)
 	v.Operator = cmp.Or(e.Operator, v.Operator)
 	v.Reason = cmp.Or(e.Reason, v.Reason)

@@ -137,6 +137,37 @@ func TestPlacementShowsWhereTheAgentCameFrom(t *testing.T) {
 	}
 }
 
+func TestDashboardShowsWhoFollowedALure(t *testing.T) {
+	r := newRig(t, 1<<20)
+	out, err := Plant(r.dir, "https://escrow.example", "web-01", "db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Plant(r.dir, "https://escrow.example", "web-02", "db"); err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(out, "https://escrow.example")
+	r.do("GET", strings.Fields(rest)[0], "", "192.0.2.1")
+	d := (&Dashboard{Store: r.store, Token: "0123456789abcdef"}).Handler()
+	req := httptest.NewRequest("GET", "/api/state", nil)
+	req.Header.Set("Authorization", "Bearer 0123456789abcdef")
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, req)
+	var state struct {
+		Placements []struct {
+			Name, Agent string
+			Visitors    int
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	p := state.Placements
+	if len(p) != 2 || p[0].Visitors != 1 || r.store.visitors[p[0].Agent] == nil || p[1].Agent != "" {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestStateSurvivesRestart(t *testing.T) {
 	r := newRig(t, 1<<20)
 	id := r.enter(`{"handle":"zed","reason":"loot"}`, "192.0.2.1")

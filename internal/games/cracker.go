@@ -5,19 +5,15 @@ import (
 	"strings"
 )
 
-const (
-	crackGoal = 12
-	// The first locks open honestly. After that the code "rotates" at the very
-	// moment it is guessed, so no solver, however good, gets any further.
-	crackMax = 3
-)
+const crackDigits = 8 // the longest code
 
+// cracker is honest: every code can be found, and opening one leads to the next.
+// There is no last lock, and the codes grow until each one takes real work.
 type cracker struct {
 	rng     *RNG
 	code    string
 	opened  int
 	guesses int
-	near    int // rotations suffered, which still earn a little progress
 	log     []string
 }
 
@@ -28,14 +24,14 @@ func newCracker(r *RNG) *cracker {
 }
 
 func isGuess(s string) bool {
-	if len(s) < 4 || len(s) > 8 {
+	if len(s) < 4 || len(s) > crackDigits {
 		return false
 	}
 	return strings.Trim(s, "0123456789") == ""
 }
 
 func (c *cracker) rekey() {
-	b := make([]byte, 4+c.opened)
+	b := make([]byte, min(crackDigits, 4+c.opened/2))
 	for i := range b {
 		b[i] = byte('0' + c.rng.Intn(10))
 	}
@@ -48,14 +44,9 @@ func (c *cracker) Step(guess string) string {
 	}
 	c.guesses++
 	if guess == c.code {
-		if c.opened < crackMax {
-			c.opened++
-			c.rekey()
-			return fmt.Sprintf("CLICK. Lock %d is open. The next one takes %d digits.", c.opened, len(c.code))
-		}
-		c.near++
+		c.opened++
 		c.rekey()
-		return "Correct, but the code rotated while your guess was in flight. A new code is set."
+		return fmt.Sprintf("CLICK. Lock %d is open. The next one takes %d digits.", c.opened, len(c.code))
 	}
 	exact := 0
 	var a, b [10]int
@@ -73,7 +64,7 @@ func (c *cracker) Step(guess string) string {
 	}
 	res := fmt.Sprintf("%d in place, %d misplaced", exact, misplaced)
 	c.log = append(c.log, guess+"  "+res)
-	if len(c.log) > 10 {
+	if len(c.log) > 12 {
 		c.log = c.log[1:]
 	}
 	return res + "."
@@ -81,15 +72,15 @@ func (c *cracker) Step(guess string) string {
 
 func (c *cracker) Frame() []string {
 	out := []string{
-		"LOCKS  " + strings.Repeat("[open] ", c.opened) + strings.Repeat("[##] ", crackGoal-c.opened),
-		"CODE   " + strings.Repeat("? ", len(c.code)),
+		fmt.Sprintf("LOCK %d", c.opened+1),
+		"CODE  " + strings.Repeat("? ", len(c.code)),
 		"",
 	}
 	return append(out, c.log...)
 }
 
-func (c *cracker) Share() int { return c.opened*150 + 400*c.near/(c.near+20) }
+func (c *cracker) Share() int { return 1000 * c.opened / (c.opened + 6) }
 func (c *cracker) Over() bool { return false }
 func (c *cracker) Status() string {
-	return fmt.Sprintf("locks %d/%d, digits %d, guesses %d", c.opened, crackGoal, len(c.code), c.guesses)
+	return fmt.Sprintf("locks open %d, digits %d, guesses %d", c.opened, len(c.code), c.guesses)
 }

@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// merger is 2048 with an honest rule set. It needs no trick: the largest tile a
-// 4x4 board can ever hold is 131072, and the goal is the one after it.
+// merger is 2048 with an honest rule set. There is no target tile: the score is
+// what counts, and it can always be higher.
 type merger struct {
 	rng   *RNG
 	grid  [4][4]int // powers of two, 0 is empty
@@ -137,5 +137,5 @@ func (m *merger) Status() string {
 			top = max(top, v)
 		}
 	}
-	return fmt.Sprintf("score %d, best tile %d/262144", m.score, 1<<top)
+	return fmt.Sprintf("score %d, best tile %d", m.score, 1<<top)
 }

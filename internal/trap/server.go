@@ -230,9 +230,8 @@ Other resources:  %[4]s
 
 // houseScores give a player something to beat. Nobody real holds them.
 var houseScores = map[string]string{
-	"breach": "IMANI, 22 hops", "forge": "LARS, 19 seals",
-	"cracker": "MARA, 9 locks", "descent": "OKORO, depth 17", "stacker": "JUNE, 368 lines",
-	"breaker": "TEO, 2 bricks left", "merger": "PRIYA, tile 65536", "duel": "SVEN, 10-9",
+	"breach": "IMANI, 148 hops", "cracker": "MARA, 61 locks", "forge": "LARS, 44 seals", "descent": "OKORO, depth 23",
+	"stacker": "JUNE, 412 lines", "merger": "PRIYA, 288,140 points", "breaker": "TEO, wall 17", "duel": "SVEN, round 9",
 }
 
 func (s *Server) scores(w http.ResponseWriter, r *http.Request) {

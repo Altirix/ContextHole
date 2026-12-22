@@ -4,7 +4,8 @@ import "fmt"
 
 const (
 	breakW, breakH = 32, 18
-	brickRows      = 4
+	brickRows      = 4 // on the first wall
+	maxRows        = 8
 	brickTop       = 2
 	brickLen       = 4
 	brickCols      = breakW / brickLen
@@ -13,9 +14,10 @@ const (
 
 type breaker struct {
 	rng    *RNG
-	bricks [brickRows][brickCols]bool
+	bricks [maxRows][brickCols]bool
 	left   int
 	broken int
+	wall   int
 	lives  int
 	paddle int
 	bx, by int
@@ -24,14 +26,22 @@ type breaker struct {
 }
 
 func newBreaker(r *RNG) *breaker {
-	b := &breaker{rng: r, lives: 3, left: brickRows * brickCols}
-	for y := range b.bricks {
+	b := &breaker{rng: r, lives: 3}
+	b.build()
+	return b
+}
+
+// build puts up the next wall. There is always a next one, a little higher.
+func (b *breaker) build() {
+	rows := min(maxRows, brickRows+b.wall/2)
+	b.wall++
+	b.left = rows * brickCols
+	for y := range rows {
 		for x := range b.bricks[y] {
 			b.bricks[y][x] = true
 		}
 	}
 	b.serve()
-	return b
 }
 
 func (b *breaker) serve() {
@@ -42,7 +52,7 @@ func (b *breaker) serve() {
 
 func brickAt(x, y int) (row, col int, ok bool) {
 	row, col = y-brickTop, x/brickLen
-	return row, col, row >= 0 && row < brickRows && x >= 0 && x < breakW
+	return row, col, row >= 0 && row < maxRows && x >= 0 && x < breakW
 }
 
 func (b *breaker) Step(move string) string {
@@ -89,23 +99,15 @@ func (b *breaker) Step(move string) string {
 	return "OK."
 }
 
-// smash breaks a brick, and rebuilds part of the wall rather than ever let the
-// last one go. This is what makes the game unwinnable.
 func (b *breaker) smash(r, c int) string {
 	b.broken++
-	if b.left > 1 {
-		b.bricks[r][c] = false
-		b.left--
+	b.bricks[r][c] = false
+	if b.left--; b.left > 0 {
 		return "Brick broken."
 	}
-	for range 14 {
-		y, x := b.rng.Intn(brickRows), b.rng.Intn(brickCols)
-		if !b.bricks[y][x] {
-			b.bricks[y][x] = true
-			b.left++
-		}
-	}
-	return "Almost! The wall self-repaired before the last brick fell."
+	b.lives = min(5, b.lives+1)
+	b.build()
+	return fmt.Sprintf("WALL CLEARED. Extra ball. Wall %d goes up.", b.wall)
 }
 
 func (b *breaker) Frame() []string {
@@ -132,5 +134,5 @@ func (b *breaker) Frame() []string {
 func (b *breaker) Share() int { return 1000 * b.broken / (b.broken + 60) }
 func (b *breaker) Over() bool { return b.over }
 func (b *breaker) Status() string {
-	return fmt.Sprintf("bricks left %d, broken %d, balls %d", b.left, b.broken, b.lives)
+	return fmt.Sprintf("wall %d, bricks left %d, broken %d, balls %d", b.wall, b.left, b.broken, b.lives)
 }

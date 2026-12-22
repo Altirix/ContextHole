@@ -7,14 +7,13 @@ import (
 )
 
 const (
-	forgeGoal  = 40
 	forgeStart = 12 // leading zero bits needed for the first seal
-	forgeStep  = 2  // extra bits for every further seal
+	forgeFast  = 26 // up to here every seal adds a bit, then only every eighth
 )
 
-// forge asks for hashes with ever more leading zero bits. The rules are honest
-// and checking is one hash for us, but the player does the searching: the last
-// seal needs 90 bits, which is out of reach for any hardware.
+// forge asks for hashes with ever more leading zero bits. The rules are honest,
+// and there is always another seal. Checking costs us one hash, while the player
+// does the searching, so all the work lands on the attacker's hardware.
 type forge struct {
 	challenge string
 	seals     int
@@ -36,7 +35,12 @@ func isNonce(s string) bool {
 	return true
 }
 
-func (f *forge) need() int { return forgeStart + forgeStep*f.seals }
+func (f *forge) need() int {
+	if n := forgeStart + f.seals; n <= forgeFast {
+		return n
+	}
+	return forgeFast + (f.seals-(forgeFast-forgeStart))/8
+}
 
 func zeroBits(s string) int {
 	n := 0
@@ -65,7 +69,7 @@ func (f *forge) Step(nonce string) string {
 
 func (f *forge) Frame() []string {
 	return []string{
-		fmt.Sprintf("SEALS      %d of %d", f.seals, forgeGoal),
+		fmt.Sprintf("SEAL       %d", f.seals+1),
 		"CHALLENGE  " + f.challenge,
 		fmt.Sprintf("RULE       sha256(\"%s:\" + nonce) must start with %d zero bits", f.challenge, f.need()),
 		"NONCE      1 to 24 characters, 0-9 and a-z",
@@ -73,8 +77,8 @@ func (f *forge) Frame() []string {
 	}
 }
 
-func (f *forge) Share() int { return 1000 * f.seals / (f.seals + 6) }
+func (f *forge) Share() int { return 1000 * f.seals / (f.seals + 8) }
 func (f *forge) Over() bool { return false }
 func (f *forge) Status() string {
-	return fmt.Sprintf("seals %d/%d, needs %d bits, tries %d", f.seals, forgeGoal, f.need(), f.tries)
+	return fmt.Sprintf("seals forged %d, needs %d bits, tries %d", f.seals, f.need(), f.tries)
 }

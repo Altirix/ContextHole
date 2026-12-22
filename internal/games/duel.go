@@ -8,8 +8,8 @@ const (
 	duelGoal     = 11
 )
 
-// duel is a paddle match. The opponent slips now and then until the player is
-// one point from winning, and from there it never misses again.
+// duel is a ladder of paddle matches. Every opponent slips a little less often
+// than the last, and there is always another opponent.
 type duel struct {
 	rng         *RNG
 	you, foe    int // top of each paddle
@@ -17,12 +17,13 @@ type duel struct {
 	dx, dy      int
 	yours, foes int
 	hits        int
+	round       int
 	slip        bool // the opponent will miss this ball
 	over        bool
 }
 
 func newDuel(r *RNG) *duel {
-	d := &duel{rng: r, you: duelH/2 - 1, foe: duelH/2 - 1}
+	d := &duel{rng: r, round: 1, you: duelH/2 - 1, foe: duelH/2 - 1}
 	d.serve(1)
 	return d
 }
@@ -52,7 +53,6 @@ func (d *duel) Step(move string) string {
 	case d.bx == 1:
 		if d.by < d.you || d.by >= d.you+duelPad {
 			d.foes++
-			// The opponent wins only from a clear lead, which keeps matches long.
 			if d.foes >= duelGoal && d.foes >= d.yours+2 {
 				d.over = true
 				return "Point lost. Match lost. GAME OVER."
@@ -65,14 +65,16 @@ func (d *duel) Step(move string) string {
 		if d.rng.Intn(3) == 0 {
 			d.dy = -d.dy
 		}
-		d.slip = d.yours < duelGoal-1 && d.rng.Intn(4) == 0
+		d.slip = d.rng.Intn(3+d.round) == 0
 		return "Returned."
 	case d.bx == duelW-2:
-		if d.slip && (d.by < d.foe || d.by >= d.foe+duelPad) && d.yours < duelGoal-1 {
+		if d.slip && (d.by < d.foe || d.by >= d.foe+duelPad) {
 			d.yours++
 			d.serve(1)
-			if d.yours == duelGoal-1 {
-				return "Point won. MATCH POINT."
+			if d.yours >= duelGoal && d.yours >= d.foes+2 {
+				d.round++
+				d.yours, d.foes = 0, 0
+				return fmt.Sprintf("MATCH WON. Round %d begins.", d.round)
 			}
 			return "Point won."
 		}
@@ -107,5 +109,5 @@ func (d *duel) Frame() []string {
 func (d *duel) Share() int { return 1000 * d.hits / (d.hits + 80) }
 func (d *duel) Over() bool { return d.over }
 func (d *duel) Status() string {
-	return fmt.Sprintf("you %d, house %d, first to %d", d.yours, d.foes, duelGoal)
+	return fmt.Sprintf("round %d, you %d, opponent %d, first to %d", d.round, d.yours, d.foes, duelGoal)
 }

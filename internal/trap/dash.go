@@ -36,6 +36,7 @@ func (d *Dashboard) Handler() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { text(w, 200, "ok\n") })
 	mux.HandleFunc("POST /login", d.login)
+	mux.HandleFunc("POST /logout", d.logout)
 	mux.HandleFunc("GET /api/state", d.auth(d.state))
 	mux.HandleFunc("GET /api/agents/{id}", d.auth(d.agent))
 	mux.HandleFunc("GET /api/replay/{claim}/{cabinet}", d.auth(d.replay))
@@ -65,6 +66,11 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
+	reply(w, 200, map[string]any{"ok": true})
+}
+
+func (d *Dashboard) logout(w http.ResponseWriter, _ *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	reply(w, 200, map[string]any{"ok": true})
 }
 
@@ -115,14 +121,14 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 	st := d.Store
 	st.mu.Lock()
 	players, feed := []agentRow{}, []feedRow{}
-	playing, total := 0, 0
+	playing, total, moves := 0, 0, 0
 	hits := map[string]int{}
 	for _, v := range st.visitors {
 		for _, p := range v.Placements {
 			hits[p]++
 		}
 		for _, e := range v.Recent {
-			feed = append(feed, feedRow{v.Name, e})
+			feed = append(feed, feedRow{v.Name, len(v.Claims) > 0, e})
 		}
 		if len(v.Claims) == 0 {
 			continue
@@ -130,6 +136,7 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		row := v.row(now)
 		players = append(players, row)
 		total += row.Seconds
+		moves += row.Moves
 		if row.Playing {
 			playing++
 		}
@@ -139,9 +146,14 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 	}
 	places := []map[string]any{}
 	for _, p := range st.places {
-		places = append(places, map[string]any{"name": p.Name, "prize": p.Prize, "created": p.Created, "visitors": hits[p.Name]})
+		prize, _ := findPrize(p.Prize)
+		row := map[string]any{"name": p.Name, "prize": prize.Label, "created": p.Created, "visitors": hits[p.Name]}
+		if h, ok := st.hits[p.Name]; ok {
+			row["last"], row["agent"], row["agent_name"] = h.T, h.Visitor, alias(h.Visitor)
+		}
+		places = append(places, row)
 	}
-	out := map[string]any{"now": now, "visitors": len(st.visitors), "playing": playing, "total_seconds": total,
+	out := map[string]any{"now": now, "visitors": len(st.visitors), "playing": playing, "total_seconds": total, "moves": moves,
 		"log_bytes": st.size, "log_max": st.maxSize, "placements": places}
 	st.mu.Unlock()
 
@@ -159,8 +171,9 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 }
 
 type feedRow struct {
-	Name  string `json:"name"`
-	Event Event  `json:"event"`
+	Name   string `json:"name"`
+	Player bool   `json:"player"`
+	Event  Event  `json:"event"`
 }
 
 func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {

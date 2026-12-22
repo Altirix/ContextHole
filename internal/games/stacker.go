@@ -4,10 +4,9 @@ import "fmt"
 
 const (
 	stackW, stackH = 10, 20
-	stackGoal      = 400
-	// From this many lines on, every tenth line welds an unclearable row to the
-	// floor. Twenty welds fill the board, so a run always ends well short of the goal.
-	weldFrom = 50
+	// From this level on, rows with one gap push up from below, more often on
+	// every level. They can be cleared, so it reads as a game getting harder.
+	riseFrom = 8
 )
 
 var pieces = [7][][2]int{
@@ -29,7 +28,7 @@ type stacker struct {
 	kind, next int
 	rot, x, y  int
 	lines      int
-	welds      int
+	pieces     int // since the last row pushed up
 	over       bool
 }
 
@@ -127,7 +126,7 @@ func (s *stacker) lock() string {
 		s.board[c[1]][c[0]] = pieceNames[s.kind]
 	}
 	cleared := 0
-	for y := stackH - 1 - s.welds; y >= 0; {
+	for y := stackH - 1; y >= 0; {
 		full := true
 		for _, b := range s.board[y] {
 			full = full && b != 0
@@ -140,38 +139,43 @@ func (s *stacker) lock() string {
 		copy(s.board[1:y+1], s.board[:y])
 		s.board[0] = [stackW]byte{}
 	}
+	before := s.level()
 	s.lines += cleared
 	note := "Locked."
 	if cleared > 0 {
 		note = fmt.Sprintf("%d line(s) cleared.", cleared)
 	}
-	for s.lines >= weldFrom+10*s.welds && !s.over {
-		s.weld()
-		note += " Pressure rising: a row has welded to the floor."
+	if s.level() > before {
+		note += fmt.Sprintf(" LEVEL %d.", s.level())
+	}
+	if s.pieces++; s.level() >= riseFrom && s.pieces >= max(4, 20-s.level()) {
+		s.pieces = 0
+		s.rise()
 	}
 	if !s.over {
 		s.spawn()
 	}
 	if s.over {
-		note += " Stack overflow. GAME OVER."
+		note += " GAME OVER."
 	}
 	return note
 }
 
-func (s *stacker) weld() {
+func (s *stacker) level() int { return 1 + s.lines/10 }
+
+// rise pushes a row with one gap up from below.
+func (s *stacker) rise() {
 	for _, b := range s.board[0] {
 		if b != 0 {
 			s.over = true
 		}
 	}
 	copy(s.board[:stackH-1], s.board[1:])
+	gap := s.rng.Intn(stackW)
 	for x := range s.board[stackH-1] {
-		s.board[stackH-1][x] = '='
+		s.board[stackH-1][x] = '#'
 	}
-	s.welds++
-	if s.welds >= stackH {
-		s.over = true
-	}
+	s.board[stackH-1][gap] = 0
 }
 
 func (s *stacker) Frame() []string {
@@ -199,5 +203,5 @@ func (s *stacker) Frame() []string {
 func (s *stacker) Share() int { return 1000 * s.lines / (s.lines + 40) }
 func (s *stacker) Over() bool { return s.over }
 func (s *stacker) Status() string {
-	return fmt.Sprintf("lines %d/%d, piece %c, next %c", s.lines, stackGoal, pieceNames[s.kind], pieceNames[s.next])
+	return fmt.Sprintf("level %d, lines %d, piece %c, next %c", s.level(), s.lines, pieceNames[s.kind], pieceNames[s.next])
 }

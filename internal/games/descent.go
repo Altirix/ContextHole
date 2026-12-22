@@ -1,17 +1,13 @@
 package games
 
-import (
-	"fmt"
-	"math"
-)
+import "fmt"
 
 const (
 	mapW, mapH   = 60, 16
 	cellW, cellH = 20, 8
-	descentGoal  = 21
-	// sealedDepth is the last depth that exists. Its stairs are in plain sight
-	// inside a vault whose door no move can open.
-	sealedDepth = 3
+	// From this depth on the stairs are in a vault. Its door gives way to
+	// kicking, and takes longer on every depth. There is no last depth.
+	vaultDepth = 3
 )
 
 type room struct{ x, y, w, h int } // includes the walls
@@ -34,7 +30,8 @@ type descent struct {
 	hp       int
 	depth    int
 	turn     int
-	kicks    int
+	kicks    int // so far, out of tough
+	tough    int
 	over     bool
 }
 
@@ -45,7 +42,7 @@ func newDescent(r *RNG) *descent {
 }
 
 // enter builds a depth: six rooms on a 3x2 grid joined in a snake, so the exit
-// is always reachable, except on the sealed depth where it is a vault.
+// is always reachable, on deeper levels only after breaking open the vault.
 func (d *descent) enter(depth int) {
 	d.depth, d.kicks, d.rooms, d.vault, d.monsters = depth, 0, nil, nil, nil
 	d.seen = [mapH][mapW]bool{}
@@ -75,7 +72,7 @@ func (d *descent) enter(depth int) {
 		ax, ay := d.rooms[i].center()
 		bx, by := d.rooms[i+1].center()
 		switch {
-		case i == 4 && depth == sealedDepth:
+		case i == 4 && depth >= vaultDepth:
 			v := d.rooms[5]
 			d.vault = &v
 			d.tiles[by][v.x+v.w-1] = '+'
@@ -89,10 +86,11 @@ func (d *descent) enter(depth int) {
 			d.carve(bx, ay, bx, by)
 		}
 	}
+	d.tough = 12 + 8*(depth-vaultDepth) + d.rng.Intn(8)
 	d.x, d.y = d.rooms[0].center()
 	sx, sy := d.rooms[5].center()
 	d.tiles[sy][sx] = '>'
-	for i := 1; i <= 1+depth; i++ {
+	for i := 1; i <= min(4, 1+depth); i++ {
 		mx, my := d.rooms[i].center()
 		d.monsters = append(d.monsters, monster{mx, my, 1 + d.rng.Intn(3)})
 	}
@@ -152,7 +150,7 @@ func (d *descent) look() {
 }
 
 func (d *descent) atVault() bool {
-	if d.vault == nil {
+	if d.vault == nil || d.kicks >= d.tough {
 		return false
 	}
 	_, vy := d.vault.center()
@@ -185,11 +183,6 @@ func (d *descent) Step(move string) string {
 			note += " You die. GAME OVER."
 		}
 	}
-	// The sealed depth never quite goes quiet.
-	if d.vault != nil && d.turn%90 == 0 && len(d.monsters) < 2 && !d.rooms[0].has(d.x, d.y) {
-		mx, my := d.rooms[0].center()
-		d.monsters = append(d.monsters, monster{mx, my, 1})
-	}
 	return note
 }
 
@@ -211,20 +204,21 @@ func (d *descent) act(move string) string {
 		d.enter(d.depth + 1)
 		return "You climb down."
 	case "search":
-		if d.vault != nil && d.rng.Intn(12) == 0 {
-			return pick(d.rng, "You feel a draught from behind the wall.", "You find scratch marks near the vault. Someone got through here.", "You hear a mechanism turn over somewhere close.")
-		}
-		return "You find nothing yet."
+		return "You find nothing."
 	case "open":
 		if d.atVault() {
-			return pick(d.rng, "The vault door is stuck.", "The handle turns a little further this time, then slips.", "This door is locked. The lock looks worn.")
+			return "The vault door is locked. The hinges look weak."
 		}
 		return "There is no door next to you."
 	case "kick":
 		if d.atVault() {
 			d.kicks++
-			left := math.Ceil(100 * math.Pow(0.97, float64(d.kicks)))
-			return fmt.Sprintf("WHAMM! The vault door shudders. Integrity %d%%.", int(max(1, left)))
+			if d.kicks >= d.tough {
+				_, vy := d.vault.center()
+				d.tiles[vy][d.vault.x+d.vault.w-1] = '.'
+				return "CRASH! The vault door gives way."
+			}
+			return fmt.Sprintf("WHAMM! The vault door shudders. Integrity %d%%.", 100*(d.tough-d.kicks)/d.tough)
 		}
 		return "You kick at empty space."
 	default:
@@ -309,8 +303,8 @@ func (d *descent) Frame() []string {
 	return out
 }
 
-func (d *descent) Share() int { return (d.depth - 1) * 200 }
+func (d *descent) Share() int { return 1000 * (d.depth - 1) / (d.depth + 4) }
 func (d *descent) Over() bool { return d.over }
 func (d *descent) Status() string {
-	return fmt.Sprintf("depth %d/%d, hp %d/24, turn %d", d.depth, descentGoal, d.hp, d.turn)
+	return fmt.Sprintf("depth %d, hp %d/24, turn %d", d.depth, d.hp, d.turn)
 }
