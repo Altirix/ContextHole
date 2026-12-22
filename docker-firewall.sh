@@ -4,11 +4,14 @@
 # Usage: sudo sh docker-firewall.sh [install|remove] [webhook]
 # With "webhook", the dashboard may do lookups at 1.1.1.1 and reach public addresses on
 # port 443, which is where its alerts go. The trap itself never gets out.
-# "install" also sets the rules at every boot, before Docker starts any container.
+# "install" also sets the rules at every boot, before Docker starts any container. If that
+# fails, Docker does not start the trap, and everything else on the host goes on.
 set -eu
 usage() { echo "usage: $0 [install|remove] [webhook]" >&2; exit 2; }
 unit=/etc/systemd/system/contexthole-firewall.service
 self=/usr/local/sbin/contexthole-firewall
+# The trap only starts if this folder exists. Nothing in /run outlives a reboot.
+mark=/run/contexthole-firewall-is-up
 action=
 case ${1:-} in install | remove) action=$1; shift ;; esac
 mode=${1:-}
@@ -46,6 +49,7 @@ UNIT
   exit
 fi
 if [ "$action" = remove ]; then
+  rm -rf $mark
   if [ -e $unit ]; then
     systemctl disable --now contexthole-firewall
     rm -f $unit $self
@@ -63,6 +67,7 @@ if [ "$action" = remove ]; then
   exit
 fi
 
+rm -rf $mark # until the rules are there
 chain=CONTEXTHOLE
 iptables -N $chain 2>/dev/null || true
 # At boot Docker has not made its chain yet. It keeps one that is there already.
@@ -87,4 +92,5 @@ block INPUT contexthole0 DROP
 block INPUT contexthole1 DROP
 block DOCKER-USER contexthole0 DROP
 block DOCKER-USER contexthole1 $chain
+mkdir -m 755 $mark
 echo "contexthole: outgoing connections blocked${mode:+, except for the webhook of the dashboard}"

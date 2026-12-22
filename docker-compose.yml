@@ -20,6 +20,14 @@ services:
       CH_TRUSTED_PROXIES: ${CH_TRUSTED_PROXIES:-}
     volumes:
       - data:/data
+      # docker-firewall.sh makes this folder when its rules are in place, and it is gone after
+      # a reboot. Without it Docker refuses to start the trap.
+      - type: bind
+        source: /run/contexthole-firewall-is-up
+        target: /firewall
+        read_only: true
+        bind:
+          create_host_path: false
     networks: [trap]
     # It never looks up a name. An address that nobody has keeps Docker from asking the
     # resolver of the host for it, which would be a way out past the firewall.

@@ -345,15 +345,17 @@ var webShells = regexp.MustCompile(`(?i)/(shell|cmd|c99|r57|wso|alfa|webshell|ba
 
 // webShell answers a request to a web shell. Each request is a new session.
 func (s *Server) webShell(w http.ResponseWriter, r *http.Request, e Event) {
-	r.ParseForm() // the body was read already, so this is the query
-	if form, err := url.ParseQuery(e.Body); err == nil {
-		for k, v := range form {
-			r.Form[k] = append(r.Form[k], v...)
+	form := url.Values{}
+	for _, text := range []string{r.URL.RawQuery, e.Body} {
+		// A ";" often comes unescaped, and Go would drop the command that has it.
+		more, _ := url.ParseQuery(strings.ReplaceAll(text, ";", "%3B"))
+		for k, v := range more {
+			form[k] = append(form[k], v...)
 		}
 	}
 	line := ""
 	for _, k := range []string{"cmd", "c", "command", "exec", "x", "0"} {
-		if line = r.Form.Get(k); line != "" {
+		if line = form.Get(k); line != "" {
 			break
 		}
 	}

@@ -1,0 +1,11 @@
+# For trying it out on your own PC, where only you reach it. It needs no firewall.
+# docker compose -f docker-compose.yml -f docker-compose.trial.yml up -d --build
+services:
+  contexthole:
+    ports: !override
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - type: bind
+        source: ./docs # anything that exists
+        target: /firewall
+        read_only: true

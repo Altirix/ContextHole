@@ -264,6 +264,9 @@ func TestOneAddressCannotCloseTheTrap(t *testing.T) {
 
 func TestWebShellAndMCP(t *testing.T) {
 	r := newRig(t, 1<<22)
+	if _, _, body := r.do("GET", "/uploads/shell.php?cmd=cd+/etc;pwd", "", "192.0.2.1"); !strings.Contains(body, "/etc") {
+		t.Error("a line with a bare semicolon is lost: " + body)
+	}
 	if _, _, body := r.do("GET", "/uploads/shell.php?cmd=id", "", "192.0.2.1"); !strings.Contains(body, "uid=33(www-data)") {
 		t.Error(body)
 	}

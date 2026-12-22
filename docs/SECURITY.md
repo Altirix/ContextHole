@@ -39,6 +39,7 @@ time, and only up to 512 characters. One line may keep the filters busy for half
 | Medium | With nftables on NixOS, the rules also dropped packets of the kernel, which IPv6 needs | They apply to the two users only |
 | Low | On NixOS the trap could ask the host's name service for lookups | It cannot use local sockets. The Docker trap has no working resolver |
 | Low | On NixOS, setting the firewall again left a short gap, and the services started without it | There is no gap, and they need it to start |
+| Low | Docker started the trap even if its firewall script had failed at boot | Docker refuses to start it, and other containers go on |
 | Low | A scenario file could name some outside hosts, such as `get.example.sh` or a plain number | Refused |
 | Low | A scenario with a first impression filled in values on the usual pages too | Only in its own text |
 | Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it, and `docker-firewall.sh install` blocks it for Docker, also after a reboot. Until that has run, the Compose file only turns masquerading off, which cuts off the internet but not the Docker host itself |
@@ -50,7 +51,6 @@ time, and only up to 512 characters. One line may keep the filters busy for half
 
 - **Whoever takes over the trap owns its log.** They could add made-up visitors, delete real ones, keep the sign of life going or fill the disk. They would not reach the dashboard's token or the webhook. `contexthole serve` still runs both in one process and is only for trying it out. The host should hold nothing else of value.
 - **Alerts that wait for the webhook are lost if the dashboard restarts.** They are still in the journal and on the dashboard.
-- **Docker starts the trap even if the firewall script failed at boot.** Making Docker wait for it would stop every other container too. Check with `systemctl status contexthole-firewall`. NixOS does not start the trap without its firewall.
 - **IPv6 visitors on Docker** arrive with the address of the Docker network, so they count as one visitor. NixOS sees the real address.
 - **The dashboard cannot report its own failure.** systemd and Docker start it again, but if it stays down no alert is sent.
 - **Many addresses together** can still fill the log. Raise `CH_MAX_LOG_MB` or move the log away when the alert comes.

@@ -121,7 +121,7 @@ docker compose up -d --build
 ```
 
 `install` adds a systemd service that sets the rules at every boot before Docker starts, so
-the trap never runs without them. `sudo sh docker-firewall.sh remove` takes it all back.
+the trap never runs without them. If that fails, Docker refuses to start the trap (`contexthole-firewall-is-up` is missing). `sudo sh docker-firewall.sh remove` takes it all back.
 Without the firewall the trap has no internet, but it can still reach services on the
 Docker host itself. It needs a Linux host with systemd and iptables. If you reload another
 firewall that clears iptables, run `sudo systemctl restart contexthole-firewall`.

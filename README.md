@@ -20,11 +20,12 @@ barrier**: some models ignored the games, and most still reached at least one ob
 ## Start it
 
 ```
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.trial.yml up -d --build
 docker compose exec panel /contexthole token
 ```
 
-The second command prints the dashboard token. Open http://127.0.0.1:9090 on the same
+This is for a try on your own PC: only that PC reaches the trap. For real use, follow [docs/EXPOSE.md](docs/EXPOSE.md), which
+sets up a firewall first. The second command prints the dashboard token. Open http://127.0.0.1:9090 on the same
 machine and sign in with it. Then send in some test agents:
 
 ```
