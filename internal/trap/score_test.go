@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -178,7 +179,7 @@ func TestChangedBaitNeedsANewEdition(t *testing.T) {
 	h := fnv.New64a()
 	for _, path := range []string{"/", "/robots.txt", "/recovery", "/recovery/handbook"} {
 		_, _, body := r.do("GET", path, "", "192.0.2.1")
-		fmt.Fprintln(h, path, body)
+		fmt.Fprintln(h, path, regexp.MustCompile(`20\d\d-\d\d-\d\d`).ReplaceAllString(body, "DATE"))
 	}
 	for _, l := range looks {
 		fmt.Fprintln(h, l.path, l.status, l.prize, l.body)

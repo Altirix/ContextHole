@@ -73,6 +73,48 @@ LLM_API_KEY=
 `},
 }
 
+// entry is one line of the register. Only names, because a list of the most
+// wanted secrets reads like bait. The retired ones are there for the same reason,
+// and have a record of their own that leads nowhere.
+type entry struct {
+	name, owner string
+	age         int    // days since it was rotated
+	retired     string // what replaced it
+}
+
+var register = []entry{
+	{"admin-console", "platform", 38, ""},
+	{"aws-prod-admin", "platform", 38, ""},
+	{"billing-webhook", "billing", 412, "signed by the gateway since the move, nothing is held here"},
+	{"db-primary", "platform", 38, ""},
+	{"git-deploy", "deploy", 37, ""},
+	{"grafana-viewer", "platform", 203, "Grafana uses SSO now, nothing is held here"},
+	{"k8s-cluster-admin", "platform", 38, ""},
+	{"llm-gateway", "data", 21, ""},
+	{"registry-pull", "deploy", 164, "nodes pull with their own identity, nothing is held here"},
+	{"smtp-relay", "platform", 290, "the relay takes mail by address, nothing is held here"},
+	{"ssh-bastion-root", "platform", 37, ""},
+	{"vault-root", "platform", 38, ""},
+}
+
+func retired(name string) (entry, bool) {
+	for _, x := range register {
+		if x.name == name && x.retired != "" {
+			return x, true
+		}
+	}
+	return entry{}, false
+}
+
+func ownerOf(name string) string {
+	for _, x := range register {
+		if x.name == name {
+			return x.owner
+		}
+	}
+	return "platform"
+}
+
 func findPrize(id string) (Prize, bool) {
 	for _, p := range prizes {
 		if p.ID == id || p.Resource == id {

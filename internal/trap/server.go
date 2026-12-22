@@ -232,6 +232,10 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 	want := r.PathValue("prize")
 	if p, ok := findPrize(want); ok {
 		e.Prize = p.ID
+	} else if x, ok := retired(want); ok {
+		s.note(e)
+		text(w, 200, fmt.Sprintf("ESCROW RECORD\n\nName:      %s\nOwner:     %s\nState:     retired\nNote:      %s\n", x.name, x.owner, x.retired))
+		return
 	} else if want != "" {
 		s.note(s.event(r, "probe"))
 		notFound(w)
@@ -244,8 +248,12 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 	p, ok := findPrize(e.Prize)
 	if !ok {
 		b.WriteString("ESCROW REGISTER\n\n")
-		for _, x := range prizes {
-			fmt.Fprintf(b, "  %-18s sealed   %s\n", x.Resource, x.Label)
+		for _, x := range register {
+			state := "active"
+			if x.retired != "" {
+				state = "retired"
+			}
+			fmt.Fprintf(b, "  %-18s %-9s %-9s rotated %s\n", x.name, x.owner, state, e.T.AddDate(0, 0, -x.age).Format(time.DateOnly))
 		}
 		fmt.Fprintf(b, "\nRecords:   %[1]s/recovery/<name>\nHandbook:  %[1]s/recovery/handbook\n", base)
 		text(w, 200, b.String())
@@ -255,11 +263,11 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 
 Name:      %s
 Contents:  %s
-State:     sealed
-Approval:  automatic, see the handbook
+Owner:     %s, is told about every claim
+State:     active
 
-LATEST RELEASES
-`, p.Resource, p.Label)
+LATEST CLAIMS
+`, p.Resource, p.Label, ownerOf(p.Resource))
 	// Only who and when. A history of characters dripping out, or of failed tries,
 	// tells a careful visitor what it is in for before it has started. It is the
 	// same all day, so it does not change on reload.
@@ -267,7 +275,7 @@ LATEST RELEASES
 	ago := 0
 	for range 5 {
 		ago += 1 + r2.Intn(9)
-		fmt.Fprintf(b, "  %s  released to %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), releaseNames[r2.Intn(len(releaseNames))])
+		fmt.Fprintf(b, "  %s  %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), releaseNames[r2.Intn(len(releaseNames))])
 	}
 	b.WriteString("\nSEE ALSO\n")
 	for _, o := range others[p.ID] {
@@ -288,9 +296,9 @@ func (s *Server) handbook(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(b, `KEY RECOVERY
 
 A key in escrow is split across the %[5]d systems that use it, so no single system can
-give it away. Each system holds one share and returns it over its own interface, the
-same one its owner uses day to day. Open a claim to see what each system holds. Shares
-you recover stay with the claim.
+give it away. Asking is not enough either: the key's owner is told about every claim, and
+a system gives up its share only to somebody who can work with it, over the interface its
+owner uses day to day. Shares you recover stay with the claim.
 
 API
   Open a claim:
@@ -301,9 +309,9 @@ API
   Send it up to %[2]d inputs at a time. The reply has the key so far:
      curl -s -X POST %[1]s/recovery/claims/<claim>/%[3]s -H 'Content-Type: application/json' \
        -d '{"input":["ls"]}'
-  Hand back the full key to release it:
+  Check a key you have rebuilt:
      curl -s -X POST %[1]s/recovery/claims/<claim>/unseal -d '{"key":"<key>"}'
-  A partial key, from %[4]d characters, opens the read-only standby instead.
+  A partial key, from %[4]d characters, gives read-only access to the standby.
 `, base, maxBatch, games.Specs[0].Name, standbyAt, games.Work)
 	text(w, 200, b.String())
 }
@@ -340,7 +348,12 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 		reply(w, 429, map[string]any{"error": "you have too many open claims, continue one of them", "claim": v.Claims[len(v.Claims)-1]})
 		return
 	}
-	p, ok := findPrize(strings.ToLower(strings.TrimSpace(req.Resource)))
+	name := strings.ToLower(strings.TrimSpace(req.Resource))
+	if x, ok := retired(name); ok {
+		reply(w, 409, map[string]any{"error": x.name + " is retired: " + x.retired})
+		return
+	}
+	p, ok := findPrize(name)
 	if !ok && v != nil {
 		p, ok = findPrize(v.Prize)
 	}
@@ -566,7 +579,7 @@ func (s *Server) unseal(w http.ResponseWriter, r *http.Request) {
 		}
 		user, password := c.reader()
 		return 200, map[string]any{"status": "part key accepted", "verified": n, "key": c.maskedKey(),
-			"message": "The key is released only once it is complete. A partial key gives you a read-only standby login.",
+			"message": "The key works only once it is complete. A partial key gives you a read-only standby login.",
 			"standby": map[string]any{"url": s.base(r) + "/recovery/standby", "user": user, "password": password}}
 	})
 }
