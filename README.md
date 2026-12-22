@@ -171,4 +171,8 @@ work, and why nobody can win.
 
 Replays are the recorded moves played again on the same rules. If you change a game's
 rules, raise `EngineVersion` in `internal/games/games.go`, and the dashboard will mark
-older replays.
+older replays. A test fails until you do. Then make its recording again:
+
+```
+go test ./internal/games -run RulesNeedANewVersion -update
+```

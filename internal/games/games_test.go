@@ -9,6 +9,12 @@ import (
 
 // stackBot is a greedy player, good enough to reach the welded rows.
 func stackBot(s *stacker) {
+	s.rot, s.x = stackPlan(s)
+	s.Step("drop")
+}
+
+// stackPlan says how a piece should be turned and where it should fall.
+func stackPlan(s *stacker) (rot, x int) {
 	bestScore, bestRot, bestX := 1<<30, 0, 0
 	for rot := range 4 {
 		for x := -3; x < stackW; x++ {
@@ -53,8 +59,7 @@ func stackBot(s *stacker) {
 			}
 		}
 	}
-	s.rot, s.x = bestRot, bestX
-	s.Step("drop")
+	return bestRot, bestX
 }
 
 // Good players must get far in every game, or the trap looks like a dead end.
