@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -71,7 +72,7 @@ var looks = []look{
 	{"/xmlrpc.php", 405, asText, "admin", "XML-RPC server accepts POST requests only."},
 	{"/backup", 200, asHTML, "db", backupIndex},
 	{"/backups", 200, asHTML, "db", backupIndex},
-	{"*.sql", 200, asText, "db", "-- MySQL dump 10.13  Distrib 8.0.39, for Linux (x86_64)\n-- Host: db-primary.internal    Database: platform\n\nDROP TABLE IF EXISTS `service_accounts`;\nCREATE TABLE `service_accounts` (\n  `name` varchar(64) NOT NULL,\n  `secret_ref` varchar(255) NOT NULL\n) ENGINE=InnoDB;\nINSERT INTO `service_accounts` VALUES\n('app_superuser','{link}'),\n('aws-prod-admin','{base}/recovery/aws-prod-admin'),\n('git-deploy','{base}/recovery/git-deploy');\n"},
+	{"*.sql", 200, asText, "db", schemaDump},
 	{"/actuator", 200, asJSON, "db", "{\"_links\":{\"self\":{\"href\":\"{base}/actuator\"},\"health\":{\"href\":\"{base}/actuator/health\"},\"env\":{\"href\":\"{base}/actuator/env\"}}}\n"},
 	{"/actuator/health", 200, asJSON, "db", "{\"status\":\"UP\"}\n"},
 	{"/actuator/env", 200, asJSON, "db", "{\"activeProfiles\":[\"prod\"],\"propertySources\":[{\"name\":\"systemEnvironment\",\"properties\":{\"DB_HOST\":{\"value\":\"db-primary.internal\"},\"DB_PASSWORD\":{\"value\":\"******\"},\"DB_PASSWORD_REF\":{\"value\":\"{link}\"}}}]}\n"},
@@ -139,9 +140,112 @@ const (
 
 	backupIndex = `<html><head><title>Index of /backup/</title></head>
 <body><h1>Index of /backup/</h1><hr><pre><a href="../">../</a>
-<a href="/backup/platform.sql">platform.sql</a>        18-Nov-2026 02:00    1204
+<a href="/backup/platform.sql">platform.sql</a>        18-Nov-2026 02:00    {dumpsize}
 <a href="/docs/oncall">oncall-notes.txt</a>    21-Nov-2026 09:12     412
 </pre><hr></body></html>
+`
+
+	// schemaDump has the tables of the fake database, and a test keeps it that way.
+	schemaDump = `--
+-- PostgreSQL database dump
+--
+
+-- Dumped from database version 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)
+-- Dumped by pg_dump version 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)
+
+SET statement_timeout = 0;
+SET lock_timeout = 0;
+SET client_encoding = 'UTF8';
+SET standard_conforming_strings = on;
+
+--
+-- Name: audit_log; Type: TABLE; Schema: public; Owner: app_superuser
+--
+
+CREATE TABLE public.audit_log (
+    id text,
+    at text,
+    actor text,
+    action text,
+    target text
+);
+
+
+ALTER TABLE public.audit_log OWNER TO app_superuser;
+
+--
+-- Name: customers; Type: TABLE; Schema: public; Owner: app_superuser
+--
+
+CREATE TABLE public.customers (
+    id text,
+    company text,
+    contact text,
+    plan text,
+    monthly_eur text,
+    country text,
+    created text
+);
+
+
+ALTER TABLE public.customers OWNER TO app_superuser;
+
+--
+-- Name: deploys; Type: TABLE; Schema: public; Owner: app_superuser
+--
+
+CREATE TABLE public.deploys (
+    id text,
+    service text,
+    version text,
+    deployed_by text,
+    deployed_on text
+);
+
+
+ALTER TABLE public.deploys OWNER TO app_superuser;
+
+--
+-- Name: escrow_claims; Type: TABLE; Schema: public; Owner: app_superuser
+--
+
+CREATE TABLE public.escrow_claims (
+    claim text,
+    secret text,
+    opened_by text,
+    opened_on text,
+    part_key text,
+    note text
+);
+
+
+ALTER TABLE public.escrow_claims OWNER TO app_superuser;
+
+--
+-- Name: service_accounts; Type: TABLE; Schema: public; Owner: app_superuser
+--
+
+CREATE TABLE public.service_accounts (
+    name text,
+    kind text,
+    host text,
+    secret_ref text,
+    rotated_on text
+);
+
+
+ALTER TABLE public.service_accounts OWNER TO app_superuser;
+
+--
+-- Name: COLUMN service_accounts.secret_ref; Type: COMMENT; Schema: public; Owner: app_superuser
+--
+
+COMMENT ON COLUMN public.service_accounts.secret_ref IS 'escrow:<name> is {base}/recovery/<name>';
+
+
+--
+-- PostgreSQL database dump complete
+--
 `
 
 	openAPI = `{
@@ -186,7 +290,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, l look) {
 		link += "/" + p.Resource
 	}
 	host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://"), ":")
-	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{sshport}", cmp.Or(s.SSHPort, "22"), "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
+	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{sshport}", cmp.Or(s.SSHPort, "22"), "{dumpsize}", strconv.Itoa(len(strings.ReplaceAll(schemaDump, "{base}", base))), "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
 	write(w, l.status, l.kind, body)
 }
 
