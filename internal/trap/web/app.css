@@ -2,8 +2,11 @@
    Two materials: equipment (the rail, the hole and the replay screen, always dark) and paper (what you read, light or dark). The slate accent
    marks what can be acted on and where you are. Green, amber and red mark state only, always
    with a mark and a word. The terminal look is one monospaced family, the prompt before a
-   title and block meters. */
-@font-face{font-family:"JetBrains Mono";font-weight:400 700;font-display:block;src:url(fonts/jetbrains-mono.woff2) format("woff2")}
+   title and block meters. The replay terminal has a pixel font of its own, which is sharpest at
+   multiples of 11px and has no bold. */
+@font-face{font-family:Pragmasevka;font-weight:400;font-display:block;src:url(fonts/pragmasevka-regular.woff2) format("woff2")}
+@font-face{font-family:Pragmasevka;font-weight:700;font-display:block;src:url(fonts/pragmasevka-bold.woff2) format("woff2")}
+@font-face{font-family:"Departure Mono";font-weight:400;font-display:block;src:url(fonts/departure-mono.woff2) format("woff2")}
 :root{color-scheme:light dark;
 --bg:light-dark(#f4f4f2,#131411);--surface:light-dark(#fff,#1f211c);--border:light-dark(#dfdfda,#30322b);--rule:light-dark(#ecece8,#2a2c26);
 --text:light-dark(#171814,#ecede7);--muted:light-dark(#5c5e56,#a3a599);--control:light-dark(#c4c5bd,#44473d);--hover:light-dark(#f8f8f6,#24261f);
@@ -16,7 +19,7 @@
 --r:4px}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/20px "JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/20px Pragmasevka,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-ligatures:none}
 p,h1,h2,h3,ul,dl,dd{margin:0;padding:0}ul{list-style:none}h2,h3{font-size:inherit}
 a{color:var(--accent);text-decoration:underline 1px color-mix(in srgb,var(--accent) 45%,transparent);text-underline-offset:3px}
 a:hover{color:var(--accent-hover);text-decoration-color:currentColor}
@@ -127,7 +130,8 @@ input[type=search]{flex:0 1 340px;margin-left:auto;min-width:0}
 .window{overflow:hidden}
 .window-bar{display:flex;flex-wrap:wrap;gap:0 16px;justify-content:space-between;padding:10px 20px;border-bottom:1px solid var(--equip-line);color:var(--muted);font-size:13px}
 .window-title{color:var(--on-equip);font-weight:600}
-.screen{line-height:1.25;padding:20px;overflow-x:auto;min-height:404px;margin:0}
+.screen,#note{font:16.5px/21px "Departure Mono",Pragmasevka,ui-monospace,Consolas,monospace}
+.screen{padding:20px;overflow-x:auto;min-height:404px;margin:0}
 .note{padding:10px 20px 12px;border-top:1px solid var(--equip-line);font-size:13px;color:var(--accent);overflow-wrap:anywhere}
 #player input[type=range]{width:100%;accent-color:var(--accent);margin:14px 0}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -147,7 +151,7 @@ main{padding:20px 16px 32px;gap:28px}h1{font-size:23px}
 .hole{grid-template-columns:auto minmax(0,1fr);padding:16px 12px 0;gap:0 8px}.shaft .who{display:none}
 .stats{grid-column:1/-1;margin:0 -12px;border:0;border-top:1px solid var(--equip-line);display:grid;grid-template-columns:1fr 1fr}
 .stats div{padding:12px}.stats div:nth-child(odd){border-right:1px solid var(--equip-line)}.stats div:nth-child(3){border-bottom:0}.stats dd{font-size:16px}
-.window-bar,.screen,.note{padding-left:12px;padding-right:12px}.screen{font-size:10.5px;min-height:300px}
+.window-bar,.screen,.note{padding-left:12px;padding-right:12px}.screen{font-size:11px;line-height:14px;min-height:300px}
 .controls .btn{flex:1 1 40%}.controls label{margin:0}
 thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--rule)}tbody tr:last-child{border-bottom:0}

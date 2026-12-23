@@ -5,7 +5,11 @@ the reasons, the other ports and the NixOS way.
 
 ## 1. Rent it
 
-- 2 GB of memory and 20 GB of disk are enough.
+- 2 GB of memory, 20 GB of disk and 2 CPU cores are enough. One core works too, but then a busy trap slows the dashboard and your own SSH.
+  - The trap and the dashboard may use 512 MB and one core each. The build runs on the server and takes about 300 MB on one core.
+  - The event log stops at 1 GB (`CH_MAX_LOG_MB`), and Docker keeps at most 30 MB of what each container prints.
+  - With NixOS the same size does if you build the system elsewhere and only send it over. To build it on the server, take about 4 GB of memory and 40 GB of disk. That is an estimate, nobody measured it.
+- Take a public IPv4 address of its own. The trap needs the real ports, so an address shared with other customers (NAT) does not work. With Docker, all IPv6 visitors count as one.
 - Check that the provider allows honeypots. Abuse mail about your address is normal.
 - Use an account, SSH key and name that nothing else of yours uses. Never add the server to a VPN or tunnel, and keep no GitHub login on it.
 - In the provider's firewall, allow incoming TCP on 22, 23, 80, 443, 5432, 8080 and 52022, and nothing else. This firewall is also your off switch.
