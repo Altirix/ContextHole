@@ -420,7 +420,7 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 				"status": cab.Status(), "start": t.start, "end": t.end, "key": c.maskedKey()})
 		}
 	}
-	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at)})
+	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at), "pace": v.paceRow()})
 }
 
 type frame struct {

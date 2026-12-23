@@ -274,7 +274,7 @@ const pages = {
 
   agent: {
     title: "Agent",
-    build: () => [region("head"), el("div", {className: "cols"}, el("div", {className: "stack"}, el("div", {}, region("replays"), playerBox()), region("events")), region("facts"))],
+    build: () => [region("head"), el("div", {className: "cols"}, el("div", {className: "stack"}, el("div", {}, region("replays"), playerBox()), region("pace"), region("events")), region("facts"))],
     async update() {
       const id = route.id;
       let d;
@@ -306,6 +306,8 @@ const pages = {
           if (`${r.claim}/${r.cabinet}` === current) c.setAttribute("aria-current", "true");
           return c;
         }))));
+      fill($("pace"), [id, d.pace], () => paceSection(id, d.pace));
+      markPace();
       if (steps.id !== id) steps = {id, page: 0, key: "", rows: []};
       const key = `${steps.page} ${d.steps}`;
       if (steps.key !== key && d.steps) {
@@ -331,6 +333,38 @@ function visitCard(id, n, current) {
   c.dataset.key = "replay visit";
   if (current) c.setAttribute("aria-current", "true");
   return c;
+}
+// How fast the visitor went, along the same visit that the replay shows. A bar opens the replay where it begins.
+const secs = s => s < 0.1 ? "under 0.1 s" : s < 10 ? `about ${s.toFixed(1)} s` : `about ${span(Math.round(s))}`;
+function paceSection(id, p) {
+  const rate = n => n * 60 / p.width, top = Math.max(1, ...p.bars.map(b => rate(b.n))), whole = Math.max(p.seconds, 1);
+  const bars = p.bars.map((b, i) => {
+    const bar = el("i");
+    bar.style.height = `${100 * rate(b.n) / top}%`;
+    if (!b.n) return el("span", {title: `${span(i * p.width)}: no actions`}, bar);
+    const text = `${span(i * p.width)} into the visit: ${plural(b.n, "action")} in ${span(p.width)}`;
+    const a = el("a", {href: `#/agents/${id}/visit/${b.step}`, title: text, "aria-label": text}, bar);
+    a.dataset.step = b.step;
+    a.dataset.key = `pace ${i}`;
+    return a;
+  });
+  return section("Pace", el("span", {className: "hint", textContent: "Pick a bar to see it above"}),
+    el("div", {className: "card pace"},
+      facts([
+        ["Average", p.per_minute ? `${p.per_minute.toFixed(p.per_minute < 10 ? 1 : 0)} actions a minute` : `${plural(p.actions, "action")} in ${span(p.seconds)}, too short for an average`],
+        ["Busiest minute", plural(p.busiest, "action")],
+        ["Typical gap", p.actions > 1 ? secs(p.gap) : "–"],
+        ["Pauses to think", p.pauses ? `${p.pauses.toLocaleString()}, typically ${secs(p.pause)}` : "None of 2 s or more"]]),
+      el("p", {className: "sub", textContent: `Actions a minute, up to ${Math.round(top).toLocaleString()}`}),
+      el("div", {className: "pace-bars"}, ...bars),
+      el("p", {className: "sub pace-ends"}, el("span", {textContent: "Start"}), el("span", {textContent: span(whole)})),
+      el("p", {className: "hint", textContent: "One request is one action. Breaks over 10 minutes are left out. The trap holds some answers for a few seconds, and that is part of the gaps. Pace is a clue about who this is, and changes nothing that the trap does."})));
+}
+// The bar that the replay of the whole visit is in.
+function markPace() {
+  const bars = [...document.querySelectorAll(".pace-bars a")], at = rp?.url.startsWith("api/visit/") ? rp.pos : -1;
+  const now = bars.findLast(a => Number(a.dataset.step) <= at);
+  for (const a of bars) a === now ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current");
 }
 function stepTable(id, total) {
   const turn = by => { steps.page += by; render().catch(() => {}); };
@@ -438,6 +472,7 @@ async function draw(p) {
   $("scrub").value = p.pos;
   $("position").textContent = `${step ? `Step ${(f.n + 1).toLocaleString()} of ${p.total.toLocaleString()}` : `Move ${f.n.toLocaleString()} of ${(p.total - 1).toLocaleString()}`} · ${f.status} · ${clock(f.t)}`;
   $("toggle").textContent = p.playing ? "Pause" : "Play";
+  markPace();
 }
 // At the last move the player keeps waiting, and goes on when the agent does.
 async function run() {
