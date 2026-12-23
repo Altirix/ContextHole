@@ -204,7 +204,7 @@ func startTrap(l *listeners) error {
 		return errors.New("CH_KEEP_DAYS must be a whole number of days, or 0 to keep everything")
 	}
 	// A mistake in one file leaves out that scenario, and never stops the trap.
-	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS")); err != nil {
+	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS"), list("CH_SCENARIOS_ON", "")...); err != nil {
 		slog.Error("some scenarios are left out", "err", err)
 	}
 
@@ -301,7 +301,7 @@ func scenarios(args []string) error {
 	if len(args) > 0 {
 		dir = args[0]
 	}
-	found, err := trap.LoadScenarios(dir)
+	found, err := trap.LoadScenarios(dir, list("CH_SCENARIOS_ON", "")...)
 	for _, sc := range found {
 		state := "off"
 		if sc.Enabled {

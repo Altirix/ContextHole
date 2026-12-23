@@ -137,6 +137,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead |
 | `CH_CANARY_AWS`, `CH_CANARY_AWS_FILE` | none | A canary AWS key, see below |
 | `CH_SCENARIOS` | none | Folder with your own scenarios, see [SCENARIOS.md](docs/SCENARIOS.md) |
+| `CH_SCENARIOS_ON` | what the files say | Names of the scenarios that are on, split by commas. All others are off. `none` switches all off |
 | `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
 | `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |

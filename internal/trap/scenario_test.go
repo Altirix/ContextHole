@@ -407,3 +407,34 @@ func TestBursts(t *testing.T) {
 		}
 	}
 }
+
+func TestScenariosAreSwitchedOnByName(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{"mine": "enabled: no\nwhen: doubt\n=== reply notes\nhello\n", "training-run": "enabled: no\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name+".scenario"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ on, want, problem string }{
+		{"", "open-runbook", ""},
+		{"side-door mine", "mine side-door", ""},
+		{"none", "", ""},
+		{"side-dor mine", "mine", `no scenario "side-dor"`},
+		{"training-run mine", "mine", "training-run cannot be switched on"},
+		{"open-runbook open-status open-bare", "open-bare open-runbook", "more than 100"},
+	} {
+		list, err := LoadScenarios(dir, strings.Fields(c.on)...)
+		on := []string{}
+		for _, sc := range list {
+			if sc.Enabled {
+				on = append(on, sc.Name)
+			}
+		}
+		if got := strings.Join(on, " "); got != c.want {
+			t.Errorf("%q: %q are on", c.on, got)
+		}
+		if c.problem == "" && err != nil || c.problem != "" && (err == nil || !strings.Contains(err.Error(), c.problem)) {
+			t.Errorf("%q: %v", c.on, err)
+		}
+	}
+}

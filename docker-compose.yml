@@ -24,6 +24,7 @@ services:
       GOMEMLIMIT: 400MiB
       CH_CANARY_AWS: ${CH_CANARY_AWS:-}
       CH_SCENARIOS: ${CH_SCENARIOS:-}
+      CH_SCENARIOS_ON: ${CH_SCENARIOS_ON:-}
       CH_TRUSTED_PROXIES: ${CH_TRUSTED_PROXIES:-}
     volumes:
       - data:/data

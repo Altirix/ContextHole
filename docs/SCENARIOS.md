@@ -88,9 +88,28 @@ services:
 
 On NixOS, set `services.contexthole.scenarios = ./scenarios;`.
 
-**To switch one off**, set `enabled: no`. For a built-in one, make a file of
+## Switching them on and off
+
+Name the ones that you want. All others are off, whatever their files say, and yours can be in
+the list too. On NixOS:
+
+```nix
+services.contexthole.enabledScenarios = [ "open-runbook" "side-door" ];
+```
+
+A name that does not exist, a file with a mistake, or first impressions that come to more than
+100% then fail the rebuild. `[ ]` switches all of them off. For Docker, put this in `.env`, and
+`none` switches all of them off:
+
+```
+CH_SCENARIOS_ON=open-runbook,side-door
+```
+
+Then run `docker compose up -d`. Without such a list, the files decide.
+
+**To switch one off in its file**, set `enabled: no`. For a built-in one, make a file of
 the same name with only that line, such as `training-run.scenario`. A file of yours replaces the
-built-in one of the same name. **To switch a built-in one on**, copy its file from
+built-in one of the same name. **To switch a built-in one on that way**, copy its file from
 [internal/trap/scenarios](../internal/trap/scenarios) into your folder and set `enabled: yes`.
 
 ## When it starts

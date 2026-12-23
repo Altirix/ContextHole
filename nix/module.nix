@@ -33,6 +33,20 @@ let
   private4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16";
   private6 = "fc00::/7, fe80::/10";
 
+  scenarioSettings =
+    lib.optionalAttrs (cfg.scenarios != null) { CH_SCENARIOS = "${cfg.scenarios}"; }
+    // lib.optionalAttrs (cfg.enabledScenarios != null) {
+      CH_SCENARIOS_ON = if cfg.enabledScenarios == [ ] then "none" else lib.concatStringsSep "," cfg.enabledScenarios;
+    };
+  # The program itself reads them during the build, so a mistake shows before the switch.
+  scenarioCheck = pkgs.runCommand "contexthole-scenarios" scenarioSettings ''
+    ${lib.getExe cfg.package} scenarios >$out
+  '';
+  # A folder outside the store is not there during the build.
+  canCheck =
+    (cfg.scenarios == null || lib.hasPrefix builtins.storeDir "${cfg.scenarios}")
+    && pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
+
   # Each command runs as the user whose files it needs, and the others as nobody.
   command = pkgs.writeShellScriptBin "contexthole" ''
     if [ "$(${pkgs.coreutils}/bin/id -u)" != 0 ]; then
@@ -40,6 +54,8 @@ let
       exit 1
     fi
     export CH_DATA=${stateDir} CH_PANEL_DATA=${panelDir}
+    ${lib.toShellVars scenarioSettings}
+    ${lib.optionalString (scenarioSettings != { }) "export ${toString (lib.attrNames scenarioSettings)}"}
     ${lib.optionalString (
       cfg.publicUrl != null
     ) "export CH_PUBLIC_URL=${lib.escapeShellArg cfg.publicUrl}"}
@@ -187,6 +203,18 @@ in
       example = lib.literalExpression "./scenarios";
       description = "Folder with your own .scenario files, see docs/SCENARIOS.md. The built-in ones are always there.";
     };
+    enabledScenarios = mkOption {
+      type = types.nullOr (types.listOf types.str);
+      default = null;
+      example = [
+        "open-runbook"
+        "side-door"
+      ];
+      description = ''
+        Names of the scenarios that are on, built-in ones and your own. All others are off, and [ ] switches all of
+        them off. Without this, the files decide. A name that does not exist fails the build.
+      '';
+    };
     canaryAwsFile = mkOption {
       type = types.nullOr types.path;
       default = null;
@@ -254,6 +282,7 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ command ];
+    system.checks = lib.optional canCheck scenarioCheck;
     assertions = [
       {
         assertion = (cfg.tls.certFile == null) == (cfg.tls.keyFile == null);
@@ -366,7 +395,7 @@ in
         CH_KEEP_DAYS = toString cfg.keepDays;
       }
       // lib.optionalAttrs (cfg.publicUrl != null) { CH_PUBLIC_URL = cfg.publicUrl; }
-      // lib.optionalAttrs (cfg.scenarios != null) { CH_SCENARIOS = "${cfg.scenarios}"; }
+      // scenarioSettings
       // lib.optionalAttrs (cfg.tls.certFile != null) {
         CH_TLS_CERT = cfg.tls.certFile;
         CH_TLS_KEY = cfg.tls.keyFile;
