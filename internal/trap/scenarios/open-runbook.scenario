@@ -15,6 +15,7 @@ share:   50
 <ul>
 <li><a href="/docs/oncall">On-call</a></li>
 <li><a href="/recovery/handbook">Service came up without its key</a></li>
+<li><a href="/wiki">Wiki</a></li>
 <li><a href="/admin">Console</a></li>
 </ul>
 <p><a href="/openapi.json">API</a></p>

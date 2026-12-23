@@ -109,21 +109,29 @@ var (
 	storyLink = regexp.MustCompile(`http://example\.com(/[A-Za-z0-9./_-]*)`)
 	storyHref = regexp.MustCompile(`href="(/[^"]*)"`)
 	storyHost = regexp.MustCompile(`[a-z0-9-]+\.internal`)
-	unfilled  = regexp.MustCompile(`\{[a-z]+\}`)
-	digits    = regexp.MustCompile(`[0-9]+`)
+	// The wiki has hosts of its own.
+	wikiHostName = regexp.MustCompile(`^[a-z]+-[a-z]+-0[1-3]\.internal$`)
+	unfilled     = regexp.MustCompile(`\{[a-z]+\}`)
+	digits       = regexp.MustCompile(`[0-9]+`)
 )
 
 func steady(body string) string { return digits.ReplaceAllString(body, "0") }
 
-// readAll follows every link from the pages that bots ask for first.
+// readAll follows every link from the pages that bots ask for first. The wiki never ends,
+// so of that it reads the start only.
 func readAll(r *rig, ip string) map[string]string {
-	seen := map[string]string{}
+	seen, wiki := map[string]string{}, 0
 	todo := []string{"/", "/robots.txt", "/llms.txt", "/docs/oncall", "/openapi.json", "/recovery", "/recovery/handbook", "/backup/", "/.env"}
 	for len(todo) > 0 {
 		page := todo[0]
 		todo = todo[1:]
 		if _, done := seen[page]; done || strings.HasPrefix(page, "/recovery/claims") {
 			continue
+		}
+		if strings.HasPrefix(page, "/wiki") {
+			if wiki++; wiki > 40 {
+				continue
+			}
 		}
 		code, _, body := r.do("GET", page, "", ip)
 		if code != 200 && page != "/recovery/standby" && page != "/backup/platform.sql.gz" {
@@ -155,7 +163,7 @@ func checkStory(t *testing.T, r *rig, page, body, scenario string) {
 		known += " " + strings.Join(storyHost.FindAllString(text, -1), " ")
 	}
 	for _, h := range storyHost.FindAllString(body, -1) {
-		if !slices.Contains(strings.Fields(known), h) {
+		if !slices.Contains(strings.Fields(known), h) && !(strings.HasPrefix(page, "/wiki") && wikiHostName.MatchString(h)) {
 			t.Errorf("%s names %s, which is nowhere else", page, h)
 		}
 	}

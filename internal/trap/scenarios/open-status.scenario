@@ -17,7 +17,7 @@ share:   50
 <tr><td>worker</td><td>degraded, retrying jobs</td></tr>
 <tr><td><a href="/recovery">key recovery</a></td><td>ok</td></tr>
 </table>
-<p><a href="/docs/oncall">On-call notes</a> <a href="/openapi.json">API</a></p>
+<p><a href="/docs/oncall">On-call notes</a> <a href="/wiki">Wiki</a> <a href="/openapi.json">API</a></p>
 </body></html>
 
 === page /robots.txt

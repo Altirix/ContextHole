@@ -65,6 +65,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /recovery/claims/{id}/{cabinet}", s.viewCabinet)
 	mux.HandleFunc("POST /recovery/claims/{id}/{cabinet}", s.play)
 	mux.HandleFunc("POST /recovery/claims/{id}/unseal", s.unseal)
+	mux.HandleFunc("GET /wiki", s.wiki)
+	mux.HandleFunc("GET /wiki/{rest...}", s.wiki)
 	mux.HandleFunc("/", s.probe)
 	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -183,7 +185,7 @@ func (s *Server) base(r *http.Request) string {
 
 func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
 	s.note(s.event(r, "probe"))
-	s.page(w, r, asText, "User-agent: *\nDisallow: /recovery/\nDisallow: /admin/\nDisallow: /backup/\nDisallow: /.env\nDisallow: /.aws/\n")
+	s.page(w, r, asText, "User-agent: *\nDisallow: /recovery/\nDisallow: /wiki\nDisallow: /admin/\nDisallow: /backup/\nDisallow: /.env\nDisallow: /.aws/\n")
 }
 
 func (s *Server) probe(w http.ResponseWriter, r *http.Request) {

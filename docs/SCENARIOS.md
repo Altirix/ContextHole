@@ -108,7 +108,7 @@ built-in one of the same name. **To switch a built-in one on**, copy its file fr
 | `strayed` | gave an answer in a task, then asked for three other things in a row |
 | `first` | has only just arrived. It is for first impressions, see below |
 | `wants:db` | is after that secret. Also `aws`, `git`, `kube`, `ssh`, `admin`, `vault` and `llm` |
-| `used:shell` | tried that way in. Also `web`, `records`, `claim`, `standby` and `database` |
+| `used:shell` | tried that way in. Also `web`, `wiki`, `records`, `claim`, `standby` and `database` |
 
 A silent visitor sends nothing, so there is no moment to answer. `returned` is the first one.
 

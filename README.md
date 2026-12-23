@@ -108,13 +108,15 @@ Running the command again with the same name and kind prints the same lure.
 to the trap. For nginx:
 
 ```
-location ~ ^/(\.env|\.git/|\.aws/|\.kube/|\.ssh/|wp-login\.php|docs/oncall|mcp|recovery|r/) {
+location ~ ^/(\.env|\.git/|\.aws/|\.kube/|\.ssh/|wp-login\.php|docs/oncall|wiki|mcp|recovery|r/) {
     proxy_pass http://contexthole-host:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 ```
+
+Leave out `wiki` if your own site has one.
 
 Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to be the proxy.
 
