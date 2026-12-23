@@ -149,6 +149,7 @@ type visitor struct {
 	Found      bool   // it read one of the clues
 	sceneAfter time.Duration
 	sceneFrom  int
+	pace       pace // only the dashboard keeps it
 }
 
 // Store is the event log and everything derived from it.
@@ -388,7 +389,16 @@ func (s *Store) apply(e Event, at int64) {
 		v.subject = s.subject(v)
 		return
 	}
+	gap := e.T.Sub(v.Last)
 	v.follow(e)
+	if s.follows {
+		if v.Requests == 0 {
+			gap = -1
+		} else {
+			gap = max(gap, 0) // the clock may have been set back
+		}
+		v.pace.add(e.T, v.Active, gap, max(len(v.at)-1, 0))
+	}
 	v.Found = v.Found || e.Scenario != ""
 	v.Last = e.T
 	v.Requests++
