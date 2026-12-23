@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -168,7 +167,9 @@ func startPanel(l *listeners) error {
 	}
 	f := trap.Follow(dataDir(), filepath.Join(panelDir(), "alerted-until"), trap.NewAlerter(webhook, format, kinds))
 	go f.Run()
-	web := newServer((&trap.Dashboard{Store: f.Store, Token: token}).Handler())
+	nets := &trap.Networks{File: env("CH_NETWORKS", filepath.Join(panelDir(), "ip2asn-combined.tsv.gz"))}
+	go nets.Run()
+	web := newServer((&trap.Dashboard{Store: f.Store, Token: token, Nets: nets}).Handler())
 	l.servers = append(l.servers, web)
 	return l.open("dashboard", []string{env("CH_DASH_ADDR", "127.0.0.1:9090")}, func(a string) (net.Listener, error) { return net.Listen("tcp", a) }, web.Serve)
 }
@@ -195,6 +196,13 @@ func startTrap(l *listeners) error {
 		return err
 	}
 	l.closers = append(l.closers, store)
+	if err := store.SetPublic(os.Getenv("CH_PUBLIC_URL")); err != nil {
+		return err
+	}
+	keep, err := strconv.Atoi(env("CH_KEEP_DAYS", "90"))
+	if err != nil || keep < 0 || keep > 36500 {
+		return errors.New("CH_KEEP_DAYS must be a whole number of days, or 0 to keep everything")
+	}
 	// A mistake in one file leaves out that scenario, and never stops the trap.
 	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS")); err != nil {
 		slog.Error("some scenarios are left out", "err", err)
@@ -219,9 +227,10 @@ func startTrap(l *listeners) error {
 		Shell: shellPort != "", SSHPort: shellPort, Database: len(list("CH_POSTGRES_ADDR", "")) > 0}
 	limits := &trap.Limits{Proxies: proxies}
 	web := newServer(public.Handler())
+	web.ConnContext = trap.KeepWire
 	web.ErrorLog = log.New(io.Discard, "", 0) // or every broken TLS handshake would be a line in the journal
 	l.servers = append(l.servers, web)
-	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, web.Serve); err != nil {
+	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, nil)) }); err != nil {
 		return err
 	}
 	if secure := list("CH_TLS_ADDR", ""); len(secure) > 0 {
@@ -229,7 +238,7 @@ func startTrap(l *listeners) error {
 		if err != nil {
 			return fmt.Errorf("CH_TLS_CERT and CH_TLS_KEY: %w", err)
 		}
-		if err := l.open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(tls.NewListener(l, config)) }); err != nil {
+		if err := l.open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, config)) }); err != nil {
 			return err
 		}
 	}
@@ -243,6 +252,9 @@ func startTrap(l *listeners) error {
 		return err
 	}
 	go store.KeepBeating()
+	if keep > 0 {
+		go store.KeepTidy(time.Duration(keep) * 24 * time.Hour)
+	}
 	return nil
 }
 

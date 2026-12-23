@@ -40,7 +40,7 @@ func route(e Event) string {
 	switch {
 	case e.Type == "query" || e.Method == "PostgreSQL":
 		return "database"
-	case e.Type == "shell" || e.Type == "login" || e.Type == "answer":
+	case e.Type == "shell" || e.Type == "login" || e.Type == "key" || e.Type == "answer":
 		return "shell"
 	case strings.HasPrefix(e.Path, "/recovery/standby"):
 		return "standby"

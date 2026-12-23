@@ -192,5 +192,5 @@ rather than scripts, give them a trail: a certificate with an inviting name such
 `vault` or `escrow`, and [planted lures](../README.md#lead-agents-to-it) in places an
 intruder would read.
 
-The log holds addresses of real people and machines. Keep it private, and delete it when
-you no longer need it.
+The log holds addresses of real people and machines. Keep it private. Events are deleted after
+90 days, or after `CH_KEEP_DAYS`. Delete the rest when you no longer need it.

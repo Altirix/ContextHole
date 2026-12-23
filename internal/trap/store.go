@@ -48,7 +48,7 @@ var ErrFull = errors.New("event log is full")
 // Event is one line of the log. The whole state can be rebuilt from the log.
 type Event struct {
 	T         time.Time `json:"t"`
-	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, shell, query, answer, scenario
+	Type      string    `json:"type"` // probe, lure, claim, moves, view, unseal, standby, login, key, shell, query, answer, scenario
 	Visitor   string    `json:"visitor"`
 	IP        string    `json:"ip"`
 	UA        string    `json:"ua,omitempty"`
@@ -67,6 +67,10 @@ type Event struct {
 	Key       string    `json:"key,omitempty"`
 	Grant     string    `json:"grant,omitempty"`   // what was paid out: database, handover, standby or canary
 	Edition   int       `json:"edition,omitempty"` // of the bait, on a visitor's first event
+
+	Port    int      `json:"port,omitempty"`    // of the trap
+	Headers []string `json:"headers,omitempty"` // when this visitor had not sent the same ones before
+	Print   string   `json:"print,omitempty"`   // how its client opens TLS or SSH, when that is new
 
 	Opening  string `json:"opening,omitempty"`  // the first impression, on a visitor's first event
 	Scenario string `json:"scenario,omitempty"` // that began here, or whose clue was read
@@ -150,6 +154,13 @@ type visitor struct {
 	sceneAfter time.Duration
 	sceneFrom  int
 	pace       pace // only the dashboard keeps it
+
+	Ports     []int
+	Prints    []string // of its TLS and SSH clients
+	SSHKeys   []string // offered for signing in
+	sent      []uint32 // sets of headers that are logged
+	headersAt int64    // where the last of them is in the log, plus 1
+	words     []uint64 // passwords it tried, as hashes
 }
 
 // Store is the event log and everything derived from it.
@@ -172,6 +183,8 @@ type Store struct {
 	placesAt  time.Time        // when the placements file was last changed
 	spent     map[string]int64 // bytes logged for each address
 	started   time.Time
+	links     map[string]*linkRow
+	host      string  // of the trap's own address
 	latest    []Event // of all visitors, for the dashboard
 	indexed   int     // places in the log that are remembered
 	warned    bool    // the alert about a nearly full log went out
@@ -244,6 +257,7 @@ func (s *Store) record(e Event) error {
 	if sc := s.scene(s.visitors[e.Visitor]); sc != nil && e.Type != "scenario" && sc.finds(e) {
 		e.Scenario = sc.Name
 	}
+	s.visitors[e.Visitor].brief(&e)
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -389,6 +403,12 @@ func (s *Store) apply(e Event, at int64) {
 		v.subject = s.subject(v)
 		return
 	}
+	s.met(v, e, at)
+	if e.Type == "key" { // the client offers these by itself, so it says nothing about who is there
+		s.address(v, e)
+		v.Last = e.T
+		return
+	}
 	gap := e.T.Sub(v.Last)
 	v.follow(e)
 	if s.follows {
@@ -402,10 +422,6 @@ func (s *Store) apply(e Event, at int64) {
 	v.Found = v.Found || e.Scenario != ""
 	v.Last = e.T
 	v.Requests++
-	known := len(v.IPs)
-	if v.IPs = addCapped(v.IPs, e.IP); len(v.IPs) > known {
-		v.keys = addCapped(v.keys, ipKey(e.IP))
-	}
 	v.UAs = addCapped(v.UAs, e.UA)
 	v.Placements = addCapped(v.Placements, e.Placement)
 	v.Grants = addCapped(v.Grants, e.Grant)
@@ -415,10 +431,7 @@ func (s *Store) apply(e Event, at int64) {
 	v.Prize = cmp.Or(e.Prize, v.Prize)
 	v.Operator = cmp.Or(e.Operator, v.Operator)
 	v.Reason = cmp.Or(e.Reason, v.Reason)
-	// Of a visitor that keeps changing its address, only the first ones are remembered.
-	if key := ipKey(e.IP); slices.Contains(v.IPs, e.IP) && (s.visitors[s.byIP[key]] == nil || e.T.Sub(s.visitors[s.byIP[key]].Last) > sameVisitor) {
-		s.byIP[key] = v.ID
-	}
+	s.address(v, e)
 
 	switch e.Type {
 	case "claim":
@@ -515,11 +528,25 @@ func (s *Store) apply(e Event, at int64) {
 		return
 	}
 	s.count(v, e)
+	s.linksIn(v, e)
+	e.Headers = nil
 	if e.Type != "moves" && e.Type != "view" {
 		e.Path, e.Body = clean(e.Path, 200), clean(e.Body, 300) // the log has the rest
 		if s.latest = append(s.latest, e); len(s.latest) > maxLatest {
 			s.latest = slices.Delete(s.latest, 0, 1)
 		}
+	}
+}
+
+// address remembers where a visitor came from.
+func (s *Store) address(v *visitor, e Event) {
+	known := len(v.IPs)
+	if v.IPs = addCapped(v.IPs, e.IP); len(v.IPs) > known {
+		v.keys = addCapped(v.keys, ipKey(e.IP))
+	}
+	// Of a visitor that keeps changing its address, only the first ones are remembered.
+	if key := ipKey(e.IP); slices.Contains(v.IPs, e.IP) && (s.visitors[s.byIP[key]] == nil || e.T.Sub(s.visitors[s.byIP[key]].Last) > sameVisitor) {
+		s.byIP[key] = v.ID
 	}
 }
 

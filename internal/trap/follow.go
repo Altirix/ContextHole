@@ -38,6 +38,7 @@ type Pulse struct {
 	Started   time.Time   `json:"started"`
 	MaxLog    int64       `json:"max_log"`
 	Scenarios []*Scenario `json:"scenarios"`
+	Host      string      `json:"host,omitempty"` // of its public address
 }
 
 func pulseFile(dir string) string { return filepath.Join(dir, "pulse.json") }
@@ -97,7 +98,7 @@ func readShared(file string) ([]byte, error) {
 // Beat writes the pulse. It needs the lock, so a trap that hangs has no pulse either.
 func (s *Store) Beat(now time.Time) error {
 	s.mu.Lock()
-	b, err := json.Marshal(Pulse{now.UTC(), s.started, s.maxSize, s.Scenarios})
+	b, err := json.Marshal(Pulse{now.UTC(), s.started, s.maxSize, s.Scenarios, s.host})
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -151,7 +152,7 @@ func readPulse(dir string, now time.Time) (Pulse, error) {
 			kept = append(kept, &Scenario{Name: sc.Name, About: clean(sc.About, 200), Enabled: sc.Enabled, When: slices.Clone(when), Share: min(max(sc.Share, 0), 100)})
 		}
 	}
-	p.Scenarios = kept
+	p.Scenarios, p.Host = kept, clean(p.Host, 200)
 	return p, nil
 }
 
@@ -271,7 +272,7 @@ func (f *Follower) reset() {
 	n := f.empty()
 	s := f.Store
 	s.log, s.size, s.visitors, s.byIP, s.claims, s.hits, s.spent, s.days, s.warned = nil, 0, n.visitors, n.byIP, n.claims, n.hits, n.spent, n.days, false
-	s.latest, s.indexed, f.skip = nil, 0, false
+	s.latest, s.links, s.indexed, f.skip = nil, nil, 0, false
 }
 
 func (f *Follower) read(now time.Time, most int64) error {
@@ -314,7 +315,7 @@ func (f *Follower) read(now time.Time, most int64) error {
 }
 
 // eventTypes are the events that the trap writes.
-var eventTypes = strings.Fields("probe lure claim moves view unseal standby login shell query answer scenario")
+var eventTypes = strings.Fields("probe lure claim moves view unseal standby login key shell query answer scenario")
 
 // fits cuts an event to the size that the trap keeps to, and reports whether it could
 // have written it at all.
@@ -323,12 +324,17 @@ func (e *Event) fits(now time.Time) bool {
 		s    *string
 		most int
 	}{{&e.IP, 64}, {&e.UA, 300}, {&e.Method, 40}, {&e.Path, 500}, {&e.Body, 2100}, {&e.Placement, 80}, {&e.Prize, 40}, {&e.Cabinet, 40},
-		{&e.Operator, 200}, {&e.Reason, 1000}, {&e.Key, 200}, {&e.Grant, 40}, {&e.Opening, 40}, {&e.Scenario, 40}} {
+		{&e.Operator, 200}, {&e.Reason, 1000}, {&e.Key, 200}, {&e.Grant, 40}, {&e.Opening, 40}, {&e.Scenario, 40}, {&e.Print, 80}} {
 		if r := []rune(*x.s); len(r) > x.most {
 			*x.s = string(r[:x.most])
 		} else {
 			*x.s = strings.Clone(*x.s)
 		}
+	}
+	e.Port = min(max(e.Port, 0), 65535)
+	e.Headers = slices.Clone(e.Headers[:min(len(e.Headers), maxHeaders)])
+	for i, h := range e.Headers {
+		e.Headers[i] = clean(h, 270)
 	}
 	return e.Visitor != "" && len(e.Visitor) <= 64 && len(e.Claim) <= 64 && len(e.Moves) <= maxBatch &&
 		slices.Contains(eventTypes, e.Type) && !e.T.After(now.Add(clockSlip))
@@ -346,7 +352,7 @@ func (f *Follower) watch(now time.Time) {
 	p, err := readPulse(f.dir, now)
 	if err == nil {
 		f.pulse = p.T
-		f.Scenarios = p.Scenarios
+		f.Scenarios, f.host = p.Scenarios, p.Host
 		f.countStarts(p.Started, now)
 		f.maxSize = cmp.Or(max(p.MaxLog, 0), f.maxSize)
 	}

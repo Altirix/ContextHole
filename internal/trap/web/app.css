@@ -28,6 +28,7 @@ code,pre{font:inherit}code{font-weight:500}
 .muted,.sub,.hint{color:var(--muted)}.sub,.hint{font-size:13px}.error{color:var(--danger)}
 .right{text-align:right}
 time,td.right,td a.name,.addr{white-space:nowrap}
+.long{overflow-wrap:anywhere}
 /* Equipment stays dark in both themes, so the tokens inside it take their dark side. The two
    background colours are set outside it, on its holder, while the theme is still known. */
 .equip{color:var(--on-equip);box-shadow:var(--e2);border-radius:var(--r);background:var(--equip)}
@@ -136,7 +137,7 @@ input[type=search]{flex:0 1 340px;margin-left:auto;min-width:0}
 #player input[type=range]{width:100%;accent-color:var(--accent);margin:14px 0}
 .controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .controls label{display:flex;gap:10px;align-items:center;margin-left:auto}
-.pace{padding:14px 18px}.pace .kv{margin-bottom:14px}.pace .kv>div:last-child{border-bottom:1px solid var(--border)}
+.pace,.client{padding:14px 18px}.pace .kv{margin-bottom:14px}.pace .kv>div:last-child{border-bottom:1px solid var(--border)}
 .pace-bars{display:flex;gap:2px;height:72px;margin:6px 0 4px;border-bottom:1px solid var(--line)}
 .pace-bars>*{flex:1 1 0;max-width:24px;display:flex;align-items:flex-end}.pace-bars i{display:block;width:100%;background:var(--accent);opacity:.65}
 .pace-bars a i{min-height:2px}.pace-bars a:hover{background:var(--hover)}.pace-bars a:is(:hover,[aria-current]) i{opacity:1}.pace-bars a[aria-current]{box-shadow:0 3px var(--accent)}

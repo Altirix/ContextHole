@@ -85,10 +85,11 @@ neither its token nor your webhook.
 
 - **Overview** starts with what needs you: a planted lure that was followed means someone was reading that system.
 - **Agents** is the leaderboard, longest living first. Filters are in the address, so a view can be bookmarked. Press `/` to search.
-- **An agent's page** replays the whole visit step by step, on the web, in the shell and in the database, with what the fake shell and database answered. Each task has a replay of its own. Both carry on live while the agent does. Its pace shows how many actions a minute it made along the visit, and how long it paused in between.
+- **An agent's page** replays the whole visit step by step, on the web, in the shell and in the database, with what the fake shell and database answered. Each task has a replay of its own. Both carry on live while the agent does. Its pace shows how many actions a minute it made along the visit, and how long it paused in between. It also shows the headers and fingerprints of its client, the SSH keys it offered, who its addresses belong to, and which other visitors may be the same one. These are hints, and nothing is merged because of them.
 - **Daily** adds up each of the last 14 days.
 - **Scores** shows how well the trap held each visitor, who is likely an AI agent and who a script, and compares editions of the bait.
 - **Activity** is the latest events outside the games.
+- **Links** lists the addresses that visitors tried to download from or connect to. They are shown as text, and nothing opens them.
 - **Planted lures** shows which lures were followed, when and by whom.
 
 ## Lead agents to it
@@ -139,6 +140,8 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_TRUSTED_PROXIES` | none | Networks whose `X-Forwarded-For` is believed, for example `10.0.0.5/32` |
 | `CH_MAX_DELAY` | `4s` | Longest hold on a game reply, reached after 2,000 moves |
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |
+| `CH_KEEP_DAYS` | `90` | Events older than this are deleted from the log. `0` keeps them, see below |
+| `CH_NETWORKS` | `ip2asn-combined.tsv.gz` in the folder of the dashboard | List of networks, see below |
 | `CH_DATA` | `data` | Folder of the trap, with the log and the lures |
 | `CH_PANEL_DATA` | the same | Folder of the dashboard, with its token |
 
@@ -154,6 +157,38 @@ Nothing is posted without a webhook. With one, `CH_ALERTS` picks what is worth a
 
 The dashboard sends them, so nothing is sent while the dashboard itself is down. It catches up
 with what it missed when it is back. All alerts are also in its own log.
+
+## What is logged, and for how long
+
+Each event has the time, address, port, client name and what was sent. Commands, database queries,
+passwords and SSH keys that were tried are in it too. The headers of a request are logged in the
+order they came, when the visitor had not sent the same ones before. Of cookies, logins and other
+headers that look like a secret, only the name is kept. A client that uses TLS or SSH leaves a
+fingerprint (JA4 or HASSH). Many people use the same tools, so it only hints at who it is.
+Behind a proxy such as nginx, the headers and the TLS fingerprint are those of the proxy.
+
+Once a day the trap deletes events older than `CH_KEEP_DAYS`. A visitor with a claim or a
+scenario keeps its events until its last visit is that long ago, because its game is made from
+them. The trap needs free disk space for a second copy of the log while it does this.
+
+**Country and owner of an address.** The dashboard looks them up in a list on its own disk, so
+nobody hears about your visitors. It is not included. [iptoasn.com](https://iptoasn.com/) gives it
+away without conditions (public domain). With Docker, run this in the folder of the Compose file:
+
+```
+curl -fsSO https://iptoasn.com/data/ip2asn-combined.tsv.gz
+docker compose cp ip2asn-combined.tsv.gz panel:/panel/
+```
+
+On NixOS:
+
+```
+curl -fsSO https://iptoasn.com/data/ip2asn-combined.tsv.gz
+sudo install -o contexthole-panel -m 600 ip2asn-combined.tsv.gz /var/lib/contexthole-panel/
+```
+
+The dashboard picks a new file up within a minute. Fetch one every month or so. The country is
+where the network is registered, and the visitor may be somewhere else.
 
 ## The canary AWS key
 

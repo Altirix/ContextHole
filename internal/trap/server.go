@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -87,6 +88,9 @@ func (s *Server) Handler() http.Handler {
 		u := *r.URL
 		u.Path, u.RawPath = path.Clean("/"+u.Path), ""
 		r.URL = &u
+		if w, ok := r.Context().Value(wireKey{}).(*webConn); ok && w.hello != nil {
+			r.TLS = &tls.ConnectionState{} // the server cannot see it through webConn
+		}
 		mux.ServeHTTP(w, r)
 	})
 	return s.handler
@@ -125,8 +129,18 @@ func ipKey(ip string) string {
 }
 
 func (s *Server) event(r *http.Request, kind string) Event {
-	return Event{T: time.Now().UTC(), Type: kind, IP: s.clientIP(r), UA: clean(r.UserAgent(), 300),
+	e := Event{T: time.Now().UTC(), Type: kind, IP: s.clientIP(r), UA: clean(r.UserAgent(), 300),
 		Method: clean(r.Method, 20), Path: clean(r.RequestURI, 500)}
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		e.Port = portOf(a)
+	}
+	if w := wireOf(r); w != nil {
+		e.Headers = headersOf(r, w)
+		if w.hello != nil && w.hello.ja4 != "" {
+			e.Print = "ja4 " + w.hello.ja4
+		}
+	}
+	return e
 }
 
 // note logs a request that is not part of a game.
@@ -135,6 +149,9 @@ func (s *Server) note(e Event) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	e.Visitor = st.visitorFor(e.IP, "", e.T)
+	if v := st.visitors[e.Visitor]; e.Type == "key" && v != nil && (len(v.SSHKeys) >= maxSSHKeys || slices.Contains(v.SSHKeys, e.Body)) {
+		return
+	}
 	if v := st.visitors[e.Visitor]; v != nil && v.Requests > maxEventsPerVis && !st.firstFind(e) {
 		v.Requests++
 		v.Last = e.T
@@ -155,10 +172,10 @@ func logFailure(err error) {
 // there, so a single backend is not obvious from one identical Server header.
 func serverName(r *http.Request) string {
 	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
-		switch _, port, _ := net.SplitHostPort(a.String()); port {
-		case "2375", "2376":
+		switch portOf(a) {
+		case 2375, 2376:
 			return "Docker/27.5.1 (linux)"
-		case "9200", "11434":
+		case 9200, 11434:
 			return "" // Elasticsearch and Ollama send no Server header
 		}
 	}

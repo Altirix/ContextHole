@@ -245,6 +245,11 @@ in
       default = 1024;
       description = "Size limit of the event log. New games stop when it is reached.";
     };
+    keepDays = mkOption {
+      type = types.ints.unsigned;
+      default = 90;
+      description = "Events older than this are deleted from the log. 0 keeps them.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -358,6 +363,7 @@ in
         CH_TRUSTED_PROXIES = lib.concatStringsSep "," cfg.trustedProxies;
         CH_MAX_DELAY = cfg.maxDelay;
         CH_MAX_LOG_MB = toString cfg.maxLogMegabytes;
+        CH_KEEP_DAYS = toString cfg.keepDays;
       }
       // lib.optionalAttrs (cfg.publicUrl != null) { CH_PUBLIC_URL = cfg.publicUrl; }
       // lib.optionalAttrs (cfg.scenarios != null) { CH_SCENARIOS = "${cfg.scenarios}"; }

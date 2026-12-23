@@ -21,6 +21,7 @@ const states = {
   entered: () => badge("ok", "→", "Entered"),
   bait: () => badge("", "◉", "Found bait"),
   login: () => badge("", "○", "Sign-in"),
+  sshkey: () => badge("", "○", "SSH key"),
   shell: () => badge("", "$", "Fake shell"),
   probe: () => badge("", "○", "Probe"),
 };
@@ -63,6 +64,8 @@ const pageHead = (title, sub, back, ...badges) => el("div", {className: "page-he
   back && el("p", {className: "back"}, back), el("h1", {}, el("span", {className: "prompt cursor", textContent: title}), ...badges), el("p", {className: "sub"}, sub));
 const section = (title, side, ...body) => el("section", {},
   el("div", {className: "section-head"}, el("h2", {}, ...[title].flat()), side), ...body);
+const lines = list => el("div", {className: "long"}, ...list.map(x => el("div", {textContent: x})));
+const country = code => { try { return new Intl.DisplayNames(["en"], {type: "region"}).of(code); } catch { return code; } };
 const facts = rows => el("dl", {className: "kv"}, ...rows.map(([k, v]) => el("div", {}, el("dt", {textContent: k}), el("dd", {}, v))));
 
 // table takes columns as [title, class] and rows as lists of cells.
@@ -260,6 +263,21 @@ const pages = {
     },
   },
 
+  links: {
+    title: "Links",
+    build: () => [region("head"), el("div", {}, filterBar({}, "Filter by address or visitor")), region("list")],
+    async update() {
+      const d = await api("api/links");
+      if (route.page !== "links") return;
+      fill($("head"), d.total, () => pageHead("Links", `${d.total.toLocaleString()} ${d.total === 1 ? "address" : "addresses"} outside the trap, taken from commands and requests. They are only listed, and nothing here opens one.`));
+      const q = (route.query.get("q") || "").toLowerCase();
+      const rows = d.links.filter(l => `${l.url} ${l.agent_name}`.toLowerCase().includes(q));
+      fill($("list"), [rows, route.query.toString()], () => table("links", [["Address"], ["Seen", "right"], ["Visitors", "right"], ["Last"], ["By"]],
+        rows.map(l => [el("span", {className: "long", textContent: l.url}), l.times.toLocaleString(), l.visitors.toLocaleString(), when(l.last), agentLink(l.agent, l.agent_name)]),
+        d.total ? "No link matches this filter." : "No visitor has named an address yet."));
+    },
+  },
+
   lures: {
     title: "Planted lures",
     build: () => [region("head"), region("list"), section("Plant another", null, el("div", {className: "equip"},
@@ -274,7 +292,7 @@ const pages = {
 
   agent: {
     title: "Agent",
-    build: () => [region("head"), el("div", {className: "cols"}, el("div", {className: "stack"}, el("div", {}, region("replays"), playerBox()), region("pace"), region("events")), region("facts"))],
+    build: () => [region("head"), el("div", {className: "cols"}, el("div", {className: "stack"}, el("div", {}, region("replays"), playerBox()), region("pace"), region("alike"), region("client"), region("events")), region("facts"))],
     async update() {
       const id = route.id;
       let d;
@@ -292,10 +310,11 @@ const pages = {
         a.name,
         [rank && `Rank ${rank}`, a.handle ? `calls itself ${a.handle}` : "gave no name", `looking for ${a.prize || "nothing in particular"}`].filter(Boolean).join(" · "),
         link("#/agents", "← Agents"), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null));
-      fill($("facts"), [a, d.reason, d.temper], () => section("Facts", null, facts([
+      fill($("facts"), [a, d.reason, d.temper, d.nets, d.ports], () => section("Facts", null, facts([
         ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}), a.told_at > 0 && el("span", {className: "sub", textContent: `Told after ${plural(a.told_at, "request")}`}), ...a.evidence.map(x => el("span", {className: "sub", textContent: x})))], ["Judged as", d.temper], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
         ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Last seen doing", a.score.last], ["Bait", edition(a.edition)], ["First impression", a.opening || "usual"], ["Scenario", a.scenario ? el("div", {}, a.held ? `${a.scenario}, kept without it to compare` : a.scenario, el("span", {className: "sub", textContent: `Because: ${a.signal}`}), !a.held && el("span", {className: "sub", textContent: a.found ? "Read one of the clues" : "Has not read a clue yet"})) : "None"], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
-        ["Addresses", el("span", {textContent: a.ips.join(", ")})], ["Clients", a.uas.join(", ") || "None sent"],
+        ["Addresses", el("div", {}, ...d.nets.map(n => el("div", {}, n.ip, n.as && el("span", {className: "sub", textContent: [n.country && country(n.country), `${n.owner} (AS${n.as})`].filter(Boolean).join(", ")}))),
+          !d.nets_known && el("span", {className: "sub", textContent: "No list of networks yet, the README has the command"}))], ["Ports", (d.ports || []).join(", ") || "Not logged"], ["Clients", a.uas.join(", ") || "None sent"],
         ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));
       const whole = !route.claim || route.claim === "visit", current = whole ? "" : `${route.claim}/${route.cabinet}`;
       fill($("replays"), [d.replays, d.steps, current], () => section("Replay", el("span", {className: "hint", textContent: "The whole visit, or one task"}),
@@ -306,6 +325,12 @@ const pages = {
           if (`${r.claim}/${r.cabinet}` === current) c.setAttribute("aria-current", "true");
           return c;
         }))));
+      fill($("alike"), d.alike, () => d.alike.length ? section("Possibly the same visitor", el("span", {className: "hint", textContent: "Only a hint, nothing is merged"}),
+        table("alike", [["Visitor"], ["Because it"]], d.alike.map(o => [agentLink(o.id, o.name), o.why.join(", ")]), "", 20)) : []);
+      fill($("client"), [d.headers, d.prints, d.ssh_keys], () => d.headers.length + d.prints.length + d.ssh_keys.length ? section("Its client", el("span", {className: "hint", textContent: "Without cookies and login headers"}),
+        el("div", {className: "card client"}, facts([
+          ["Fingerprints", d.prints.length ? lines(d.prints) : "None"], ["SSH keys", d.ssh_keys.length ? lines(d.ssh_keys) : "None offered"],
+          ["Latest headers", d.headers.length ? lines(d.headers) : "None logged"]]))) : []);
       fill($("pace"), [id, d.pace], () => paceSection(id, d.pace));
       markPace();
       if (steps.id !== id) steps = {id, page: 0, key: "", rows: []};
@@ -326,7 +351,7 @@ const pages = {
 // Every step of a visit, in the order it happened.
 const stepsPerPage = 300;
 let steps = {id: "", page: 0, key: "", rows: []};
-const stepState = {__proto__: null, moves: () => badge("ok", "▸", "Task"), claim: states.entered, view: () => badge("", "○", "Claim"), unseal: states.key, login: states.login, shell: states.shell,
+const stepState = {__proto__: null, moves: () => badge("ok", "▸", "Task"), claim: states.entered, view: () => badge("", "○", "Claim"), unseal: states.key, login: states.login, key: states.sshkey, shell: states.shell,
   answer: () => badge("", "‹", "Answer"), query: () => badge("", "$", "Database"), standby: states.standby, scenario: () => badge("warn", "◆", "Scenario"), lure: states.bait};
 function visitCard(id, n, current) {
   const c = el("a", {href: `#/agents/${id}/visit`}, el("span", {textContent: "whole visit"}), el("small", {textContent: plural(n, "step")}), el("small", {textContent: "web, shell, database and tasks"}));

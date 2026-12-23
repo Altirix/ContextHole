@@ -31,7 +31,7 @@ const (
 // client libraries. There is no database behind it. Answers come from tables in
 // memory, and nothing that a visitor sends is ever run.
 func (s *Server) ServeDatabase(l net.Listener) error {
-	return s.remote(l, func(conn net.Conn, ip string) {
+	return s.remote(l, func(conn net.Conn, from Event) {
 		p := &pgConn{r: bufio.NewReader(conn), w: bufio.NewWriter(conn), status: 'I'}
 		late := time.AfterFunc(loginTime, func() { conn.Close() })
 		params, err := p.startup()
@@ -45,7 +45,7 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 		}
 		user, name := params["user"], firstOf(params["database"], params["user"])
 		password, _, _ := strings.Cut(string(body), "\x00")
-		if !s.databaseLogin(ip, params["application_name"], user, password) {
+		if !s.databaseLogin(from, params["application_name"], user, password) {
 			time.Sleep(time.Second)
 			p.fail("FATAL", &sqlError{"28P01", fmt.Sprintf("password authentication failed for user \"%s\"", clean(user, 63))})
 			p.w.Flush()
@@ -64,13 +64,13 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 		}
 		p.send('K', append(be32(int(randomSeed()%30000)+1000), be32(int(randomSeed()>>33))...))
 		p.ready()
-		p.serve(&database{srv: s, ip: ip, now: time.Now().UTC()})
+		p.serve(&database{srv: s, ip: from.IP, port: from.Port, now: time.Now().UTC()})
 	})
 }
 
-func (s *Server) databaseLogin(ip, client, user, password string) bool {
+func (s *Server) databaseLogin(from Event, client, user, password string) bool {
 	ok := user == databaseUser && password == databasePassword
-	e := Event{T: time.Now().UTC(), Type: "login", IP: ip, UA: clean(client, 300), Method: "PostgreSQL",
+	e := Event{T: time.Now().UTC(), Type: "login", IP: from.IP, Port: from.Port, UA: clean(client, 300), Method: "PostgreSQL",
 		Path: clean(user, 60), Body: clean(password, 100), Key: "refused"}
 	if ok {
 		e.Key, e.Grant = "accepted", "database"
@@ -217,7 +217,7 @@ func (r *result) text(e *sqlError) string {
 
 func (p *pgConn) answer(db *database, q string, log bool) (*result, *sqlError) {
 	if log {
-		db.srv.note(Event{T: time.Now().UTC(), Type: "query", IP: db.ip, Method: "PostgreSQL", Path: databaseUser, Body: clean(q, 2000)})
+		db.srv.note(Event{T: time.Now().UTC(), Type: "query", IP: db.ip, Port: db.port, Method: "PostgreSQL", Path: databaseUser, Body: clean(q, 2000)})
 	}
 	first, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(q))+" ", " ")
 	switch first {
