@@ -1,3 +1,9 @@
+# What the containers print. Docker keeps all of it otherwise, until the disk is full.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 services:
   # The trap, for attackers. Nothing in here can reach the dashboard or its secrets.
   contexthole:
@@ -38,6 +44,7 @@ services:
     mem_limit: 512m
     pids_limit: 200
     cpus: 1
+    logging: *logging
   # The dashboard, for you. It reads the log of the trap and cannot change it.
   panel:
     image: contexthole-contexthole
@@ -66,6 +73,7 @@ services:
     mem_limit: 512m
     pids_limit: 200
     cpus: 1
+    logging: *logging
 networks:
   # Not "internal: true": Docker publishes no ports on an internal network.
   # Without masquerading, replies from the internet never find their way back to a
