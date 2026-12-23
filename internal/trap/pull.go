@@ -205,8 +205,11 @@ func readLink(dir string, now time.Time) *Link {
 	return l
 }
 
-// broken reports whether nothing came over the link for a while.
-func (l *Link) broken(now time.Time) bool { return l != nil && now.Sub(l.T) > pulseLate }
+// broken reports whether a late pulse is the fault of the link: it was not late yet when
+// the link last worked.
+func (l *Link) broken(pulse, now time.Time) bool {
+	return l != nil && now.Sub(pulse) > pulseLate && l.T.Sub(pulse) <= pulseLate
+}
 
 func (l *Link) why() string {
 	if w := troubles[l.Trouble]; w != "" {

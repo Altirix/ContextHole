@@ -113,7 +113,7 @@ pkgs.testers.runNixOSTest {
       lab.fail(f"echo id | {ssh} {to}")
       lab.fail(f"{ssh} -tt {to} < /dev/null | grep '\\$'")
       lab.fail(f"timeout 10 {ssh} -N -R 9999:127.0.0.1:9090 {to}")
-      lab.fail(f"echo 'get /etc/passwd /tmp/stolen' | sftp -i /root/key -P 52022 -o StrictHostKeyChecking=no {to} && test -s /tmp/stolen")
+      lab.fail(f"echo 'get /etc/passwd /tmp/stolen' | timeout 10 sftp -i /root/key -P 52022 -o StrictHostKeyChecking=no {to} && test -s /tmp/stolen")
       lab.execute(f"{ssh} -N -L 8888:127.0.0.1:52022 {to} >/dev/null 2>&1 & sleep 3")
       lab.fail("curl -s --max-time 5 --http0.9 http://127.0.0.1:8888/ | grep SSH")
       vps.fail("runuser -u contexthole-send -- touch /var/lib/contexthole/x")
@@ -121,7 +121,7 @@ pkgs.testers.runNixOSTest {
       vps.fail(f"runuser -u contexthole-send -- timeout 5 bash -c 'echo > /dev/tcp/{address}/9090'")
       vps.fail(f"runuser -u contexthole -- timeout 5 bash -c 'echo > /dev/tcp/{address}/9090'")
       # The server's log does not name the machine that copies.
-      print(vps.execute(f"journalctl --no-pager | grep -F {address}")[1])
+      vps.fail(f"journalctl --no-pager | grep -v 'banner exchange' | grep -F {address}")
 
       # What is copied stays, and a link that breaks is not taken for a trap that stopped.
       lines = "wc -l < /var/lib/contexthole-copy/events.jsonl"
@@ -131,7 +131,7 @@ pkgs.testers.runNixOSTest {
       assert int(lab.succeed(lines)) >= before
       vps.succeed("curl -sf http://127.0.0.1/.env")
       lab.wait_until_succeeds(f"test $({lines}) -gt {before}", timeout=30)
-      vps.succeed("systemctl stop sshd.service sshd.socket 'sshd@*' || true; pkill sshd || true")
+      vps.succeed("systemctl stop sshd.service; pkill sshd || true")
       lab.wait_until_succeeds(f"{state(lab)} | grep 'does not answer'", timeout=150)
       lab.succeed("journalctl -u contexthole-panel | grep 'may still be running'")
       lab.fail("journalctl -u contexthole-panel | grep 'The trap has stopped'")

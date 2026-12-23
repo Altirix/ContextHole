@@ -76,7 +76,7 @@ Also do this outside the machine, in your router or hypervisor:
 
 ## Good to know
 
-- **Your public address is visible on the server while you are connected.** It is not in the settings, and the SSH server does not log it for this key, but whoever takes over the server can see it. The same goes for your own SSH sign-ins. If that matters, send both through another address.
+- **Your public address is visible on the server while you are connected.** It is not in the settings, and the SSH server does not log it when this key signs in (a connection that fails may be logged), but whoever takes over the server can see it. The same goes for your own SSH sign-ins. If that matters, send both through another address.
 - **It runs some seconds behind.** The copying asks every 5 seconds.
 - **After a break it catches up.** The server keeps its log, so nothing is missed. An alert says that nothing arrives and why, and does not claim that the trap stopped.
 - **An alert tells you if the server's log lost events that you have.** That can be a crash of the server, a log you deleted, or somebody cleaning up.

@@ -45,6 +45,7 @@ func main() {
 	case "pull": // copies what a trap on another machine writes, for the dashboard here
 		err = run(startPull)
 	case "send": // answers that, over SSH
+		time.AfterFunc(time.Minute, func() { os.Exit(1) }) // a client that says nothing must not leave it behind
 		err = trap.Send(dataDir(), os.Stdin, os.Stdout)
 	case "lure":
 		err = lure(args)

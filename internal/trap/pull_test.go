@@ -337,7 +337,8 @@ func TestBrokenLinkIsNotAStoppedTrap(t *testing.T) {
 	at(5*time.Minute, wrongKey, false, "trap: Nothing arrives from the trap, because "+troubles["key"]+". It may still be running")
 	at(6*time.Minute, good, false, "trap: The trap has stopped. Nothing is caught until it runs again")
 	at(7*time.Minute, good, true, "trap: The trap is running again")
-	at(9*time.Minute, nobody, false, "trap: Nothing arrives from the trap, because "+troubles["connect"]+". It may still be running")
+	at(7*time.Minute+10*time.Second, good, false, "") // the pulse is always a bit older than the link
+	at(8*time.Minute+5*time.Second, nobody, false, "trap: Nothing arrives from the trap, because "+troubles["connect"]+". It may still be running")
 }
 
 // Whoever takes over the trap's server writes the answers.

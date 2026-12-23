@@ -369,7 +369,7 @@ func (f *Follower) watch(now time.Time) {
 	switch late := now.Sub(last) > pulseLate; {
 	case !late:
 		f.down = ""
-	case f.link.broken(now):
+	case f.link.broken(last, now):
 		f.down = "link"
 	default:
 		f.down = "trap"
