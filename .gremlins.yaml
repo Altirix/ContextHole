@@ -1,0 +1,9 @@
+# Mutation testing (github.com/go-gremlins/gremlins). It changes the code on purpose
+# and checks that a test notices. Run: gremlins unleash --schemata ./internal/trap
+# In December 2026 the trap was at 73% and the games at 94%. What is left is mostly
+# wording and layout. A drop below these limits means that tests stopped covering
+# something. No change to the code that releases the key or signs in may survive.
+unleash:
+  threshold:
+    efficacy: 68
+    mutant-coverage: 88

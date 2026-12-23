@@ -1,0 +1,69 @@
+name: test
+# GitHub counts every job in whole minutes, so what can share a runner does.
+on:
+  push:
+    paths-ignore: ["**.md", "bench/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: # a newer push replaces the run of an older one
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the changed code is found by comparing
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: tests with the race detector
+        run: go test -race -count=1 ./...
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: mutation testing of the changed code
+        # Shows what the tests miss. The limits are for the full run in
+        # mutation.yml: in a small change one harmless survivor would break them.
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=HEAD~1
+          go run github.com/go-gremlins/gremlins/cmd/gremlins@latest unleash --schemata --diff "$BEFORE" --output-statuses l ./internal/trap ./internal/games && code=0 || code=$?
+          case $code in
+            0 | 20) ;; # 20: no Go code of these packages changed
+            10 | 11) echo "::warning::Many changes to this code go unnoticed by the tests, see the log" ;;
+            *) exit $code ;;
+          esac
+      - name: fuzz
+        # Short fuzzing of the parsers a visitor drives directly. The seed corpus
+        # also runs as part of `go test`; this looks for new crashers each push.
+        run: |
+          failed=0
+          for target in FuzzDatabase FuzzShell FuzzPlay FuzzMCP FuzzTelnet FuzzScenario FuzzLog; do
+            go test ./internal/trap -run x -fuzz "$target\$" -fuzztime 90s || failed=1
+          done
+          exit $failed
+
+  docker:
+    # The container must be reachable, and must not be able to reach anything.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+      - run: sudo sh .github/docker-check.sh
+
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check -L

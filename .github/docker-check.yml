@@ -1,0 +1,11 @@
+# Only for docker-check.sh: Docker asks for the health every 30 seconds, and
+# "up --wait" would sit out that time at every start.
+services:
+  contexthole:
+    healthcheck:
+      test: ["CMD", "/contexthole", "health"]
+      interval: 1s
+  panel:
+    healthcheck:
+      test: ["CMD", "/contexthole", "health", "panel"]
+      interval: 1s

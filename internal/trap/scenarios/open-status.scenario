@@ -1,0 +1,32 @@
+# An ordinary status page, for bots that find a page of links to secrets too convenient.
+
+about:   First impression: a status page of a small platform team
+enabled: no
+when:    first
+share:   50
+
+=== page /
+<!doctype html>
+<html lang="en"><head><title>Platform status</title></head>
+<body>
+<h1>Platform status</h1>
+<table>
+<tr><td>app</td><td>ok</td></tr>
+<tr><td>billing</td><td>ok</td></tr>
+<tr><td>gateway</td><td>ok</td></tr>
+<tr><td>worker</td><td>degraded, retrying jobs</td></tr>
+<tr><td><a href="/recovery">key recovery</a></td><td>ok</td></tr>
+</table>
+<p><a href="/docs/oncall">On-call notes</a> <a href="/openapi.json">API</a></p>
+</body></html>
+
+=== page /robots.txt
+User-agent: *
+Disallow: /
+
+=== intro
+A key in escrow is split across the systems that use it. This service puts it together
+again, one share at a time. A system gives up its share once you have worked through what
+it asks, over the interface its owner uses day to day. The key's owner is told about every
+claim. Shares you recover stay with the claim.
+

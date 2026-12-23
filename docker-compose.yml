@@ -1,0 +1,88 @@
+services:
+  # The trap, for attackers. Nothing in here can reach the dashboard or its secrets.
+  contexthole:
+    build: .
+    image: contexthole-contexthole
+    command: trap
+    restart: unless-stopped
+    ports:
+      - "8080:8080" # docs/EXPOSE.md has more ports.
+    environment:
+      CH_PUBLIC_URL: ${CH_PUBLIC_URL:-}
+      CH_TRAP_ADDR: ${CH_TRAP_ADDR:-:8080}
+      CH_TLS_ADDR: ${CH_TLS_ADDR:-}
+      CH_SSH_ADDR: ${CH_SSH_ADDR:-}
+      CH_TELNET_ADDR: ${CH_TELNET_ADDR:-}
+      CH_POSTGRES_ADDR: ${CH_POSTGRES_ADDR:-}
+      GOMEMLIMIT: 400MiB
+      CH_CANARY_AWS: ${CH_CANARY_AWS:-}
+      CH_SCENARIOS: ${CH_SCENARIOS:-}
+      CH_TRUSTED_PROXIES: ${CH_TRUSTED_PROXIES:-}
+    volumes:
+      - data:/data
+      # docker-firewall.sh makes this folder when its rules are in place, and it is gone after
+      # a reboot. Without it Docker refuses to start the trap.
+      - type: bind
+        source: /run/contexthole-firewall-is-up
+        target: /firewall
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [trap]
+    # It never looks up a name. An address that nobody has keeps Docker from asking the
+    # resolver of the host for it, which would be a way out past the firewall.
+    dns: 192.0.2.1
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
+    cpus: 1
+  # The dashboard, for you. It reads the log of the trap and cannot change it.
+  panel:
+    image: contexthole-contexthole
+    command: panel
+    user: "65533:65532" # the group may read the log
+    depends_on: [contexthole]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090" # keep it on loopback
+    environment:
+      CH_PANEL_DATA: /panel
+      GOMEMLIMIT: 400MiB
+      CH_DASH_TOKEN: ${CH_DASH_TOKEN:-}
+      CH_WEBHOOK_URL: ${CH_WEBHOOK_URL:-}
+      CH_WEBHOOK_FORMAT: ${CH_WEBHOOK_FORMAT:-json}
+      CH_ALERTS: ${CH_ALERTS:-}
+    volumes:
+      - data:/data:ro
+      - panel:/panel
+    healthcheck:
+      test: ["CMD", "/contexthole", "health", "panel"]
+    networks: [panel]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
+    cpus: 1
+networks:
+  # Not "internal: true": Docker publishes no ports on an internal network.
+  # Without masquerading, replies from the internet never find their way back to a
+  # connection the trap starts. The host itself stays reachable until
+  # "docker-firewall.sh install" has run. The two networks cannot reach each other.
+  # IPv6 stays off, because docker-firewall.sh has rules for IPv4 only.
+  trap:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: contexthole0
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  # Only a webhook needs a way out, see docs/EXPOSE.md.
+  panel:
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: contexthole1
+      com.docker.network.bridge.enable_ip_masquerade: "${CH_ALLOW_OUT:-false}"
+volumes:
+  data:
+  panel:
