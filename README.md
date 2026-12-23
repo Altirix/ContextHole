@@ -10,6 +10,7 @@ longest living agents.
 
 - [How bots meet the trap](docs/BOTS.md), step by step
 - [Putting it on the internet](docs/EXPOSE.md): ports, NixOS, Docker, certificates
+- [The dashboard on a machine of its own](docs/PANEL.md), away from the trap
 - [Security review](docs/SECURITY.md)
 
 The idea comes from [Tracebit's research](https://agentic.tracebit.com/agents-play-games/).
@@ -141,6 +142,11 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_MAX_LOG_MB` | `1024` | Size limit of the event log. New games stop when it is reached |
 | `CH_DATA` | `data` | Folder of the trap, with the log and the lures |
 | `CH_PANEL_DATA` | the same | Folder of the dashboard, with its token |
+| `CH_PULL_ADDR`, `CH_PULL_USER` | none, `contexthole-send` | SSH address and user of a trap on another machine, for `contexthole pull`. See [PANEL.md](docs/PANEL.md) |
+| `CH_PULL_KEY_FILE`, `CH_PULL_HOST_KEY` | none | File with the private key, and the public host key that is accepted |
+| `CH_PULL_EVERY` | `5s` | How often it asks |
+| `CH_KEEP_DAYS` | `90` | Days after which events are deleted from the copy. 0 keeps everything |
+| `CH_MAX_COPY_MB` | `4096` | Size limit of the copy |
 
 Nothing is posted without a webhook. With one, `CH_ALERTS` picks what is worth an interruption:
 
@@ -149,7 +155,7 @@ Nothing is posted without a webhook. With one, `CH_ALERTS` picks what is worth a
 | `agent` | a visitor is likely an AI agent, once for each |
 | `canary` | the canary AWS key was picked up |
 | `lure` | a planted lure was followed, so somebody is reading that system |
-| `trap` | the trap stopped for a minute or came back, its log is 80% full or cannot be read |
+| `trap` | the trap stopped for a minute or came back, its log is 80% full, cannot be read or lost events, or nothing arrives from its machine |
 | `play` | an agent opened a claim, got into the fake database, tried a key, or stayed for 10 minutes, 1, 6 and 24 hours. Off by default |
 
 The dashboard sends them, so nothing is sent while the dashboard itself is down. It catches up

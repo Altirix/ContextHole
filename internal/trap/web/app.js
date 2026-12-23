@@ -180,9 +180,11 @@ const pages = {
         when(p.last), el("a", {className: "btn", href: `#/agents/${p.agent}`, textContent: "Open agent", "aria-label": `Open agent ${p.agent_name}`})]);
       if (s.log_bytes > s.log_max * 0.9) needs.unshift([badge("danger", "✕", "Log almost full"),
         el("div", {}, "New games stop when the event log is full", el("span", {className: "sub", textContent: "Raise CH_MAX_LOG_MB, or archive events.jsonl."})), "", ""]);
-      if (s.trap_down) needs.unshift([badge("danger", "✕", "Trap stopped"),
+      if (s.link_down) needs.unshift([badge("danger", "✕", "No link"),
+        el("div", {}, "Nothing arrives from the trap", el("span", {className: "sub", textContent: `The reason: ${s.link_down}. The trap may still be running. Everything here is from before.`})), new Date(s.pulse).getFullYear() > 2000 ? when(s.pulse) : "", ""]);
+      else if (s.trap_down) needs.unshift([badge("danger", "✕", "Trap stopped"),
         el("div", {}, "The trap is not running, so nothing is caught", el("span", {className: "sub", textContent: "Its log says why. Everything here is from before."})), new Date(s.pulse).getFullYear() > 2000 ? when(s.pulse) : "", ""]);
-      fill($("needs"), [followed, s.log_bytes > s.log_max * 0.9, s.trap_down], () => section(["Needs you", needs.length ? el("span", {className: "badge warn", textContent: needs.length}) : null].filter(Boolean), null,
+      fill($("needs"), [followed, s.log_bytes > s.log_max * 0.9, s.trap_down, s.link_down], () => section(["Needs you", needs.length ? el("span", {className: "badge warn", textContent: needs.length}) : null].filter(Boolean), null,
         table("needs", [["", "w-badge"], [""], ["", "right"], ["", "right"]], needs, "Nothing needs you. A planted lure that is followed shows here for 7 days.", 5)));
       fill($("hole"), [s.players.slice(0, shaftLimit).map(p => [p.id, p.playing, p.unseals, p.seconds]), s.playing, s.players_total, s.total_seconds, s.moves, s.placements, s.log_bytes], () => hole(s, followed));
       fill($("top"), s.players.slice(0, 5), () => section("Longest living agents", link("#/agents", "All agents"), agentTable("top", s.players.slice(0, 5), ranksOf(), true)));

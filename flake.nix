@@ -35,6 +35,10 @@
           inherit pkgs;
           module = self.nixosModules.default;
         };
+        apart = import ./nix/apart-test.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
       });
     };
 }

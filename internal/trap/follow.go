@@ -164,11 +164,12 @@ type Follower struct {
 	since  time.Time // later events raise alerts
 	mark   string    // file that keeps it
 	saved  time.Time
-	first  time.Time // when it began to wait for a pulse
-	down   bool
+	first  time.Time   // when it began to wait for a pulse
+	down   string      // what is wrong: trap, link or nothing
 	starts []time.Time // of the trap, in the last hour
 	told   time.Time   // when an alert last said that it starts too often
 	blind  bool        // the log could not be read
+	linked bool        // the link was read before
 	bad    int
 	skip   bool // in the middle of a line that is too long
 }
@@ -350,16 +351,38 @@ func (f *Follower) watch(now time.Time) {
 		f.countStarts(p.Started, now)
 		f.maxSize = cmp.Or(max(p.MaxLog, 0), f.maxSize)
 	}
+	replaced := time.Time{}
+	if f.link != nil {
+		replaced = f.link.Replaced
+	}
+	if f.link = readLink(f.dir, now); f.link != nil {
+		if f.linked && f.link.Replaced.After(replaced) {
+			f.alert("trap", "The log on the trap's server lost events that were copied before. The copy still has them", Event{})
+		}
+		f.linked = true
+	}
 	last := f.pulse
 	if last.Before(f.first) {
 		last = f.first // it may be starting
 	}
+	before := f.down
 	switch late := now.Sub(last) > pulseLate; {
-	case late && !f.down:
-		f.down = true
+	case !late:
+		f.down = ""
+	case f.link.broken(now):
+		f.down = "link"
+	default:
+		f.down = "trap"
+	}
+	switch {
+	case f.down == before:
+	case f.down == "link":
+		f.alert("trap", "Nothing arrives from the trap, because "+f.link.why()+". It may still be running", Event{})
+	case f.down == "trap":
 		f.alert("trap", "The trap has stopped. Nothing is caught until it runs again", Event{})
-	case !late && f.down:
-		f.down = false
+	case before == "link":
+		f.alert("trap", "The trap can be reached again", Event{})
+	default:
 		f.alert("trap", "The trap is running again", Event{})
 	}
 }

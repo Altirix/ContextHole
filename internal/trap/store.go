@@ -165,6 +165,7 @@ type Store struct {
 	Scenarios []*Scenario // set before the trap starts
 	follows   bool        // this copy belongs to the dashboard, which needs more than the trap
 	pulse     time.Time   // of the trap, for the dashboard
+	link      *Link       // to the trap, if that is on another machine
 	days      map[string]*day
 	places    []Placement
 	hits      map[string]hit   // last time each placement was followed, by name
@@ -294,10 +295,18 @@ func (s *Store) take(e Event, at int64) {
 	}
 	s.apply(e, at)
 	s.raise(before, *s.visitors[e.Visitor], e)
-	if !s.warned && s.size > s.maxSize/5*4 {
+	if !s.warned && s.filled() > s.maxSize/5*4 {
 		s.warned = true
 		s.alert("trap", "The event log is 80% full. New games stop when it is full", Event{T: e.T})
 	}
+}
+
+// filled is the size of the trap's own log. A copy of it may hold more.
+func (s *Store) filled() int64 {
+	if s.link != nil {
+		return s.link.Size
+	}
+	return s.size
 }
 
 // moves is a visitor's move count, 0 if the visitor is somehow gone.

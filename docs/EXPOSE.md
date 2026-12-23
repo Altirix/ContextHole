@@ -158,6 +158,8 @@ docker compose up -d
 
 ## The dashboard
 
+On NixOS it can run on another machine, away from the trap: [PANEL.md](PANEL.md). Otherwise it is here.
+
 It listens on loopback only. Reach it through your real SSH port, then open
 http://127.0.0.1:9090:
 

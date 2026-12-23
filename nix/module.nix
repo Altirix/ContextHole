@@ -13,16 +13,33 @@ let
   panelDir = "/var/lib/contexthole-panel";
   port = address: lib.toInt (lib.last (lib.splitString ":" address));
   addresses = types.coercedTo types.str lib.singleton (types.listOf types.str);
-  trapAddresses = cfg.listen ++ cfg.tls.listen ++ cfg.ssh.listen ++ cfg.telnet.listen ++ cfg.postgres.listen;
+  trapAddresses =
+    cfg.listen ++ cfg.tls.listen ++ cfg.ssh.listen ++ cfg.telnet.listen ++ cfg.postgres.listen;
   ports = lib.unique (map port trapAddresses);
   low = lib.any (p: p < 1024);
   webhook = cfg.webhook.urlFile != null;
   user = "contexthole"; # the trap, which attackers talk to
   panelUser = "contexthole-panel"; # the dashboard, which can only read the trap's log
-  bothUsers = [
-    user
-    panelUser
-  ];
+  pullUser = "contexthole-pull"; # copies the log of a trap on another machine to here
+  sendUser = "contexthole-send"; # hands that copy out, on the machine of the trap
+  trap = cfg.trap.enable;
+  panel = cfg.panel.enable;
+  pull = cfg.pull.address != null;
+  send = cfg.send.keys != [ ];
+  users =
+    lib.optional trap user
+    ++ lib.optional panel panelUser
+    ++ lib.optional pull pullUser
+    ++ lib.optional send sendUser;
+  copyDir = "/var/lib/contexthole-copy";
+  dataDir = if pull then copyDir else stateDir; # where the dashboard reads
+  pullPort = toString cfg.pull.port;
+  pull6 = pull && lib.hasInfix ":" cfg.pull.address;
+
+  # All that the other machine's key can start, whatever it asks for.
+  sendCommand = pkgs.writeShellScript "contexthole-send" ''
+    CH_DATA=${stateDir} exec ${lib.getExe cfg.package} send
+  '';
 
   # Without its firewall neither of them runs.
   firewallUnit = lib.optional cfg.blockOutgoing (
@@ -39,13 +56,25 @@ let
       echo "contexthole: run this with sudo" >&2
       exit 1
     fi
-    export CH_DATA=${stateDir} CH_PANEL_DATA=${panelDir}
+    export CH_DATA=${dataDir} CH_PANEL_DATA=${panelDir}
     ${lib.optionalString (
       cfg.publicUrl != null
     ) "export CH_PUBLIC_URL=${lib.escapeShellArg cfg.publicUrl}"}
     ${lib.optionalString (cfg.dashboardTokenFile != null) ''
       if [ "''${1:-}" = token ]; then
         exec ${pkgs.coreutils}/bin/cat ${lib.escapeShellArg cfg.dashboardTokenFile}
+      fi
+    ''}
+    ${lib.optionalString (!trap) ''
+      if [ "''${1:-}" = lure ]; then
+        echo "contexthole: run this on the machine of the trap" >&2
+        exit 1
+      fi
+    ''}
+    ${lib.optionalString (!panel) ''
+      if [ "''${1:-}" = token ]; then
+        echo "contexthole: run this on the machine of the dashboard" >&2
+        exit 1
       fi
     ''}
     case "''${1:-}" in
@@ -97,6 +126,63 @@ in
     package = mkOption {
       type = types.package;
       description = "The ContextHole package.";
+    };
+    trap.enable = mkOption {
+      type = types.bool;
+      default = cfg.pull.address == null;
+      defaultText = lib.literalExpression "pull.address == null";
+      description = "Run the trap on this machine.";
+    };
+    panel.enable = mkOption {
+      type = types.bool;
+      default = cfg.send.keys == [ ];
+      defaultText = lib.literalExpression "send.keys == [ ]";
+      description = "Run the dashboard and the alerts on this machine.";
+    };
+    send.keys = mkOption {
+      type = types.listOf types.singleLineStr;
+      default = [ ];
+      example = [ "ssh-ed25519 AAAA... contexthole-pull" ];
+      description = ''
+        For the machine of the trap: public SSH keys of machines that run the dashboard. Such a key can
+        read the log, the sign of life and the list of planted lures, over the real SSH server, and nothing else.
+      '';
+    };
+    pull = {
+      address = mkOption {
+        type = types.nullOr (types.strMatching "[0-9.]+|[0-9a-fA-F:]+");
+        default = null;
+        example = "203.0.113.7";
+        description = ''
+          For the machine of the dashboard: IP address of the machine of the trap. Its log is copied to
+          ${copyDir} over SSH. It is no name, so that the copying needs no name lookups.
+        '';
+      };
+      port = mkOption {
+        type = types.port;
+        default = 52022;
+        description = "Port of the real SSH server there, never the one of the fake shell.";
+      };
+      hostKey = mkOption {
+        type = types.singleLineStr;
+        example = "ssh-ed25519 AAAA...";
+        description = "Public host key of that SSH server, from /etc/ssh/ssh_host_ed25519_key.pub there. No other is accepted.";
+      };
+      keyFile = mkOption {
+        type = types.path;
+        example = "/run/secrets/contexthole-pull";
+        description = "File with the private SSH key, whose public half is in send.keys there.";
+      };
+      maxMegabytes = mkOption {
+        type = types.ints.positive;
+        default = 4096;
+        description = "Size limit of the copy. Copying stops when it is reached, and an alert goes out.";
+      };
+    };
+    keepDays = mkOption {
+      type = types.ints.unsigned;
+      default = 90;
+      description = "Days after which events are deleted from the copy of the log. 0 keeps everything.";
     };
     listen = mkOption {
       type = addresses;
@@ -256,17 +342,45 @@ in
       }
       {
         assertion =
-          !config.services.openssh.enable
+          !trap
+          || !config.services.openssh.enable
           || lib.intersectLists (map port cfg.ssh.listen) config.services.openssh.ports == [ ];
         message = "services.contexthole.ssh.listen uses a port of the real SSH server. Set services.openssh.ports to another one.";
       }
       {
-        assertion = !cfg.blockOutgoing || config.networking.nftables.enable || config.networking.firewall.enable;
+        assertion =
+          !cfg.blockOutgoing || config.networking.nftables.enable || config.networking.firewall.enable;
         message = "services.contexthole.blockOutgoing needs the firewall or nftables.";
+      }
+      {
+        assertion = !send || trap && config.services.openssh.enable;
+        message = "services.contexthole.send.keys needs the trap and the real SSH server on this machine.";
+      }
+      {
+        assertion = !pull || !trap;
+        message = "services.contexthole.pull is for a machine without a trap of its own.";
+      }
+      {
+        assertion = panel || !webhook;
+        message = "services.contexthole.webhook belongs on the machine of the dashboard, which sends the alerts.";
       }
     ];
 
-    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall ports;
+    networking.firewall.allowedTCPPorts = lib.mkIf (cfg.openFirewall && trap) ports;
+
+    # The key of the dashboard's machine. A Match block ends only at the next one.
+    services.openssh.extraConfig = lib.mkIf send (
+      lib.mkAfter ''
+        Match User ${sendUser}
+          AuthenticationMethods publickey
+          ForceCommand ${sendCommand}
+          DisableForwarding yes
+          PermitTTY no
+          PermitUserRC no
+          LogLevel ERROR
+        Match all
+      ''
+    );
 
     # Replies to visitors belong to connections that they started, so those still pass.
     networking.nftables.tables = lib.mkIf (cfg.blockOutgoing && config.networking.nftables.enable) {
@@ -275,12 +389,13 @@ in
         content = ''
           chain output {
             type filter hook output priority filter; policy accept;
-            meta skuid { ${lib.concatStringsSep ", " bothUsers} } jump guarded
+            ${lib.concatMapStringsSep "\n    " (u: "meta skuid ${u} jump guarded") users}
           }
-          # Only for those two. The kernel's own packets have no user, and IPv6 needs them.
+          # Only for those. The kernel's own packets have no user, and IPv6 needs them.
           chain guarded {
             ct state established,related accept
-            meta skuid ${user} drop
+            ${lib.optionalString pull "meta skuid ${pullUser} ${if pull6 then "ip6" else "ip"} daddr ${cfg.pull.address} tcp dport ${pullPort} accept"}
+            ${lib.optionalString panel "meta skuid != ${panelUser} drop"}
             ${lib.optionalString webhook ''
               meta l4proto { tcp, udp } th dport 53 accept
               ip daddr != { ${private4} } tcp dport 443 accept
@@ -293,7 +408,7 @@ in
     };
     # The build checks the rules in a sandbox, where these users do not exist.
     networking.nftables.preCheckRuleset = lib.mkIf cfg.blockOutgoing ''
-      sed -i -e 's/skuid { ${lib.concatStringsSep ", " bothUsers} }/skuid nobody/' -e 's/skuid ${user} /skuid nobody /' ruleset.conf
+      sed -i -E 's/skuid (!= )?contexthole[a-z-]* /skuid \1nobody /' ruleset.conf
     '';
     networking.firewall.extraCommands =
       lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
@@ -303,13 +418,16 @@ in
             # Closed first, so that there is no gap while the rules are made again.
             $t -w -I contexthole -j DROP
             while $t -w -D contexthole 2 2>/dev/null; do :; done
-            for u in ${toString bothUsers}; do
+            for u in ${toString users}; do
               $t -w -C OUTPUT -m owner --uid-owner $u -j contexthole 2>/dev/null ||
                 $t -w -A OUTPUT -m owner --uid-owner $u -j contexthole
             done
             $t -w -A contexthole -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-            $t -w -A contexthole -m owner --uid-owner ${user} -j DROP
           done
+          ${lib.optionalString pull "${
+            if pull6 then "ip6tables" else "iptables"
+          } -w -A contexthole -m owner --uid-owner ${pullUser} -d ${cfg.pull.address} -p tcp --dport ${pullPort} -j RETURN"}
+          ${lib.optionalString panel "ip46tables -A contexthole -m owner ! --uid-owner ${panelUser} -j DROP"}
           ${lib.optionalString webhook ''
             for p in udp tcp; do
               ip46tables -A contexthole -p $p --dport 53 -j RETURN
@@ -324,24 +442,28 @@ in
     networking.firewall.extraStopCommands =
       lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
         ''
-          for u in ${toString bothUsers}; do
+          for u in ${toString users}; do
             ip46tables -D OUTPUT -m owner --uid-owner $u -j contexthole 2>/dev/null || true
           done
         '';
 
-    users.users.${user} = {
-      isSystemUser = true;
-      group = user;
-    };
-    users.users.${panelUser} = {
-      isSystemUser = true;
-      group = panelUser;
-      extraGroups = [ user ]; # to read the log
-    };
-    users.groups.${user} = { };
-    users.groups.${panelUser} = { };
+    users.users = lib.mkMerge [
+      (lib.genAttrs users (u: {
+        isSystemUser = true;
+        group = u;
+      }))
+      (lib.mkIf panel { ${panelUser}.extraGroups = [ (if pull then pullUser else user) ]; }) # to read the log
+      (lib.mkIf send {
+        ${sendUser} = {
+          extraGroups = [ user ];
+          shell = pkgs.bash; # the SSH server starts the command with it
+          openssh.authorizedKeys.keys = map (k: "restrict,command=\"${sendCommand}\" ${k}") cfg.send.keys;
+        };
+      })
+    ];
+    users.groups = lib.genAttrs users (_: { });
 
-    systemd.services.contexthole = {
+    systemd.services.contexthole = lib.mkIf trap {
       description = "ContextHole honeypot";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
@@ -386,14 +508,49 @@ in
       };
     };
 
-    systemd.services.contexthole-panel = {
+    systemd.services.contexthole-pull = lib.mkIf pull {
+      description = "Copy of the log of a ContextHole trap on another machine";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ] ++ firewallUnit;
+      requires = firewallUnit;
+      environment = {
+        CH_DATA = copyDir;
+        CH_PULL_ADDR = "${if pull6 then "[${cfg.pull.address}]" else cfg.pull.address}:${pullPort}";
+        CH_PULL_USER = sendUser;
+        CH_PULL_HOST_KEY = cfg.pull.hostKey;
+        CH_PULL_KEY_FILE = "%d/key";
+        CH_KEEP_DAYS = toString cfg.keepDays;
+        CH_MAX_COPY_MB = toString cfg.pull.maxMegabytes;
+        GOMEMLIMIT = "400MiB";
+      };
+      serviceConfig = hardening [ ] // {
+        ExecStart = "${lib.getExe cfg.package} pull";
+        User = pullUser;
+        Group = pullUser;
+        StateDirectory = "contexthole-copy";
+        StateDirectoryMode = "0750"; # the dashboard's user is in the group
+        UMask = "0077";
+        InaccessiblePaths = [ "-${panelDir}" ];
+        RestrictAddressFamilies = [
+          "AF_INET"
+          "AF_INET6"
+        ];
+        # The same as the firewall says, by other means.
+        IPAddressDeny = "any";
+        IPAddressAllow = cfg.pull.address;
+        LoadCredential = "key:${cfg.pull.keyFile}";
+      };
+    };
+
+    systemd.services.contexthole-panel = lib.mkIf panel {
       description = "ContextHole dashboard and alerts";
       wantedBy = [ "multi-user.target" ];
       # The trap makes the folder, but may fail and be reported.
-      after = [ "contexthole.service" ] ++ firewallUnit;
+      after = [ (if pull then "contexthole-pull.service" else "contexthole.service") ] ++ firewallUnit;
       requires = firewallUnit;
       environment = {
-        CH_DATA = stateDir;
+        CH_DATA = dataDir;
         CH_PANEL_DATA = panelDir;
         CH_DASH_ADDR = cfg.dashboardListen;
         CH_WEBHOOK_FORMAT = cfg.webhook.format;
