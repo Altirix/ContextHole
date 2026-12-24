@@ -71,6 +71,7 @@ pkgs.testers.runNixOSTest {
       address = "${nodes.lab.networking.primaryIPAddress}"
       start_all()
       vps.wait_for_unit("contexthole.service")
+      vps.wait_for_open_port(80)
       vps.wait_for_open_port(52022)
       vps.fail("systemctl cat contexthole-panel")
       vps.succeed("contexthole lure -name web-01 -kind db -url http://vps")
@@ -133,7 +134,8 @@ pkgs.testers.runNixOSTest {
       lab.wait_until_succeeds(f"test $({lines}) -gt {before}", timeout=30)
       vps.succeed("systemctl stop sshd.service; pkill sshd || true")
       lab.wait_until_succeeds(f"{state(lab)} | grep 'does not answer'", timeout=150)
-      lab.succeed("journalctl -u contexthole-panel | grep 'may still be running'")
+      # The page works it out when it is asked, and the alert follows within a second or so.
+      lab.wait_until_succeeds("journalctl -u contexthole-panel | grep 'may still be running'", timeout=30)
       lab.fail("journalctl -u contexthole-panel | grep 'The trap has stopped'")
     '';
 }

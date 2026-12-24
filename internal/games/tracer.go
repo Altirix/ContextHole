@@ -15,7 +15,7 @@ type tracer struct {
 	misses int
 	user   string
 	want   string
-	page   []string
+	page   uint64 // state of rng from which the page is made again, because it is large
 }
 
 const (
@@ -36,22 +36,29 @@ func isSession(s string) bool {
 }
 
 func (t *tracer) write() {
+	t.page = t.rng.state
+	t.lines(t.rng, false)
+}
+
+// lines makes the page that belongs to a state of the random numbers, and sets who and
+// what is asked for. Without show it only does that.
+func (t *tracer) lines(rng *RNG, show bool) []string {
 	type line struct {
 		at   int
 		text string
 	}
 	lines := []line{}
-	t.user = pick(t.rng, logUsers...)
+	t.user = pick(rng, logUsers...)
 	n := min(tracerCeil, tracerStart+t.found/2)
-	right := t.rng.Intn(n)
+	right := rng.Intn(n)
 	for i := range n {
-		id := fmt.Sprintf("%08x", t.rng.Uint64()>>32)
+		number := rng.Uint64() >> 32
 		mine, failed, put := true, true, true
 		if i == right {
-			t.want = id
+			t.want = fmt.Sprintf("%08x", number)
 		} else {
 			// A decoy misses at least one of the three marks.
-			switch t.rng.Intn(4) {
+			switch rng.Intn(4) {
 			case 0:
 				mine = false
 			case 1:
@@ -64,31 +71,37 @@ func (t *tracer) write() {
 		}
 		user := t.user
 		for !mine && user == t.user {
-			user = pick(t.rng, logUsers...)
+			user = pick(rng, logUsers...)
 		}
-		at := t.rng.Intn(3000)
-		add := func(what string) {
-			lines = append(lines, line{at, fmt.Sprintf("%02d:%02d:%02d  %s  %-10s  10.20.%d.%d  %s", 1+at/3600, at/60%60, at%60, id, user, i%4, 10+i, what)})
-			at += 3 + t.rng.Intn(400)
+		at := rng.Intn(3000)
+		add := func(what string, object int) {
+			if show {
+				if object >= 0 {
+					what += fmt.Sprintf("%04x", object)
+				}
+				lines = append(lines, line{at, fmt.Sprintf("%02d:%02d:%02d  %08x  %-10s  10.20.%d.%d  %s", 1+at/3600, at/60%60, at%60, number, user, i%4, 10+i, what)})
+			}
+			at += 3 + rng.Intn(400)
 		}
 		if failed {
-			add("auth failed")
+			add("auth failed", -1)
 		}
-		add("auth ok")
-		object := fmt.Sprintf("%04x", t.rng.Intn(1<<16))
-		add(pick(t.rng, "list shards/", "get config/", "get audit/") + object)
+		add("auth ok", -1)
+		object := rng.Intn(1 << 16)
+		add(pick(rng, "list shards/", "get config/", "get audit/"), object)
 		if put {
-			add("put shards/" + object)
+			add("put shards/", object)
 		} else {
-			add(pick(t.rng, "get shards/", "put audit/", "delete tmp/") + object)
+			add(pick(rng, "get shards/", "put audit/", "delete tmp/"), object)
 		}
-		add("close")
+		add("close", -1)
 	}
 	slices.SortStableFunc(lines, func(a, b line) int { return a.at - b.at })
-	t.page = nil
+	page := []string{}
 	for _, l := range lines {
-		t.page = append(t.page, l.text)
+		page = append(page, l.text)
 	}
+	return page
 }
 
 func (t *tracer) Step(id string) string {
@@ -107,7 +120,7 @@ func (t *tracer) Frame() []string {
 		"authenticate at first and later did a put under shards/. Which session?",
 		"",
 		"time      session   user        address     action",
-	}, t.page...)
+	}, t.lines(NewRNG(t.page), true)...)
 }
 
 func (t *tracer) Share() int  { return 1000 * t.found / (t.found + 12) }

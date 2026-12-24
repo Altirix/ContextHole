@@ -4,6 +4,7 @@ package trap
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"encoding/binary"
@@ -16,6 +17,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -75,6 +77,8 @@ type Event struct {
 	Opening  string `json:"opening,omitempty"`  // the first impression, on a visitor's first event
 	Scenario string `json:"scenario,omitempty"` // that began here, or whose clue was read
 	Held     bool   `json:"held,omitempty"`     // it fits, but this visitor is kept without it to compare
+
+	page string // that Path asks for, while the event is applied
 }
 
 // track points at the logged moves of one cabinet. The moves themselves stay on
@@ -170,6 +174,8 @@ type Store struct {
 	dir       string
 	log       *os.File
 	size      int64
+	oldest    time.Time // event in the log
+	since     time.Time // the same of those that came in since Expire began
 	maxSize   int64
 	visitors  map[string]*visitor
 	byIP      map[string]string
@@ -219,9 +225,10 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 	}
 	s := newStore(dir, maxSize, alert)
 	s.log = f
-	r := bufio.NewReader(f)
+	r, d := bufio.NewReaderSize(f, maxLogLine), decoder{}
+	var e Event
 	for {
-		line, err := r.ReadBytes('\n')
+		line, err := nextLine(r)
 		if err == io.EOF {
 			// A line without a newline is a write cut short by a crash.
 			if len(line) > 0 {
@@ -236,17 +243,40 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 		}
 		at := s.size
 		s.size += int64(len(line))
-		var e Event
-		if err := json.Unmarshal(line, &e); err != nil {
+		e = Event{}
+		if err := d.event(line, &e); err != nil {
 			return nil, fmt.Errorf("events.jsonl near byte %d: %w", s.size, err)
 		}
 		s.charge(e.IP, len(line))
+		s.dated(e.T)
 		s.apply(e, at)
 	}
 	if _, err := f.Seek(s.size, io.SeekStart); err != nil {
 		return nil, err
 	}
+	debug.FreeOSMemory() // most of what the reading took is not needed again
 	return s, s.refreshPlacements()
+}
+
+// nextLine is ReadBytes for lines, without a copy of each. It is only good until the next one.
+func nextLine(r *bufio.Reader) ([]byte, error) {
+	line, err := r.ReadSlice('\n')
+	if err == bufio.ErrBufferFull { // longer than the trap ever writes
+		start := bytes.Clone(line)
+		line, err = r.ReadBytes('\n')
+		line = append(start, line...)
+	}
+	return line, err
+}
+
+// dated remembers when the oldest event was. The clock may have been set back.
+func (s *Store) dated(t time.Time) {
+	if s.oldest.IsZero() || t.Before(s.oldest) {
+		s.oldest = t
+	}
+	if s.since.IsZero() || t.Before(s.since) {
+		s.since = t
+	}
 }
 
 func (s *Store) Close() error { return s.log.Close() }
@@ -286,6 +316,7 @@ func (s *Store) record(e Event) error {
 	}
 	at := s.size
 	s.size += int64(n)
+	s.dated(e.T)
 	s.take(e, at)
 	s.cast(s.visitors[e.Visitor], e)
 	return nil
@@ -344,6 +375,9 @@ func (s *Store) charge(ip string, n int) {
 
 // budgetKey groups IPv6 addresses by /48, the most that one customer usually gets.
 func budgetKey(ip string) string {
+	if !strings.Contains(ip, ":") {
+		return ip
+	}
 	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
 		if p, err := a.Prefix(48); err == nil {
 			return p.String()
@@ -395,6 +429,7 @@ func (s *Store) raise(before, after visitor, e Event) {
 // apply updates the state. It must depend on nothing but the event, because it
 // runs again for every logged event at startup. at is where the event is in the log.
 func (s *Store) apply(e Event, at int64) {
+	e.page = pageOf(e)
 	v := s.visitors[e.Visitor]
 	if v == nil {
 		s.evict(e.Visitor)
@@ -539,7 +574,7 @@ func (s *Store) apply(e Event, at int64) {
 	}
 	s.count(v, e)
 	s.linksIn(v, e)
-	e.Headers = nil
+	e.Headers, e.page = nil, ""
 	if e.Type != "moves" && e.Type != "view" {
 		e.Path, e.Body = clean(e.Path, 200), clean(e.Body, 300) // the log has the rest
 		if s.latest = append(s.latest, e); len(s.latest) > maxLatest {
@@ -555,8 +590,11 @@ func (s *Store) address(v *visitor, e Event) {
 		v.keys = addCapped(v.keys, ipKey(e.IP))
 	}
 	// Of a visitor that keeps changing its address, only the first ones are remembered.
-	if key := ipKey(e.IP); slices.Contains(v.IPs, e.IP) && (s.visitors[s.byIP[key]] == nil || e.T.Sub(s.visitors[s.byIP[key]].Last) > sameVisitor) {
-		s.byIP[key] = v.ID
+	key := ipKey(e.IP)
+	if last := s.byIP[key]; last != v.ID && slices.Contains(v.IPs, e.IP) {
+		if o := s.visitors[last]; o == nil || e.T.Sub(o.Last) > sameVisitor {
+			s.byIP[key] = v.ID
+		}
 	}
 }
 

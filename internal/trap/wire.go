@@ -158,6 +158,23 @@ var (
 	secretValue = regexp.MustCompile(`(?i)\b(bearer|basic|digest|negotiate|ntlm|token|apikey)\s+\S|\beyJ[A-Za-z0-9_-]{8}|://[^/\s@]*@|-----BEGIN`)
 )
 
+// Every header of every request is looked at, and most need no regexp to see that they are
+// harmless. Each match of the two above has one of these words in it.
+var (
+	secretNames  = []string{"cookie", "auth", "token", "secret", "passw", "pwd", "session", "credential", "signature", "jwt", "csrf", "key", "private"}
+	secretValues = []string{"bearer", "basic", "digest", "negotiate", "ntlm", "token", "apikey", "eyj", "://", "-----begin"}
+)
+
+func holds(re *regexp.Regexp, words []string, s string) bool {
+	if plain(s) { // others have letters that only the regexp takes for these
+		low := strings.ToLower(s)
+		if !slices.ContainsFunc(words, func(w string) bool { return strings.Contains(low, w) }) {
+			return false
+		}
+	}
+	return re.MatchString(s)
+}
+
 // headersOf lists the headers of a request in the order they came, as "Name: value".
 func headersOf(r *http.Request, w *webConn) []string {
 	var names []string
@@ -189,7 +206,7 @@ func headersOf(r *http.Request, w *webConn) []string {
 			value = ""
 		}
 		line := clean(name, 60)
-		if secretName.MatchString(key) || secretValue.MatchString(value) {
+		if holds(secretName, secretNames, key) || holds(secretValue, secretValues, value) {
 			line += ": (removed)"
 		} else if value != "" {
 			line += ": " + clean(value, 200)

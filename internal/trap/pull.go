@@ -153,10 +153,17 @@ func resume(log io.ReaderAt, size int64, q ask) (at int64, missing int, err erro
 
 // lastLines hashes up to n lines that end at size, newest first. Nothing may follow the last one.
 func lastLines(f io.ReaderAt, size int64, n int) ([]string, error) {
-	start := max(0, size-anchorBytes)
-	b, err := io.ReadAll(io.NewSectionReader(f, start, size-start))
-	if err != nil || len(b) == 0 || b[len(b)-1] != '\n' {
+	most := int64(anchorBytes)
+	if n == 1 {
+		most = maxLogLine // the usual request, every few seconds
+	}
+	start := max(0, size-most)
+	b := make([]byte, size-start)
+	if _, err := f.ReadAt(b, start); err != nil && err != io.EOF {
 		return nil, err
+	}
+	if len(b) == 0 || b[len(b)-1] != '\n' {
+		return nil, nil
 	}
 	var out []string
 	for len(b) > 0 && len(out) < n {
