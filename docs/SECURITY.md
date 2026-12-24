@@ -64,7 +64,7 @@ Added after the reviews above, and checked since by a reviewer that did not writ
 
 ## What is left
 
-- **Whoever takes over the trap owns its log.** They could add made-up visitors, delete real ones, keep the sign of life going or fill the disk. They would not reach the dashboard's token or the webhook. A dashboard [on another machine](PANEL.md) keeps the events that it copied before. `contexthole serve` still runs both in one process and is only for trying it out. The host should hold nothing else of value.
+- **Whoever takes over the trap owns its log.** They could add made-up visitors, delete real ones, keep the sign of life going or fill the disk. They would not reach the dashboard's token or the webhook. A dashboard [on another machine](PANEL.md) keeps the events that it copied before. `chhp serve` still runs both in one process and is only for trying it out. The host should hold nothing else of value.
 - **The trap's server sees the public address of the machine that copies**, as it sees yours when you sign in.
 - **Alerts that wait for the webhook are lost if the dashboard restarts.** They are still in the journal and on the dashboard.
 - **IPv6 visitors on Docker** arrive with the address of the Docker network, so they count as one visitor. NixOS sees the real address.

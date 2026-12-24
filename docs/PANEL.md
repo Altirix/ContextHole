@@ -5,21 +5,21 @@ small VM, and keeps a copy of the log there. Both need NixOS.
 
 ```
 trap's server                              your machine
-contexthole  ->  log  <--- SSH, read only ---  contexthole-pull  ->  copy  ->  contexthole-panel
+chhp  ->  log  <--- SSH, read only ---  chhp-pull  ->  copy  ->  chhp-panel
 ```
 
 - Your machine connects to the server. The server never connects to you, and its settings hold no address of yours.
 - The key can start one command there, which prints new parts of three files: the log, the sign of life of the trap and the list of planted lures. It cannot get a shell, a file or a tunnel.
 - The copy only grows. Whoever takes over the server can make up new events, but not delete the ones that you have.
-- The dashboard cannot change anything on the trap. It never could, on one machine either. Settings are in Nix, and `contexthole lure` runs on the server.
+- The dashboard cannot change anything on the trap. It never could, on one machine either. Settings are in Nix, and `chhp lure` runs on the server.
 
 ## 1. Make the key
 
 On the machine of the dashboard, as root. With sops-nix or agenix, put the private half there instead:
 
 ```
-ssh-keygen -t ed25519 -N "" -C contexthole-pull -f /root/contexthole-pull
-cat /root/contexthole-pull.pub
+ssh-keygen -t ed25519 -N "" -C chhp-pull -f /root/chhp-pull
+cat /root/chhp-pull.pub
 ```
 
 ## 2. The server of the trap
@@ -32,11 +32,11 @@ services.contexthole = {
   enable = true;
   openFirewall = true;
   ssh.listen = [ ":22" ];
-  send.keys = [ "ssh-ed25519 AAAA... contexthole-pull" ];
+  send.keys = [ "ssh-ed25519 AAAA... chhp-pull" ];
 };
 ```
 
-If you set `services.openssh.settings.AllowUsers`, add `contexthole-send` to it. Then read the host key:
+If you set `services.openssh.settings.AllowUsers`, add `chhp-send` to it. Then read the host key:
 
 ```
 cat /etc/ssh/ssh_host_ed25519_key.pub
@@ -51,14 +51,14 @@ services.contexthole = {
     address = "203.0.113.7"; # of the server, an IP address
     port = 52022; # of its real SSH server
     hostKey = "ssh-ed25519 AAAA...";
-    keyFile = "/root/contexthole-pull";
+    keyFile = "/root/chhp-pull";
   };
   dashboardListen = "0.0.0.0:9090";
 };
 networking.firewall.interfaces.eth0.allowedTCPPorts = [ 9090 ]; # the interface on your own network
 ```
 
-The webhook, `alerts` and `dashboardTokenFile` belong here too. After the rebuild, `sudo contexthole token` prints the token.
+The webhook, `alerts` and `dashboardTokenFile` belong here too. After the rebuild, `sudo chhp token` prints the token.
 
 The dashboard speaks plain HTTP. On a network that you do not trust, leave `dashboardListen` as
 it is and use an SSH tunnel or a proxy with TLS. Never open it to the internet.
@@ -87,5 +87,5 @@ Also do this outside the machine, in your router or hypervisor:
 To check the key, on the machine of the dashboard. It prints one line with numbers and then some of the log, whatever command you put at the end:
 
 ```
-echo '{}' | ssh -i /root/contexthole-pull -p 52022 contexthole-send@203.0.113.7 id | head -c 300
+echo '{}' | ssh -i /root/chhp-pull -p 52022 chhp-send@203.0.113.7 id | head -c 300
 ```

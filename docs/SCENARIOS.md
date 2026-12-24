@@ -71,7 +71,7 @@ session-log first. It is only reading.
 Check it. It lists every scenario, and says what is wrong with a file:
 
 ```
-contexthole scenarios ./scenarios
+chhp scenarios ./scenarios
 ```
 
 Then point `CH_SCENARIOS` at the folder and restart. For Docker, put the folder next to

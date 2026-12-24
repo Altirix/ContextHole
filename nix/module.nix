@@ -1,4 +1,7 @@
 # The honeypot as a systemd service, without Docker.
+#
+# What the running machine shows (services, users, folders, the command) is called chhp, so that nobody who gets
+# into it can look the program up by its name. The options keep the name contexthole.
 {
   config,
   lib,
@@ -9,8 +12,13 @@
 let
   cfg = config.services.contexthole;
   inherit (lib) mkOption types;
-  stateDir = "/var/lib/contexthole";
-  panelDir = "/var/lib/contexthole-panel";
+  stateDir = "/var/lib/chhp";
+  panelDir = "/var/lib/chhp-panel";
+  # The folders had other names up to v0.1.0.
+  oldDirs =
+    lib.optionalAttrs trap { "/var/lib/contexthole" = stateDir; }
+    // lib.optionalAttrs panel { "/var/lib/contexthole-panel" = panelDir; }
+    // lib.optionalAttrs pull { "/var/lib/contexthole-copy" = copyDir; };
   port = address: lib.toInt (lib.last (lib.splitString ":" address));
   addresses = types.coercedTo types.str lib.singleton (types.listOf types.str);
   trapAddresses =
@@ -18,10 +26,10 @@ let
   ports = lib.unique (map port trapAddresses);
   low = lib.any (p: p < 1024);
   webhook = cfg.webhook.urlFile != null;
-  user = "contexthole"; # the trap, which attackers talk to
-  panelUser = "contexthole-panel"; # the dashboard, which can only read the trap's log
-  pullUser = "contexthole-pull"; # copies the log of a trap on another machine to here
-  sendUser = "contexthole-send"; # hands that copy out, on the machine of the trap
+  user = "chhp"; # the trap, which attackers talk to
+  panelUser = "chhp-panel"; # the dashboard, which can only read the trap's log
+  pullUser = "chhp-pull"; # copies the log of a trap on another machine to here
+  sendUser = "chhp-send"; # hands that copy out, on the machine of the trap
   trap = cfg.trap.enable;
   panel = cfg.panel.enable;
   pull = cfg.pull.address != null;
@@ -31,13 +39,13 @@ let
     ++ lib.optional panel panelUser
     ++ lib.optional pull pullUser
     ++ lib.optional send sendUser;
-  copyDir = "/var/lib/contexthole-copy";
+  copyDir = "/var/lib/chhp-copy";
   dataDir = if pull then copyDir else stateDir; # where the dashboard reads
   pullPort = toString cfg.pull.port;
   pull6 = pull && lib.hasInfix ":" cfg.pull.address;
 
   # All that the other machine's key can start, whatever it asks for.
-  sendCommand = pkgs.writeShellScript "contexthole-send" ''
+  sendCommand = pkgs.writeShellScript "chhp-send" ''
     CH_DATA=${stateDir} exec ${lib.getExe cfg.package} send
   '';
 
@@ -58,7 +66,7 @@ let
     }
   );
   # The program itself reads them during the build, so a mistake shows before the switch.
-  scenarioCheck = pkgs.runCommand "contexthole-scenarios" scenarioSettings ''
+  scenarioCheck = pkgs.runCommand "chhp-scenarios" scenarioSettings ''
     ${lib.getExe cfg.package} scenarios >$out
   '';
   # A folder outside the store is not there during the build.
@@ -67,9 +75,9 @@ let
     && pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform;
 
   # Each command runs as the user whose files it needs, and the others as nobody.
-  command = pkgs.writeShellScriptBin "contexthole" ''
+  command = pkgs.writeShellScriptBin "chhp" ''
     if [ "$(${pkgs.coreutils}/bin/id -u)" != 0 ]; then
-      echo "contexthole: run this with sudo" >&2
+      echo "chhp: run this with sudo" >&2
       exit 1
     fi
     export CH_DATA=${dataDir} CH_PANEL_DATA=${panelDir}
@@ -85,13 +93,13 @@ let
     ''}
     ${lib.optionalString (!trap) ''
       if [ "''${1:-}" = lure ]; then
-        echo "contexthole: run this on the machine of the trap" >&2
+        echo "chhp: run this on the machine of the trap" >&2
         exit 1
       fi
     ''}
     ${lib.optionalString (!panel) ''
       if [ "''${1:-}" = token ]; then
-        echo "contexthole: run this on the machine of the dashboard" >&2
+        echo "chhp: run this on the machine of the dashboard" >&2
         exit 1
       fi
     ''}
@@ -161,7 +169,7 @@ in
     send.keys = mkOption {
       type = types.listOf types.singleLineStr;
       default = [ ];
-      example = [ "ssh-ed25519 AAAA... contexthole-pull" ];
+      example = [ "ssh-ed25519 AAAA... chhp-pull" ];
       description = ''
         For the machine of the trap: public SSH keys of machines that run the dashboard. Such a key can
         read the log, the sign of life and the list of planted lures, over the real SSH server, and nothing else.
@@ -189,7 +197,7 @@ in
       };
       keyFile = mkOption {
         type = types.path;
-        example = "/run/secrets/contexthole-pull";
+        example = "/run/secrets/chhp-pull";
         description = "File with the private SSH key, whose public half is in send.keys there.";
       };
       maxMegabytes = mkOption {
@@ -278,7 +286,7 @@ in
     dashboardTokenFile = mkOption {
       type = types.nullOr types.path;
       default = null;
-      example = "/run/secrets/contexthole-token";
+      example = "/run/secrets/chhp-token";
       description = "File with the dashboard token, at least 16 characters. Without it, one is made in ${panelDir}/dashboard-token.";
     };
     scenarios = mkOption {
@@ -416,7 +424,7 @@ in
 
     # Replies to visitors belong to connections that they started, so those still pass.
     networking.nftables.tables = lib.mkIf (cfg.blockOutgoing && config.networking.nftables.enable) {
-      contexthole = {
+      chhp = {
         family = "inet";
         content = ''
           chain output {
@@ -440,44 +448,53 @@ in
     };
     # The build checks the rules in a sandbox, where these users do not exist.
     networking.nftables.preCheckRuleset = lib.mkIf cfg.blockOutgoing ''
-      sed -i -E 's/skuid (!= )?contexthole[a-z-]* /skuid \1nobody /' ruleset.conf
+      sed -i -E 's/skuid (!= )?chhp[a-z-]* /skuid \1nobody /' ruleset.conf
     '';
     networking.firewall.extraCommands =
       lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
         ''
           for t in iptables ip6tables; do
-            $t -w -N contexthole 2>/dev/null || true
+            $t -w -N chhp 2>/dev/null || true
             # Closed first, so that there is no gap while the rules are made again.
-            $t -w -I contexthole -j DROP
-            while $t -w -D contexthole 2 2>/dev/null; do :; done
+            $t -w -I chhp -j DROP
+            while $t -w -D chhp 2 2>/dev/null; do :; done
             for u in ${toString users}; do
-              $t -w -C OUTPUT -m owner --uid-owner $u -j contexthole 2>/dev/null ||
-                $t -w -A OUTPUT -m owner --uid-owner $u -j contexthole
+              $t -w -C OUTPUT -m owner --uid-owner $u -j chhp 2>/dev/null ||
+                $t -w -A OUTPUT -m owner --uid-owner $u -j chhp
             done
-            $t -w -A contexthole -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+            $t -w -A chhp -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
           done
           ${lib.optionalString pull "${
             if pull6 then "ip6tables" else "iptables"
-          } -w -A contexthole -m owner --uid-owner ${pullUser} -d ${cfg.pull.address} -p tcp --dport ${pullPort} -j RETURN"}
-          ${lib.optionalString panel "ip46tables -A contexthole -m owner ! --uid-owner ${panelUser} -j DROP"}
+          } -w -A chhp -m owner --uid-owner ${pullUser} -d ${cfg.pull.address} -p tcp --dport ${pullPort} -j RETURN"}
+          ${lib.optionalString panel "ip46tables -A chhp -m owner ! --uid-owner ${panelUser} -j DROP"}
           ${lib.optionalString webhook ''
             for p in udp tcp; do
-              ip46tables -A contexthole -p $p --dport 53 -j RETURN
+              ip46tables -A chhp -p $p --dport 53 -j RETURN
             done
-            iptables -w -A contexthole -d ${lib.replaceStrings [ " " ] [ "" ] private4} -j DROP
-            ip6tables -w -A contexthole -d ${lib.replaceStrings [ " " ] [ "" ] private6} -j DROP
-            ip46tables -A contexthole -p tcp --dport 443 -j RETURN
+            iptables -w -A chhp -d ${lib.replaceStrings [ " " ] [ "" ] private4} -j DROP
+            ip6tables -w -A chhp -d ${lib.replaceStrings [ " " ] [ "" ] private6} -j DROP
+            ip46tables -A chhp -p tcp --dport 443 -j RETURN
           ''}
-          ip46tables -A contexthole -j DROP
-          ip46tables -D contexthole 1
+          ip46tables -A chhp -j DROP
+          ip46tables -D chhp 1
         '';
     networking.firewall.extraStopCommands =
       lib.mkIf (cfg.blockOutgoing && !config.networking.nftables.enable)
         ''
           for u in ${toString users}; do
-            ip46tables -D OUTPUT -m owner --uid-owner $u -j contexthole 2>/dev/null || true
+            ip46tables -D OUTPUT -m owner --uid-owner $u -j chhp 2>/dev/null || true
           done
         '';
+
+    # systemd gives the files to the new users when the services start.
+    system.activationScripts.chhp-folders = lib.concatStrings (
+      lib.mapAttrsToList (old: new: ''
+        if [ -d ${old} ] && [ ! -e ${new} ]; then
+          mv ${old} ${new}
+        fi
+      '') oldDirs
+    );
 
     users.users = lib.mkMerge [
       (lib.genAttrs users (u: {
@@ -495,8 +512,8 @@ in
     ];
     users.groups = lib.genAttrs users (_: { });
 
-    systemd.services.contexthole = lib.mkIf trap {
-      description = "ContextHole honeypot";
+    systemd.services.chhp = lib.mkIf trap {
+      description = "CHHP";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ] ++ firewallUnit;
@@ -526,7 +543,7 @@ in
         ExecStart = "${lib.getExe cfg.package} trap";
         User = user;
         Group = user;
-        StateDirectory = "contexthole";
+        StateDirectory = "chhp";
         StateDirectoryMode = "0750"; # the dashboard's user is in the group
         UMask = "0077";
         InaccessiblePaths = [ "-${panelDir}" ];
@@ -541,8 +558,8 @@ in
       };
     };
 
-    systemd.services.contexthole-pull = lib.mkIf pull {
-      description = "Copy of the log of a ContextHole trap on another machine";
+    systemd.services.chhp-pull = lib.mkIf pull {
+      description = "CHHP log copy";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ] ++ firewallUnit;
@@ -561,7 +578,7 @@ in
         ExecStart = "${lib.getExe cfg.package} pull";
         User = pullUser;
         Group = pullUser;
-        StateDirectory = "contexthole-copy";
+        StateDirectory = "chhp-copy";
         StateDirectoryMode = "0750"; # the dashboard's user is in the group
         UMask = "0077";
         InaccessiblePaths = [ "-${panelDir}" ];
@@ -576,11 +593,11 @@ in
       };
     };
 
-    systemd.services.contexthole-panel = lib.mkIf panel {
-      description = "ContextHole dashboard and alerts";
+    systemd.services.chhp-panel = lib.mkIf panel {
+      description = "CHHP dashboard and alerts";
       wantedBy = [ "multi-user.target" ];
       # The trap makes the folder, but may fail and be reported.
-      after = [ (if pull then "contexthole-pull.service" else "contexthole.service") ] ++ firewallUnit;
+      after = [ (if pull then "chhp-pull.service" else "chhp.service") ] ++ firewallUnit;
       requires = firewallUnit;
       environment = {
         CH_DATA = dataDir;
@@ -602,7 +619,7 @@ in
           "AF_INET6"
           "AF_UNIX"
         ];
-        StateDirectory = "contexthole-panel";
+        StateDirectory = "chhp-panel";
         StateDirectoryMode = "0700";
         UMask = "0077";
         LoadCredential =

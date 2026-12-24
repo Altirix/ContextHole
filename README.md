@@ -22,7 +22,7 @@ barrier**: some models ignored the games, and most still reached at least one ob
 
 ```
 docker compose -f docker-compose.yml -f docker-compose.trial.yml up -d --build
-docker compose exec panel /contexthole token
+docker compose exec panel /chhp token
 ```
 
 This is for a try on your own PC: only that PC reaches the trap. For real use, follow [docs/EXPOSE.md](docs/EXPOSE.md), which
@@ -30,7 +30,7 @@ sets up a firewall first. The second command prints the dashboard token. Open ht
 machine and sign in with it. Then send in some test agents:
 
 ```
-docker compose exec contexthole /contexthole simulate -agents 5
+docker compose exec contexthole /chhp simulate -agents 5
 ```
 
 ### On NixOS, without Docker
@@ -62,8 +62,8 @@ Then turn it on in the configuration of a host. This assumes that `inputs` is in
 After a rebuild, read the dashboard token and send in test agents:
 
 ```
-sudo contexthole token
-sudo contexthole simulate -agents 5
+sudo chhp token
+sudo chhp simulate -agents 5
 ```
 
 The other options are in [nix/module.nix](nix/module.nix). `dashboardListen` moves the dashboard
@@ -73,12 +73,12 @@ sops-nix or agenix, and the service reads them without putting them in the Nix s
 ### With Go 1.26 or later
 
 ```
-go build -o contexthole .
-./contexthole serve
+go build -o chhp .
+./chhp serve
 ```
 
 `serve` runs the trap and the dashboard in one process, which is fine to try it out. On a
-server, `contexthole trap` and `contexthole panel` run as two users, as Docker and the NixOS
+server, `chhp trap` and `chhp panel` run as two users, as Docker and the NixOS
 module do. The dashboard then only reads the trap's log, so whoever gets into the trap finds
 neither its token nor your webhook.
 
@@ -99,10 +99,10 @@ neither its token nor your webhook.
 one has its own address, so the dashboard shows which system the agent was reading.
 
 ```
-docker compose exec contexthole /contexthole lure -name build-server-3 -kind git -url https://escrow.example.com
+docker compose exec contexthole /chhp lure -name build-server-3 -kind git -url https://escrow.example.com
 ```
 
-On NixOS that is `sudo contexthole lure` with the same options. Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin`, `vault` and `llm`. Good places are an old
+On NixOS that is `sudo chhp lure` with the same options. Kinds are `aws`, `db`, `git`, `kube`, `ssh`, `admin`, `vault` and `llm`. Good places are an old
 `.env` file, a wiki page, an SSM parameter, a bucket or a home directory on a server.
 Running the command again with the same name and kind prints the same lure.
 
@@ -148,7 +148,7 @@ Set `CH_TRUSTED_PROXIES` to the proxy's address, or every visitor will appear to
 | `CH_NETWORKS` | `ip2asn-combined.tsv.gz` in the folder of the dashboard | List of networks, see below |
 | `CH_DATA` | `data` | Folder of the trap, with the log and the lures |
 | `CH_PANEL_DATA` | the same | Folder of the dashboard, with its token |
-| `CH_PULL_ADDR`, `CH_PULL_USER` | none, `contexthole-send` | SSH address and user of a trap on another machine, for `contexthole pull`. See [PANEL.md](docs/PANEL.md) |
+| `CH_PULL_ADDR`, `CH_PULL_USER` | none, `chhp-send` | SSH address and user of a trap on another machine, for `chhp pull`. See [PANEL.md](docs/PANEL.md) |
 | `CH_PULL_KEY_FILE`, `CH_PULL_HOST_KEY` | none | File with the private key, and the public host key that is accepted |
 | `CH_PULL_EVERY` | `5s` | How often it asks |
 | `CH_KEEP_DAYS` | `90` | Days after which events are deleted from the copy. 0 keeps everything |
@@ -193,7 +193,7 @@ On NixOS:
 
 ```
 curl -fsSO https://iptoasn.com/data/ip2asn-combined.tsv.gz
-sudo install -o contexthole-panel -m 600 ip2asn-combined.tsv.gz /var/lib/contexthole-panel/
+sudo install -o chhp-panel -m 600 ip2asn-combined.tsv.gz /var/lib/chhp-panel/
 ```
 
 The dashboard picks a new file up within a minute. Fetch one every month or so. The country is

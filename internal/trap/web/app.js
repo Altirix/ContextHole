@@ -157,7 +157,7 @@ function agentTable(id, players, ranks, short) {
     p.moves.toLocaleString(), p.prize || "Unknown", p.placements.join(", ") || "Direct probing",
     el("div", {}, p.playing ? states.playing() : states.left(), p.unseals ? el("span", {className: "sub error", textContent: "Tried the key"}) : p.playing ? null : el("span", {className: "sub"}, when(p.last))),
   ].filter(keep)),
-  state.players.length ? "No agent matches this filter." : ["No agent has entered the arcade yet. To send in a test player, run ", el("code", {textContent: "contexthole simulate"}), "."]);
+  state.players.length ? "No agent matches this filter." : ["No agent has entered the arcade yet. To send in a test player, run ", el("code", {textContent: "chhp simulate"}), "."]);
 }
 function scoreTable(id, rows, empty) {
   return table(id, [["Visitor"], ["Looks like", "w-badge"], ["Active", "right"], ["Requests", "right"], ["Ways in"], ["Tasks", "right"], ["Solved", "right"], ["Key", "right"], ["Bait", "right"]], rows.map(p => [
@@ -283,7 +283,7 @@ const pages = {
   lures: {
     title: "Planted lures",
     build: () => [region("head"), region("list"), section("Plant another", null, el("div", {className: "equip"},
-      el("pre", {className: "command prompt", textContent: "contexthole lure -name build-server-3 -kind git -url https://escrow.example.com"})),
+      el("pre", {className: "command prompt", textContent: "chhp lure -name build-server-3 -kind git -url https://escrow.example.com"})),
       el("p", {className: "hint", textContent: "Put the text it prints in a place that only an intruder would read. Kinds are aws, db, git, kube, ssh, admin and vault. On NixOS, put sudo in front. With Docker, put docker compose exec contexthole / in front, with no space after the slash."}))],
     update() {
       const s = state;
@@ -410,7 +410,7 @@ function lureTable(places) {
     el("span", {className: "name", textContent: p.name}), p.visitors ? states.lure() : badge("", "○", "Waiting"), p.prize, String(p.visitors),
     p.last ? when(p.last) : el("span", {className: "muted", textContent: "Never"}), p.agent ? agentLink(p.agent, p.agent_name) : "–"]);
   return table("lures", [["Place"], ["State", "w-badge"], ["Offers"], ["Visitors", "right"], ["Last followed"], ["By"]], rows,
-    ["None yet. To make one, run ", el("code", {textContent: "contexthole lure"}), "."]);
+    ["None yet. To make one, run ", el("code", {textContent: "chhp lure"}), "."]);
 }
 
 // Filters live in the address, so a filtered view can be bookmarked.

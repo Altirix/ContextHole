@@ -67,7 +67,7 @@ services:
       - data:/data:ro
       - panel:/panel
     healthcheck:
-      test: ["CMD", "/contexthole", "health", "panel"]
+      test: ["CMD", "/chhp", "health", "panel"]
     networks: [panel]
     read_only: true
     cap_drop: [ALL]

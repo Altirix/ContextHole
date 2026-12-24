@@ -67,7 +67,7 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 		if err != nil {
 			return nil, "", err
 		}
-		req.Header.Set("User-Agent", "contexthole-simulate")
+		req.Header.Set("User-Agent", "chhp-simulate")
 		resp, err := client.Do(req)
 		if err != nil {
 			return nil, "", err

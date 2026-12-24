@@ -57,7 +57,7 @@ Then the trap:
 }
 ```
 
-The dashboard is a service and a user of its own, `contexthole-panel`. It reads the trap's
+The dashboard is a service and a user of its own, `chhp-panel`. It reads the trap's
 log and can change nothing there, and the trap cannot reach it.
 
 `blockOutgoing` is on by default: the trap can answer visitors and start no connection of
@@ -75,7 +75,7 @@ security.acme = {
   certs."tools.example.net" = {
     dnsProvider = "cloudflare";
     environmentFile = "/run/secrets/acme-dns"; # a token for this one zone only
-    group = "contexthole";
+    group = "chhp";
   };
 };
 services.contexthole.tls = {
@@ -167,6 +167,15 @@ http://127.0.0.1:9090:
 ssh -p 52022 -L 9090:127.0.0.1:9090 you@tools.example.net
 ```
 
+## Updating from v0.1.0 on NixOS
+
+On the machine, everything is now called `chhp`: the services (`chhp`, `chhp-panel`, `chhp-pull`), their
+users, `/var/lib/chhp*` and the command (`sudo chhp token`). The options are still `services.contexthole`.
+
+- The folders are moved by themselves, with the log and the dashboard token. Going back to v0.1.0 does not move them back.
+- Put `chhp-send` in place of `contexthole-send` in `services.openssh.settings.AllowUsers`, and `chhp` in place of `contexthole` as the group of a certificate.
+- With the dashboard on another machine, update both. In between nothing is copied, and nothing is lost: the trap keeps its log.
+
 ## Before you walk away
 
 From another network, for example a Windows PC on a phone hotspot:
@@ -183,8 +192,8 @@ The third must say `TcpTestSucceeded : False`.
 On the NixOS host, both must fail with a timeout:
 
 ```
-sudo -u contexthole curl --max-time 5 http://1.1.1.1
-sudo -u contexthole curl --max-time 5 http://127.0.0.1:9090
+sudo -u chhp curl --max-time 5 http://1.1.1.1
+sudo -u chhp curl --max-time 5 http://127.0.0.1:9090
 ```
 
 ## Getting visitors

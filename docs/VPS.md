@@ -64,7 +64,7 @@ your own name or address in `CH_PUBLIC_URL`.
 ```
 sh docker-firewall.sh install
 docker compose up -d --build
-docker compose exec panel /contexthole token
+docker compose exec panel /chhp token
 ```
 
 The last line prints the dashboard token. Open the dashboard through SSH from your PC, then
