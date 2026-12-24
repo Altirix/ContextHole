@@ -2,7 +2,6 @@ package trap
 
 import (
 	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -33,7 +32,12 @@ func (s *Store) KeepTidy(keep time.Duration) {
 // since is copied under the lock.
 func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	s.mu.Lock()
+	if s.oldest.IsZero() || !s.oldest.Before(before) {
+		s.mu.Unlock()
+		return 0, nil // so there is no need to read all of it
+	}
 	end, old, stay := s.size, s.log, map[string]bool{}
+	s.since = time.Time{}
 	for id, v := range s.visitors {
 		if (len(v.Claims) > 0 || v.Scenario != "") && !v.Last.Before(before) {
 			stay[id] = true
@@ -53,21 +57,23 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 		}
 	}()
 	w, size, spent, gone := bufio.NewWriterSize(tmp, 1<<20), int64(0), map[string]int64{}, map[string]bool{}
-	r := bufio.NewReaderSize(io.NewSectionReader(old, 0, end), 1<<20)
+	r, d := bufio.NewReaderSize(io.NewSectionReader(old, 0, end), 1<<20), decoder{}
+	oldest, began, unpaid := time.Time{}, time.Now(), 0
+	var e Event
 	for {
-		line, err := r.ReadBytes('\n')
+		line, err := nextLine(r)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return 0, err
 		}
-		var e struct {
-			T       time.Time `json:"t"`
-			Visitor string    `json:"visitor"`
-			IP      string    `json:"ip"`
+		if unpaid += len(line); unpaid > 1<<20 { // there is no hurry, and visitors need the only core
+			time.Sleep(time.Since(began))
+			began, unpaid = time.Now(), 0
 		}
-		if err := json.Unmarshal(line, &e); err != nil {
+		e = Event{}
+		if err := d.event(line, &e); err != nil {
 			return 0, err
 		}
 		if e.T.Before(before) && !stay[e.Visitor] {
@@ -77,6 +83,9 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 		}
 		if _, err := w.Write(line); err != nil {
 			return 0, err
+		}
+		if oldest.IsZero() || e.T.Before(oldest) {
+			oldest = e.T
 		}
 		size += int64(len(line))
 		spent[budgetKey(e.IP)] += int64(len(line))
@@ -110,6 +119,9 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	}
 	old.Close()
 	s.log, s.size, s.spent, s.warned = tmp, size+more, spent, s.warned && size+more > s.maxSize/5*4
+	if s.oldest = s.since; !oldest.IsZero() {
+		s.dated(oldest)
+	}
 	for id, v := range s.visitors {
 		if v.Last.Before(before) {
 			for _, c := range v.Claims {

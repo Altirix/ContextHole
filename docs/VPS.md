@@ -10,6 +10,8 @@ run on a machine of yours instead of on this server, see [PANEL.md](PANEL.md).
   - The trap and the dashboard may use 512 MB and one core each. The build runs on the server and takes about 300 MB on one core.
   - The event log stops at 1 GB (`CH_MAX_LOG_MB`), and Docker keeps at most 30 MB of what each container prints.
   - With NixOS the same size does if you build the system elsewhere and only send it over. To build it on the server, take about 4 GB of memory and 40 GB of disk. That is an estimate, nobody measured it.
+  - One core and 1 GB are enough for the trap alone, with NixOS and the dashboard [on another machine](PANEL.md). It idles at about 13 MB. With 10,000 visitors and 20,000 claims in memory, as many as it keeps, it holds 135 MB and takes up to twice that. Open connections take about 40 KB each.
+  - After a restart the trap first reads its whole log, and catches nothing until it is done. 700 MB took 14 seconds of a whole core. A server that guarantees only an eighth of one may need two minutes, and the dashboard then says that the trap has stopped. A smaller `CH_MAX_LOG_MB` shortens that.
 - Take a public IPv4 address of its own. The trap needs the real ports, so an address shared with other customers (NAT) does not work. With Docker, all IPv6 visitors count as one.
 - Check that the provider allows honeypots. Abuse mail about your address is normal.
 - Use an account, SSH key and name that nothing else of yours uses. Never add the server to a VPN or tunnel, and keep no GitHub login on it.

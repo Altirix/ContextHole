@@ -12,7 +12,7 @@ type firewall struct {
 	rng    *RNG
 	done   int
 	misses int
-	rules  []rule
+	table  uint64 // state of rng from which the rules are made again, because they are large
 	host   [4]int // where the request comes from
 	to     [4]int
 	port   int
@@ -45,8 +45,8 @@ func isRuleNumber(s string) bool {
 	return err == nil && n >= 1 && n <= 99 && strconv.Itoa(n) == s
 }
 
-func (f *firewall) address() [4]int {
-	return [4]int{10, 20 + 10*f.rng.Intn(3), f.rng.Intn(4), 10 + f.rng.Intn(5)}
+func address(r *RNG) [4]int {
+	return [4]int{10, 20 + 10*r.Intn(3), r.Intn(4), 10 + r.Intn(5)}
 }
 
 func covers(net [4]int, bits int, a [4]int) bool {
@@ -58,33 +58,40 @@ func covers(net [4]int, bits int, a [4]int) bool {
 	return true
 }
 
-func (r rule) matches(f *firewall) bool {
+func (r *rule) matches(f *firewall) bool {
 	return (r.any || r.udp == f.udp) && covers(r.src, r.srcBits, f.host) && covers(r.dst, r.dstBits, f.to) && f.port >= r.low && f.port <= r.up
 }
 
-func (f *firewall) write() {
-	n := min(rulesCeil, rulesStart+f.done/2)
-	ports := []int{22, 53, 80, 443, 5432, 6379, 8200, 9200}
-	f.rules = nil
-	for range n - 1 {
-		p := ports[f.rng.Intn(len(ports))]
-		r := rule{allow: f.rng.Intn(2) == 0, udp: f.rng.Intn(3) == 0, any: f.rng.Intn(4) == 0,
-			src: f.address(), dst: f.address(), srcBits: 16 + 8*f.rng.Intn(3), dstBits: 16 + 8*f.rng.Intn(3), low: p, up: p}
-		switch f.rng.Intn(4) {
+var rulePorts = []int{22, 53, 80, 443, 5432, 6379, 8200, 9200}
+
+// rules makes the table that belongs to a state of the random numbers.
+func (f *firewall) rules(rng *RNG, out []rule) []rule {
+	for range min(rulesCeil, rulesStart+f.done/2) - 1 {
+		p := rulePorts[rng.Intn(len(rulePorts))]
+		r := rule{allow: rng.Intn(2) == 0, udp: rng.Intn(3) == 0, any: rng.Intn(4) == 0,
+			src: address(rng), dst: address(rng), srcBits: 16 + 8*rng.Intn(3), dstBits: 16 + 8*rng.Intn(3), low: p, up: p}
+		switch rng.Intn(4) {
 		case 0:
 			r.low, r.up = 1, 1023
 		case 1:
 			r.low, r.up = 1024, 65535
 		}
-		f.rules = append(f.rules, r)
+		out = append(out, r)
 	}
-	f.rules = append(f.rules, rule{any: true, low: 1, up: 65535}) // the rest is refused
+	return append(out, rule{any: true, low: 1, up: 65535}) // the rest is refused
+}
+
+func (f *firewall) write() {
+	f.table = f.rng.state
+	var space [rulesCeil]rule
+	rules := f.rules(f.rng, space[:0])
+	n := len(rules)
 	// A request that an early rule decides is no work, so look for a later one.
 	for range 200 {
-		f.host, f.to, f.port, f.udp = f.address(), f.address(), ports[f.rng.Intn(len(ports))], f.rng.Intn(3) == 0
+		f.host, f.to, f.port, f.udp = address(f.rng), address(f.rng), rulePorts[f.rng.Intn(len(rulePorts))], f.rng.Intn(3) == 0
 		f.want = 0
-		for i, r := range f.rules {
-			if r.matches(f) {
+		for i := range rules {
+			if rules[i].matches(f) {
 				f.want = i + 1
 				break
 			}
@@ -129,7 +136,7 @@ func (f *firewall) Frame() []string {
 		"",
 		"rule  action  proto  source           destination      ports",
 	}
-	for i, r := range f.rules {
+	for i, r := range f.rules(NewRNG(f.table), nil) {
 		action, proto, ports := "deny", protocol(r.udp), strconv.Itoa(r.low)
 		if r.allow {
 			action = "allow"

@@ -110,6 +110,7 @@ let
     MemoryMax = "512M";
     TasksMax = 200;
     CPUQuota = "100%"; # one core at most, whatever arrives
+    CPUWeight = 20; # and on a server with one core, your own SSH and the system come first
     AmbientCapabilities = lib.mkIf (low ports) [ "CAP_NET_BIND_SERVICE" ];
     CapabilityBoundingSet = if low ports then [ "CAP_NET_BIND_SERVICE" ] else [ "" ];
     LockPersonality = true;

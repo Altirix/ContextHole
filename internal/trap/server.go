@@ -122,6 +122,9 @@ func (s *Server) trusted(ip netip.Addr) bool {
 
 // ipKey groups IPv6 addresses by /64, which one host usually owns outright.
 func ipKey(ip string) string {
+	if !strings.Contains(ip, ":") {
+		return ip
+	}
 	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
 		if p, err := a.Prefix(64); err == nil {
 			return p.String()
@@ -210,7 +213,7 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 	if b, _ := io.ReadAll(r.Body); len(b) > 0 {
 		e.Body = clean(string(b), 2000)
 	}
-	if webShells.MatchString(r.URL.Path) {
+	if strings.Contains(r.URL.Path, ".") && webShells.MatchString(r.URL.Path) {
 		s.webShell(w, r, e)
 		return
 	}
@@ -707,6 +710,9 @@ func write(w http.ResponseWriter, status int, kind, body string) {
 
 // clean makes attacker text safe to store and show: printable, one line, short.
 func clean(s string, limit int) string {
+	if len(s) <= limit && plain(s) {
+		return strings.TrimSpace(s)
+	}
 	s = strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' || r == '\r' {
 			return ' '
@@ -720,6 +726,16 @@ func clean(s string, limit int) string {
 		s = string(r[:limit])
 	}
 	return strings.TrimSpace(s)
+}
+
+// plain reports whether a text is nothing but printable ASCII, as most of them are.
+func plain(s string) bool {
+	for i := range len(s) {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // cleanLines is clean for a text of several lines.

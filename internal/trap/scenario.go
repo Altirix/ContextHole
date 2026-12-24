@@ -603,11 +603,19 @@ func (sc *Scenario) finds(e Event) bool {
 
 // pageOf is the page that a logged request asked for.
 func pageOf(e Event) string {
-	p, _, _ := strings.Cut(e.Path, "?")
-	if u, err := url.PathUnescape(p); err == nil {
-		p = u
+	if e.page != "" {
+		return e.page
 	}
-	return path.Clean("/" + p)
+	p, _, _ := strings.Cut(e.Path, "?")
+	if strings.Contains(p, "%") {
+		if u, err := url.PathUnescape(p); err == nil {
+			p = u
+		}
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return path.Clean(p)
 }
 
 func pageID(p string) uint32 {

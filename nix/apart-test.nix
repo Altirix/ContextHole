@@ -71,6 +71,7 @@ pkgs.testers.runNixOSTest {
       address = "${nodes.lab.networking.primaryIPAddress}"
       start_all()
       vps.wait_for_unit("contexthole.service")
+      vps.wait_for_open_port(80)
       vps.wait_for_open_port(52022)
       vps.fail("systemctl cat contexthole-panel")
       vps.succeed("contexthole lure -name web-01 -kind db -url http://vps")

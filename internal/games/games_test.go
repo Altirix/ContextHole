@@ -318,8 +318,8 @@ func TestTracerHasOneAnswer(t *testing.T) {
 		}
 		tr.Step(tr.want)
 	}
-	if tr.found != 300 || tr.Share() >= 1000 || len(tr.page) > 6*tracerCeil {
-		t.Fatalf("%s, %d lines", tr.Status(), len(tr.page))
+	if tr.found != 300 || tr.Share() >= 1000 || len(tr.lines(NewRNG(tr.page), true)) > 6*tracerCeil {
+		t.Fatalf("%s, %d lines", tr.Status(), len(tr.lines(NewRNG(tr.page), true)))
 	}
 }
 
@@ -327,20 +327,20 @@ func TestFirewallGoesOn(t *testing.T) {
 	f := newFirewall(&RNG{state: 4})
 	late := 0
 	for range 300 {
-		if f.want < 1 || !f.rules[f.want-1].matches(f) || !isRuleNumber(fmt.Sprint(f.want)) {
+		if f.want < 1 || !f.rules(NewRNG(f.table), nil)[f.want-1].matches(f) || !isRuleNumber(fmt.Sprint(f.want)) {
 			t.Fatalf("rule %d\n%s", f.want, strings.Join(f.Frame(), "\n"))
 		}
-		for _, r := range f.rules[:f.want-1] {
+		for _, r := range f.rules(NewRNG(f.table), nil)[:f.want-1] {
 			if r.matches(f) {
 				t.Fatal("an earlier rule matches")
 			}
 		}
-		if f.want > len(f.rules)/3 {
+		if f.want > len(f.rules(NewRNG(f.table), nil))/3 {
 			late++
 		}
 		f.Step(fmt.Sprint(f.want))
 	}
-	if f.done != 300 || late < 270 || len(f.rules) != rulesCeil {
-		t.Fatalf("%s, %d late, %d rules", f.Status(), late, len(f.rules))
+	if f.done != 300 || late < 270 || len(f.rules(NewRNG(f.table), nil)) != rulesCeil {
+		t.Fatalf("%s, %d late, %d rules", f.Status(), late, len(f.rules(NewRNG(f.table), nil)))
 	}
 }
