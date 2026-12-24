@@ -1,7 +1,7 @@
 name: mutation
 # Mutation testing changes the code on purpose and checks that a test notices. All of
 # it takes about an hour, so it runs weekly for the packages that changed that week, and
-# on demand. test.yml does the changed lines on every push. It fails if too many
+# on demand. test.yml does the changed lines of every pull request. It fails if too many
 # injected bugs slip past the tests, which guard what must never break: the key is never
 # completable, visitor input is never run, and unreleased key characters are never
 # revealed.
@@ -19,12 +19,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
       - name: gremlins
         env:
           EVENT: ${{ github.event_name }}
@@ -35,6 +37,6 @@ jobs:
               echo "$pkg did not change this week"
               continue
             fi
-            go run github.com/go-gremlins/gremlins/cmd/gremlins@latest unleash --schemata "$pkg" || failed=1
+            go tool -modfile=.github/tools/go.mod gremlins unleash --schemata "$pkg" || failed=1
           done
           exit $failed
