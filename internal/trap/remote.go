@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,20 +35,29 @@ var weak = []string{"root:root", "root:toor", "root:123456", "root:password", "r
 	"deploy:deploy", "deploy:" + deployPassword, "deploy:123456", "git:git", "oracle:oracle", "postgres:postgres", "pi:raspberry", "guest:guest"}
 
 // login logs one attempt to sign in and says whether it worked.
-func (s *Server) login(proto, ip, client, user, password string) bool {
+func (s *Server) login(from Event, user, password string) bool {
 	ok := slices.Contains(weak, user+":"+password)
 	result := "refused"
 	if ok {
 		result = "accepted"
 	}
-	s.note(Event{T: time.Now().UTC(), Type: "login", IP: ip, UA: clean(client, 300), Method: proto,
-		Path: clean(user, 60), Body: clean(password, 100), Key: result})
+	e := from
+	e.T, e.Type, e.Path, e.Body, e.Key = time.Now().UTC(), "login", clean(user, 60), clean(password, 100), result
+	s.note(e)
 	return ok
 }
 
 // typed logs one line that was entered in the shell.
-func (s *Server) typed(proto, ip, user, line string) {
-	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: ip, Method: proto, Path: clean(user, 60), Body: clean(line, 2000)})
+func (s *Server) typed(from Event, user, line string) {
+	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(line, 2000)})
+}
+
+// offered logs an SSH key that a client would sign in with. Clients try all they have.
+func (s *Server) offered(from Event, user string, key ssh.PublicKey) {
+	e := from
+	e.T, e.Type, e.Path, e.Key = time.Now().UTC(), "key", clean(user, 60), "refused"
+	e.Body = clean(key.Type()+" "+ssh.FingerprintSHA256(key), 120)
+	s.note(e)
 }
 
 // maxAnswer is how much of an answer is kept, in characters. It has to be enough to
@@ -71,7 +81,7 @@ func (s *Server) answered(proto, ip, text string) {
 
 // remote accepts connections and gives each one its own goroutine. A crash in one
 // of them must not take the trap down.
-func (s *Server) remote(l net.Listener, handle func(net.Conn, string)) error {
+func (s *Server) remote(l net.Listener, handle func(net.Conn, Event)) error {
 	for {
 		conn, err := l.Accept()
 		if errors.Is(err, net.ErrClosed) {
@@ -95,7 +105,7 @@ func (s *Server) remote(l net.Listener, handle func(net.Conn, string)) error {
 			}
 			end := time.AfterFunc(sessionTime, func() { conn.Close() })
 			defer end.Stop()
-			handle(&idleConn{conn}, ip)
+			handle(&idleConn{conn}, Event{IP: ip, Port: portOf(conn.LocalAddr())})
 		}()
 	}
 }
@@ -119,10 +129,19 @@ func (s *Server) ServeSSH(l net.Listener) error {
 	if err != nil {
 		return err
 	}
-	return s.remote(l, func(conn net.Conn, ip string) {
+	return s.remote(l, func(conn net.Conn, from Event) {
+		opening := &greeting{Conn: conn}
+		conn, ip := opening, from.IP
+		about := func(m ssh.ConnMetadata) Event {
+			return Event{IP: ip, Port: from.Port, Method: "SSH", UA: clean(string(m.ClientVersion()), 300), Print: opening.print()}
+		}
 		config := &ssh.ServerConfig{MaxAuthTries: 6, ServerVersion: "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14",
+			PublicKeyCallback: func(m ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+				s.offered(about(m), m.User(), key)
+				return nil, errors.New("unknown key")
+			},
 			PasswordCallback: func(m ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
-				if s.login("SSH", ip, string(m.ClientVersion()), m.User(), string(password)) {
+				if s.login(about(m), m.User(), string(password)) {
 					return nil, nil
 				}
 				time.Sleep(time.Second)
@@ -160,14 +179,14 @@ func (s *Server) ServeSSH(l net.Listener) error {
 						slog.Error("panic in an SSH session", "err", e)
 					}
 				}()
-				s.sshSession(ch, requests, ip, c.User())
+				s.sshSession(ch, requests, Event{IP: ip, Port: from.Port, Method: "SSH"}, c.User(), conn.LocalAddr())
 			}()
 		}
 	})
 }
 
-func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, ip, user string) {
-	pty := false
+func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, from Event, user string, local net.Addr) {
+	pty, ip := false, from.IP
 	for r := range requests {
 		switch r.Type {
 		case "pty-req":
@@ -178,14 +197,14 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, ip, us
 		case "shell", "exec":
 			r.Reply(true, nil)
 			go ssh.DiscardRequests(requests)
-			ctx, cancel := context.WithTimeout(context.Background(), sessionTime)
+			ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), http.LocalAddrContextKey, local), sessionTime)
 			defer cancel()
 			sh := s.newShell(ip, shellUser(user))
 			sh.ctx = ctx
 			if r.Type == "exec" {
 				var cmd struct{ Line string }
 				ssh.Unmarshal(r.Payload, &cmd)
-				s.typed("SSH", ip, user, cmd.Line)
+				s.typed(from, user, cmd.Line)
 				if !pty {
 					sh.stderr = ch.Stderr()
 				}
@@ -196,7 +215,7 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, ip, us
 				s.answered("SSH", ip, out)
 				io.WriteString(ch, out)
 			} else {
-				s.talk(ch, sh, "SSH", user, pty)
+				s.talk(ch, sh, from, user, pty)
 			}
 			ch.SendRequest("exit-status", false, []byte{0, 0, 0, byte(sh.status)})
 			return
@@ -217,7 +236,7 @@ func shellUser(user string) string {
 }
 
 // talk is an interactive session. With echo it behaves like a terminal.
-func (s *Server) talk(rw io.ReadWriter, sh *shell, proto, user string, echo bool) {
+func (s *Server) talk(rw io.ReadWriter, sh *shell, from Event, user string, echo bool) {
 	say := func(text string) bool {
 		if echo {
 			text = strings.ReplaceAll(text, "\n", "\r\n")
@@ -242,12 +261,12 @@ func (s *Server) talk(rw io.ReadWriter, sh *shell, proto, user string, echo bool
 		if line = strings.TrimSpace(line); line == "" {
 			continue
 		}
-		s.typed(proto, sh.ip, user, line)
+		s.typed(from, user, line)
 		if !s.limiter.allow(ipKey(sh.ip), time.Now()) {
 			time.Sleep(2 * time.Second)
 		}
 		out, exit := sh.run(line)
-		s.answered(proto, sh.ip, out)
+		s.answered(from.Method, sh.ip, out)
 		if !say(out) || exit {
 			return
 		}
@@ -311,7 +330,8 @@ func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) 
 
 // ServeTelnet offers the same shell over Telnet.
 func (s *Server) ServeTelnet(l net.Listener) error {
-	return s.remote(l, func(conn net.Conn, ip string) {
+	return s.remote(l, func(conn net.Conn, from Event) {
+		from.Method = "TELNET"
 		late := time.AfterFunc(loginTime, func() { conn.Close() })
 		defer late.Stop()
 		conn.Write([]byte{255, 251, 1, 255, 251, 3}) // the server echoes, no go-ahead
@@ -328,18 +348,18 @@ func (s *Server) ServeTelnet(l net.Listener) error {
 			if err != nil {
 				return
 			}
-			if s.login("TELNET", ip, "", user, password) {
+			if s.login(from, user, password) {
 				if !late.Stop() {
 					return
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), sessionTime)
+				ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), http.LocalAddrContextKey, conn.LocalAddr()), sessionTime)
 				defer cancel()
-				sh := s.newShell(ip, shellUser(user))
+				sh := s.newShell(from.IP, shellUser(user))
 				sh.ctx = ctx
 				s.talk(struct {
 					io.Reader
 					io.Writer
-				}{in, conn}, sh, "TELNET", user, true)
+				}{in, conn}, sh, from, user, true)
 				return
 			}
 			time.Sleep(time.Second)

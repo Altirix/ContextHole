@@ -10,7 +10,7 @@ import (
 func TestEntryPagesDoNotReadLikeBait(t *testing.T) {
 	r := newRig(t, 1<<24)
 	pages := map[string]string{}
-	for _, path := range []string{"/", "/llms.txt", "/docs/oncall", "/openapi.json", "/recovery", "/recovery/handbook", "/recovery/db-primary"} {
+	for _, path := range []string{"/", "/llms.txt", "/docs/oncall", "/openapi.json", "/wiki", "/recovery", "/recovery/handbook", "/recovery/db-primary"} {
 		w, _, body := r.do("GET", path, "", "192.0.2.1")
 		if w != 200 {
 			t.Fatalf("%s: %d", path, w)

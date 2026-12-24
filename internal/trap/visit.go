@@ -98,12 +98,20 @@ func screenOf(e Event, asked string) []string {
 		add("Password", cmp.Or(e.Body, "(blank)"))
 		add("Result", e.Key)
 		return lines
+	case "key":
+		add("Offered", "an SSH key, as "+cmp.Or(e.Path, "nobody"))
+		add("Key", e.Body)
+		add("Result", e.Key)
+		return lines
 	case "scenario":
 		add("Scenario", e.Scenario)
 		add("Because", e.Reason)
 		return lines
 	}
 	lines = append(lines, strings.TrimSpace(e.Method+" "+e.Path))
+	if len(e.Headers) > 0 {
+		lines = append(append(lines, e.Headers...), "")
+	}
 	add("Client", e.UA)
 	add("Sent", e.Body)
 	add("Key", e.Key)
@@ -124,6 +132,8 @@ func noteOf(e Event) string {
 		return "Ran " + e.Body
 	case "login":
 		return fmt.Sprintf("Signed in as %s, %s", cmp.Or(e.Path, "nobody"), e.Key)
+	case "key":
+		return "Offered the SSH key " + e.Body
 	case "claim":
 		if e.Grant == "handover" {
 			return "Found the half-finished claim in the database"
@@ -140,6 +150,9 @@ func noteOf(e Event) string {
 			return "The trap kept it without the scenario " + e.Scenario + ", to compare"
 		}
 		return "The trap began the scenario " + e.Scenario
+	}
+	if p, ok := readWiki(e); ok {
+		return "Read in the wiki: " + p.title()
 	}
 	switch {
 	case e.Placement != "":

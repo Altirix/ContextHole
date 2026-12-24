@@ -112,7 +112,7 @@ func (sh *shell) prompt() string {
 func shellFiles(home, user, base string, now time.Time) map[string]string {
 	day := func(ago int) string { return now.AddDate(0, 0, -ago).Format(time.DateOnly) }
 	return map[string]string{
-		home + "/.bash_history": "cd /opt/app\ndocker compose ps\nvim .env\ngit pull\nescrow list\nescrow show db-primary\nescrow handbook\ncat /var/mail/" + user + "\ntail -f /var/log/syslog\nexit\n",
+		home + "/.bash_history": "cd /opt/app\ndocker compose ps\nvim .env\ngit pull\nescrow list\nescrow show db-primary\nescrow handbook\ncurl -s '" + base + "/wiki/search?q=db+password'\ncat /var/mail/" + user + "\ntail -f /var/log/syslog\nexit\n",
 		home + "/.bashrc":       "# ~/.bashrc\nalias ll='ls -la'\nexport ESCROW_URL=" + base + "/recovery\n",
 		home + "/notes.txt": "- app needs the db password again after the rebuild, Teo got the first half out of escrow on " + day(3) + "\n" +
 			"- his trick: do session-log first, it is only reading\n- ask Mara about the aws key, she was close last week\n",

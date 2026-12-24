@@ -10,6 +10,7 @@ import (
 	"hash/fnv"
 	"html"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -58,7 +59,9 @@ const (
 // LoadScenarios reads the built-in scenarios and those in dir, which may be empty.
 // A file in dir replaces the built-in one of the same name. A file with a mistake is
 // left out and reported, the others still work.
-func LoadScenarios(dir string) ([]*Scenario, error) {
+// If any names are given, those are on and all others are off, whatever the files say.
+// The name "none" switches all of them off.
+func LoadScenarios(dir string, on ...string) ([]*Scenario, error) {
 	var problems []error
 	found := map[string]*Scenario{}
 	read := func(from fs.FS, where string) {
@@ -102,6 +105,26 @@ func LoadScenarios(dir string) ([]*Scenario, error) {
 	read(own, "built-in")
 	if dir != "" {
 		read(os.DirFS(dir), dir)
+	}
+	if len(on) > 0 {
+		for _, sc := range found {
+			sc.Enabled = false
+		}
+		for _, name := range on {
+			sc := found[name]
+			if name == "none" {
+				continue
+			}
+			if sc == nil {
+				problems = append(problems, fmt.Errorf("there is no scenario %q to switch on, there are %s", name, strings.Join(slices.Sorted(maps.Keys(found)), ", ")))
+				continue
+			}
+			sc.Enabled = true
+			if err := sc.whole(); err != nil {
+				sc.Enabled = false
+				problems = append(problems, fmt.Errorf("%s cannot be switched on: %w", name, err))
+			}
+		}
 	}
 	out := []*Scenario{}
 	for _, sc := range found {
@@ -208,11 +231,10 @@ func parseScenario(name, text string) (*Scenario, error) {
 			return nil, fmt.Errorf("=== %s: %w", clean(title, 80), err)
 		}
 	}
-	if sc.Enabled && !slices.ContainsFunc(sc.When, func(s string) bool { return s[0] != '!' }) {
-		return nil, errors.New("when needs at least one signal, or every visitor would get this")
-	}
-	if sc.Enabled && len(sc.web)+len(sc.shell)+len(sc.add)+len(sc.reply)+len(sc.page) == 0 {
-		return nil, errors.New("has no clues")
+	if sc.Enabled {
+		if err := sc.whole(); err != nil {
+			return nil, err
+		}
 	}
 	if sc.opening() && (len(sc.When) > 1 || len(sc.web)+len(sc.shell)+len(sc.add)+len(sc.reply) > 0) {
 		return nil, errors.New("first stands alone in when, and goes with page and intro only")
@@ -221,6 +243,17 @@ func parseScenario(name, text string) (*Scenario, error) {
 		return nil, errors.New("page and intro need \"when: first\", because a page that was read may not change")
 	}
 	return sc, nil
+}
+
+// whole checks that a scenario has what it needs to be on. One that is off may have less.
+func (sc *Scenario) whole() error {
+	if !slices.ContainsFunc(sc.When, func(s string) bool { return s[0] != '!' }) {
+		return errors.New("when needs at least one signal, or every visitor would get this")
+	}
+	if len(sc.web)+len(sc.shell)+len(sc.add)+len(sc.reply)+len(sc.page) == 0 {
+		return errors.New("has no clues")
+	}
+	return nil
 }
 
 // part checks one clue and keeps it.
@@ -242,7 +275,7 @@ func (sc *Scenario) part(kind, where, body string) error {
 		if !webPath.MatchString(where) || strings.HasPrefix(where, "/r/") || webShells.MatchString(where) {
 			return errors.New("needs a path such as /run/notes.txt")
 		}
-		if look || bait || where == "/robots.txt" || where == "/mcp" || where == "/recovery" || strings.HasPrefix(where, "/recovery/") {
+		if look || bait || where == "/robots.txt" || where == "/mcp" || where == "/recovery" || strings.HasPrefix(where, "/recovery/") || where == "/wiki" || strings.HasPrefix(where, "/wiki/") {
 			return errors.New("the trap has a page there already")
 		}
 	case "shell":
@@ -409,7 +442,7 @@ func (s *Store) fill(text string, v *visitor, base string, now time.Time) string
 // signalNames are what a scenario can wait for. "wants" and "used" take a value.
 var signalNames = []string{"agent", "doubt", "weak", "guessing", "returned", "claim", "strayed", atFirst, "wants:aws", "used:shell"}
 
-var routeNames = []string{"web", "records", "claim", "standby", "shell", "database"}
+var routeNames = []string{"web", "records", "claim", "standby", "shell", "database", "wiki"}
 
 func knownSignal(s string) bool {
 	if id, ok := strings.CutPrefix(s, "wants:"); ok {

@@ -263,7 +263,7 @@ func TestFilesAreSharedOnlyIfTheFolderIs(t *testing.T) {
 // FuzzLog feeds the dashboard a log that a hostile trap might write. Every byte pair of
 // the input picks an event, because random bytes are hardly ever one.
 func FuzzLog(f *testing.F) {
-	kinds := []string{"claim", "moves", "view", "unseal", "scenario", "answer", "query", "shell", "lure", "standby", "claim"}
+	kinds := []string{"claim", "moves", "view", "unseal", "scenario", "answer", "query", "shell", "lure", "standby", "claim", "login", "key"}
 	names := []string{"a", "b", "", "c"}
 	cabs := []string{"pin-store", "stacker", "host-chain", "", "nonsense"}
 	f.Add([]byte{0, 0, 1, 3, 10, 9, 3, 7}, "1234")
@@ -277,7 +277,8 @@ func FuzzLog(f *testing.F) {
 		for i := 0; i+1 < min(len(log), 100); i += 2 {
 			k, n := int(log[i]), int(log[i+1])
 			e := Event{T: start.Add(time.Duration(n*i) * time.Second), Type: kinds[k%len(kinds)], Visitor: "v" + names[n%4], IP: names[n/4%4], Claim: names[n/16%4],
-				Cabinet: cabs[(k+n)%len(cabs)], Moves: []string{text, "new"}, Seed: uint64(n), Body: text, Path: "/recovery/" + text, Prize: text, Scenario: names[n/4%4], Grant: text, Key: text, Reason: text}
+				Cabinet: cabs[(k+n)%len(cabs)], Moves: []string{text, "new"}, Seed: uint64(n), Body: text, Path: "/recovery/" + text, Prize: text, Scenario: names[n/4%4], Grant: text, Key: text, Reason: text,
+				Port: n - 9, Print: text, Headers: []string{text, "a: " + text}}
 			b, _ := json.Marshal(e)
 			file.Write(append(b, '\n'))
 		}

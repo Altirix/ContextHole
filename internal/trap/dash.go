@@ -30,6 +30,7 @@ const cookieName = "contexthole"
 type Dashboard struct {
 	Store  *Store
 	Token  string
+	Nets   *Networks              // may be nil
 	sess   atomic.Pointer[[]byte] // rotates on logout, so a leaked cookie can be revoked
 	logins limiter
 }
@@ -45,6 +46,7 @@ func (d *Dashboard) Handler() http.Handler {
 	mux.HandleFunc("POST /login", d.login)
 	mux.HandleFunc("POST /logout", d.logout)
 	mux.HandleFunc("GET /api/state", d.auth(d.state))
+	mux.HandleFunc("GET /api/links", d.auth(d.links))
 	mux.HandleFunc("GET /api/agents/{id}", d.auth(d.agent))
 	mux.HandleFunc("GET /api/visit/{id}", d.auth(d.visit))
 	mux.HandleFunc("GET /api/replay/{claim}/{cabinet}", d.auth(d.replay))
@@ -206,8 +208,11 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		places = append(places, row)
 	}
 	out := map[string]any{"now": now, "visitors": len(st.visitors), "playing": playing, "total_seconds": total, "moves": moves,
-		"log_bytes": st.size, "log_max": st.maxSize, "placements": places, "days": st.lastDays(now),
-		"trap_down": st.follows && now.Sub(st.pulse) > pulseLate, "pulse": st.pulse}
+		"log_bytes": st.filled(), "log_max": st.maxSize, "placements": places, "days": st.lastDays(now),
+		"trap_down": st.follows && now.Sub(st.pulse) > pulseLate, "pulse": st.pulse, "link_down": ""}
+	if st.link.broken(st.pulse, now) {
+		out["link_down"] = st.link.why()
+	}
 	loaded := st.Scenarios
 	st.mu.Unlock()
 
@@ -407,6 +412,16 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 		reply(w, 404, map[string]any{"error": "no such agent"})
 		return
 	}
+	nets := []Network{}
+	for _, ip := range v.IPs {
+		nets = append(nets, d.Nets.find(ip))
+	}
+	headers := []string{}
+	if v.headersAt > 0 {
+		if e, err := readEvent(st.log, v.headersAt-1); err == nil && e.fits(time.Now()) {
+			headers = nonNil(e.Headers)
+		}
+	}
 	replays := []map[string]any{}
 	for _, id := range v.Claims {
 		c := st.claims[id]
@@ -420,7 +435,8 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 				"status": cab.Status(), "start": t.start, "end": t.end, "key": c.maskedKey()})
 		}
 	}
-	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at), "pace": v.paceRow()})
+	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at), "pace": v.paceRow(),
+		"nets": nets, "nets_known": d.Nets.known(), "ports": v.Ports, "prints": nonNil(v.Prints), "ssh_keys": nonNil(v.SSHKeys), "headers": headers, "alike": st.alike(v)})
 }
 
 type frame struct {

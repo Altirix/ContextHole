@@ -11,7 +11,7 @@
         "aarch64-linux"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0-unstable-${self.shortRev or self.dirtyShortRev or "unknown"}";
+      version = "0.1.0"; # the release that this code is, or comes after
     in
     {
       packages = forAllSystems (pkgs: rec {
@@ -32,6 +32,10 @@
       checks = forAllSystems (pkgs: {
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) contexthole;
         vm = import ./nix/vm-test.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
+        apart = import ./nix/apart-test.nix {
           inherit pkgs;
           module = self.nixosModules.default;
         };

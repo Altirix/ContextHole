@@ -21,6 +21,10 @@ pkgs.testers.runNixOSTest {
         dashboardTokenFile = "/etc/token";
         webhook.urlFile = "/etc/webhook";
         maxDelay = "0s";
+        enabledScenarios = [
+          "open-runbook"
+          "side-door"
+        ];
       };
     };
     # The other firewall backend.
@@ -102,6 +106,10 @@ pkgs.testers.runNixOSTest {
     trap.sleep(3) # the dashboard reads the log every second
     state = "curl -sf -H 'Authorization: Bearer a-token-for-the-test' http://127.0.0.1:9090/api/state"
     trap.succeed(f"{state} | grep simulated-agent")
+    shown = trap.succeed("contexthole scenarios")
+    on = [line.split()[0] for line in shown.splitlines() if line.split()[1] != "off"]
+    assert on == ["open-runbook", "side-door"], shown
+    trap.succeed(f"{state} | tr -d ' \n' | grep -o '\"name\":\"side-door\"[^}}]*' | grep '\"enabled\":true'")
     trap.succeed(f"{state} | grep '\"visitors\": 1'")
     trap.succeed("systemctl restart contexthole contexthole-panel")
     trap.wait_for_open_port(9090)

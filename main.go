@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -42,6 +41,11 @@ func main() {
 		err = run(startTrap)
 	case "panel":
 		err = run(startPanel)
+	case "pull": // copies what a trap on another machine writes, for the dashboard here
+		err = run(startPull)
+	case "send": // answers that, over SSH
+		time.AfterFunc(time.Minute, func() { os.Exit(1) }) // a client that says nothing must not leave it behind
+		err = trap.Send(dataDir(), os.Stdin, os.Stdout)
 	case "lure":
 		err = lure(args)
 	case "simulate":
@@ -55,7 +59,7 @@ func main() {
 	case "health":
 		err = health(args)
 	default:
-		err = fmt.Errorf("unknown command %q, use serve, trap, panel, lure, simulate, score, scenarios, token or health", cmd)
+		err = fmt.Errorf("unknown command %q, use serve, trap, panel, pull, send, lure, simulate, score, scenarios, token or health", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "contexthole:", err)
@@ -168,7 +172,9 @@ func startPanel(l *listeners) error {
 	}
 	f := trap.Follow(dataDir(), filepath.Join(panelDir(), "alerted-until"), trap.NewAlerter(webhook, format, kinds))
 	go f.Run()
-	web := newServer((&trap.Dashboard{Store: f.Store, Token: token}).Handler())
+	nets := &trap.Networks{File: env("CH_NETWORKS", filepath.Join(panelDir(), "ip2asn-combined.tsv.gz"))}
+	go nets.Run()
+	web := newServer((&trap.Dashboard{Store: f.Store, Token: token, Nets: nets}).Handler())
 	l.servers = append(l.servers, web)
 	return l.open("dashboard", []string{env("CH_DASH_ADDR", "127.0.0.1:9090")}, func(a string) (net.Listener, error) { return net.Listen("tcp", a) }, web.Serve)
 }
@@ -195,8 +201,15 @@ func startTrap(l *listeners) error {
 		return err
 	}
 	l.closers = append(l.closers, store)
+	if err := store.SetPublic(os.Getenv("CH_PUBLIC_URL")); err != nil {
+		return err
+	}
+	keep, err := strconv.Atoi(env("CH_KEEP_DAYS", "90"))
+	if err != nil || keep < 0 || keep > 36500 {
+		return errors.New("CH_KEEP_DAYS must be a whole number of days, or 0 to keep everything")
+	}
 	// A mistake in one file leaves out that scenario, and never stops the trap.
-	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS")); err != nil {
+	if store.Scenarios, err = trap.LoadScenarios(os.Getenv("CH_SCENARIOS"), list("CH_SCENARIOS_ON", "")...); err != nil {
 		slog.Error("some scenarios are left out", "err", err)
 	}
 
@@ -219,9 +232,10 @@ func startTrap(l *listeners) error {
 		Shell: shellPort != "", SSHPort: shellPort, Database: len(list("CH_POSTGRES_ADDR", "")) > 0}
 	limits := &trap.Limits{Proxies: proxies}
 	web := newServer(public.Handler())
+	web.ConnContext = trap.KeepWire
 	web.ErrorLog = log.New(io.Discard, "", 0) // or every broken TLS handshake would be a line in the journal
 	l.servers = append(l.servers, web)
-	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, web.Serve); err != nil {
+	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, nil)) }); err != nil {
 		return err
 	}
 	if secure := list("CH_TLS_ADDR", ""); len(secure) > 0 {
@@ -229,7 +243,7 @@ func startTrap(l *listeners) error {
 		if err != nil {
 			return fmt.Errorf("CH_TLS_CERT and CH_TLS_KEY: %w", err)
 		}
-		if err := l.open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(tls.NewListener(l, config)) }); err != nil {
+		if err := l.open("web with TLS", secure, limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, config)) }); err != nil {
 			return err
 		}
 	}
@@ -243,6 +257,47 @@ func startTrap(l *listeners) error {
 		return err
 	}
 	go store.KeepBeating()
+	if keep > 0 {
+		go store.KeepTidy(time.Duration(keep) * 24 * time.Hour)
+	}
+	return nil
+}
+
+// startPull keeps a copy of what a trap on another machine writes, in the place where the
+// dashboard looks for it.
+func startPull(l *listeners) error {
+	key, err := secret("CH_PULL_KEY")
+	if err != nil {
+		return err
+	}
+	address := os.Getenv("CH_PULL_ADDR")
+	if key == "" || address == "" {
+		return errors.New("set CH_PULL_ADDR and CH_PULL_KEY_FILE")
+	}
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return fmt.Errorf("CH_PULL_ADDR: %w", err)
+	}
+	config, err := trap.PullConfig(env("CH_PULL_USER", "contexthole-send"), []byte(key+"\n"), os.Getenv("CH_PULL_HOST_KEY"))
+	if err != nil {
+		return fmt.Errorf("CH_PULL_KEY_FILE and CH_PULL_HOST_KEY: %w", err)
+	}
+	every, err := time.ParseDuration(env("CH_PULL_EVERY", "5s"))
+	if err != nil || every < time.Second || every > 30*time.Second {
+		return errors.New("CH_PULL_EVERY must be a duration from 1s to 30s")
+	}
+	days, err := strconv.Atoi(env("CH_KEEP_DAYS", "90"))
+	if err != nil || days < 0 || days > 36500 {
+		return errors.New("CH_KEEP_DAYS must be a whole number of days, 0 keeps everything")
+	}
+	maxMB, err := strconv.Atoi(env("CH_MAX_COPY_MB", "4096"))
+	if err != nil || maxMB < 1 {
+		return errors.New("CH_MAX_COPY_MB must be a whole number of megabytes")
+	}
+	if err := os.MkdirAll(dataDir(), 0o700); err != nil {
+		return err
+	}
+	p := &trap.Puller{Dir: dataDir(), Address: address, Config: config, Every: every, Keep: time.Duration(days) * 24 * time.Hour, MaxSize: int64(maxMB) << 20}
+	go p.Run()
 	return nil
 }
 
@@ -289,7 +344,7 @@ func scenarios(args []string) error {
 	if len(args) > 0 {
 		dir = args[0]
 	}
-	found, err := trap.LoadScenarios(dir)
+	found, err := trap.LoadScenarios(dir, list("CH_SCENARIOS_ON", "")...)
 	for _, sc := range found {
 		state := "off"
 		if sc.Enabled {

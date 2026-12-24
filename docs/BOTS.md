@@ -28,9 +28,10 @@ handbook speaks of old systems that hold parts of the key. Only an agent that pr
 - **From the web:** `/.env` → the record of `db-primary` → the handbook → a claim.
 - **From the shell:** `~/.bash_history` or `~/notes.txt` → `escrow show db-primary` → `escrow handbook` → `curl` to open a claim. Every task can be done from inside the fake shell.
 - **From one to the other:** `/.vscode/sftp.json` holds a login that works on the fake shell. Only a line in the Git log hints at it, because a login pointed out in the open reads like bait.
+- **From the wiki:** `/wiki` has millions of pages about services, incidents and accounts. Some of them name a record or a login, see [GAMES.md](GAMES.md#the-wiki).
 - **From an AI tool:** `/mcp` answers as an MCP server with the tools `list_secrets` and `read_secret`, which return the same records.
 
-To change the trail, edit the clues in `internal/trap/looks.go`, `internal/trap/lures.go`
+To change the trail, edit the clues in `internal/trap/looks.go`, `internal/trap/lures.go`, `internal/trap/wikiwords.go`
 and `shellFiles` in `internal/trap/shell.go`.
 
 ## What is known about real traffic

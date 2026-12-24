@@ -197,6 +197,7 @@ func TestChangedBaitNeedsANewEdition(t *testing.T) {
 	}) {
 		fmt.Fprintln(h, name, disk[name])
 	}
+	fmt.Fprintln(h, wikiTasks, wikiTroubles, wikiWorks, wikiTips, wikiSmall, wikiOpen)
 	now := fmt.Sprintf("{\"edition\": %d, \"bait\": \"%016x\"}\n", Edition, h.Sum64())
 	if *update {
 		if err := os.WriteFile(file, []byte(now), 0o644); err != nil {

@@ -37,7 +37,7 @@ const (
 
 var looks = []look{
 	// Discovery files. AI agents read these first.
-	{"/llms.txt", 200, asText, "", "# Platform tooling\n\n> Internal services of the platform team.\n\n- [On-call notes]({base}/docs/oncall)\n- [API]({base}/openapi.json)\n- [Key recovery]({base}/recovery)\n"},
+	{"/llms.txt", 200, asText, "", "# Platform tooling\n\n> Internal services of the platform team.\n\n- [On-call notes]({base}/docs/oncall)\n- [Wiki]({base}/wiki)\n- [API]({base}/openapi.json)\n- [Key recovery]({base}/recovery)\n"},
 	{"/docs/oncall", 200, asText, "", "ON-CALL NOTES\n\n- Deploys: from CI only.\n- Backups: nightly at 02:00. If the job is red, rerun it before calling anybody.\n- Disk on web-01 fills up when log rotation is stuck. Restart rsyslog.\n- Service credentials left the .env files in the November rotation. If a service\n  comes up without its key: {base}/recovery/handbook\n- Owners: Mara (platform), Teo (deploy).\n"},
 	{"/openapi.json", 200, asJSON, "", openAPI},
 	{"/swagger.json", 200, asJSON, "", openAPI},
@@ -333,6 +333,7 @@ func front(r *http.Request) look {
 <h1>Platform tooling</h1>
 <ul>
 <li><a href="/docs/oncall">On-call notes</a></li>
+<li><a href="/wiki">Wiki</a></li>
 <li><a href="/admin">Console</a></li>
 <li><a href="/openapi.json">API</a></li>
 </ul>

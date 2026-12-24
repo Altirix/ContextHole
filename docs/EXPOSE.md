@@ -158,6 +158,8 @@ docker compose up -d
 
 ## The dashboard
 
+On NixOS it can run on another machine, away from the trap: [PANEL.md](PANEL.md). Otherwise it is here.
+
 It listens on loopback only. Reach it through your real SSH port, then open
 http://127.0.0.1:9090:
 
@@ -192,5 +194,5 @@ rather than scripts, give them a trail: a certificate with an inviting name such
 `vault` or `escrow`, and [planted lures](../README.md#lead-agents-to-it) in places an
 intruder would read.
 
-The log holds addresses of real people and machines. Keep it private, and delete it when
-you no longer need it.
+The log holds addresses of real people and machines. Keep it private. Events are deleted after
+90 days, or after `CH_KEEP_DAYS`. Delete the rest when you no longer need it.

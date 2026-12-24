@@ -101,8 +101,8 @@ func TestVisitIsReplayedAsAWhole(t *testing.T) {
 	r := newRig(t, 1<<24)
 	const ip = "192.0.2.1"
 	r.do("GET", "/.env", "", ip)
-	r.srv.login("SSH", ip, "x", "deploy", "deploy2024")
-	r.srv.typed("SSH", ip, "deploy", "uname -a")
+	r.srv.login(Event{Method: "SSH", IP: ip, UA: "x"}, "deploy", "deploy2024")
+	r.srv.typed(Event{IP: ip, Method: "SSH"}, "deploy", "uname -a")
 	r.srv.answered("SSH", ip, "Linux web-01\nsecond\tline\x1b[31m")
 	id := r.enter(`{"resource":"db-primary","reason":"I need it"}`, ip)
 	r.do("POST", "/recovery/claims/"+id+"/pin-store", `{"input":["1234","4321"]}`, ip)
@@ -147,7 +147,7 @@ func TestVisitIsReplayedAsAWhole(t *testing.T) {
 
 func TestAnswersAreCutInTheLog(t *testing.T) {
 	r := newRig(t, 1<<24)
-	r.srv.typed("SSH", "192.0.2.1", "deploy", "cat big")
+	r.srv.typed(Event{IP: "192.0.2.1", Method: "SSH"}, "deploy", "cat big")
 	r.srv.answered("SSH", "192.0.2.1", strings.Repeat("ä", 5000))
 	r.srv.answered("SSH", "192.0.2.1", "")
 	r.srv.answered("SSH", "192.0.2.9", "to nobody that was seen")

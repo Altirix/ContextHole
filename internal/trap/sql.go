@@ -26,9 +26,10 @@ var errTimeout = &sqlError{"57014", "canceling statement due to statement timeou
 
 // database is what one connection sees.
 type database struct {
-	srv *Server
-	ip  string
-	now time.Time
+	srv  *Server
+	ip   string
+	port int
+	now  time.Time
 
 	until time.Time // when the statements of the current message have to be done
 }
@@ -114,7 +115,7 @@ func (db *database) handover() [][]string {
 		}
 	}
 	if c == nil {
-		e := Event{T: now, Type: "claim", Visitor: id, IP: db.ip, Method: "PostgreSQL", Path: "escrow_claims",
+		e := Event{T: now, Type: "claim", Visitor: id, IP: db.ip, Port: db.port, Method: "PostgreSQL", Path: "escrow_claims",
 			Prize: "db", Claim: randomID(12), Seed: randomSeed(), Engine: games.EngineVersion, Grant: "handover"}
 		if err := st.record(e); err != nil {
 			logFailure(err)

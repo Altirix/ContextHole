@@ -141,6 +141,7 @@ func presentable(e Event) Event {
 	if _, known := findPrize(e.Prize); !known {
 		e.Prize = ""
 	}
+	e.Headers = nil
 	e.Placement, e.Reason = clean(e.Placement, 80), clean(e.Reason, 1000)
 	return e
 }

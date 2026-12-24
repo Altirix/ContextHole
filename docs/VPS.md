@@ -1,7 +1,8 @@
 # A server of its own, from start to takedown
 
 The whole way for a small rented server with Debian and Docker. [EXPOSE.md](EXPOSE.md) has
-the reasons, the other ports and the NixOS way.
+the reasons, the other ports and the NixOS way. With NixOS, the dashboard can also
+run on a machine of yours instead of on this server, see [PANEL.md](PANEL.md).
 
 ## 1. Rent it
 
