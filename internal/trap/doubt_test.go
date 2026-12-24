@@ -79,8 +79,8 @@ func TestBaitHasNoDoubtingWords(t *testing.T) {
 		}
 	}
 	for name, text := range shellFiles("/root", "root", "http://escrow.internal", start) {
-		if e := shellEvent(text); doubtIn(e) != "" {
-			t.Errorf("%s: %s", name, doubtIn(e))
+		if got := doubtingWords(strings.ToLower(text)); got != "" {
+			t.Errorf("%s: %s", name, got)
 		}
 	}
 }
