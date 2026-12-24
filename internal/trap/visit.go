@@ -50,6 +50,7 @@ func (d *Dashboard) visit(w http.ResponseWriter, r *http.Request) {
 			reply(w, 500, map[string]any{"error": "the log could not be read"})
 			return
 		}
+		e.fits(e.T) // cuts it to size, and it was taken in before
 		if e.Type == "shell" || e.Type == "query" {
 			asked = prompt(e) + e.Body
 		}

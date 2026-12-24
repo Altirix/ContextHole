@@ -285,6 +285,18 @@ func TestOldEventsAreDeletedFromTheCopy(t *testing.T) {
 	if err := ExpireCopy(dir, time.Hour, now); err != nil || read(t, dir) != player+last {
 		t.Error("the player is not whole", err)
 	}
+	// Whoever writes the log cannot make it go with an event from long ago.
+	forged := strings.ReplaceAll(events(now, 0, 1), `"visitor":"v"`, `"visitor":"p"`)
+	putLog(t, dir, player+forged+last)
+	if err := ExpireCopy(dir, time.Hour, now); err != nil || read(t, dir) != player+forged+last {
+		t.Error("an old date made the player go", err)
+	}
+	// Nor fill the memory with names.
+	long := strings.ReplaceAll(events(now, 9998, 9999), `"visitor":"v"`, `"claim":"c","visitor":"`+strings.Repeat("v", maxID+1)+`"`)
+	putLog(t, dir, long+last)
+	if err := ExpireCopy(dir, time.Hour, now); err != nil || read(t, dir) != last {
+		t.Error("a name that is too long is kept", err)
+	}
 	putLog(t, dir, last)
 	// The copy goes on after its last line, and does not fetch the old ones again.
 	src := t.TempDir()

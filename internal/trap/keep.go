@@ -45,7 +45,7 @@ func ExpireCopy(dir string, keep time.Duration, now time.Time) error {
 			}
 			pos += int64(len(line))
 			e := &event{}
-			if err != nil || skip || json.Unmarshal(line, e) != nil || e.T.After(now.Add(clockSlip)) {
+			if err != nil || skip || json.Unmarshal(line, e) != nil || len(e.Visitor) > maxID || e.T.After(now.Add(clockSlip)) {
 				e = nil
 			}
 			skip = err != nil
@@ -59,8 +59,8 @@ func ExpireCopy(dir string, keep time.Duration, now time.Time) error {
 		if e == nil {
 			return nil
 		}
-		if _, known := whole[e.Visitor]; known || (e.Claim != "" || e.Scenario != "") && len(whole) < maxKept {
-			whole[e.Visitor] = e.T
+		if last, known := whole[e.Visitor]; known && e.T.After(last) || !known && (e.Claim != "" || e.Scenario != "") && len(whole) < maxKept {
+			whole[e.Visitor] = e.T // the dates need not be in order
 		}
 		return nil
 	}); err != nil {

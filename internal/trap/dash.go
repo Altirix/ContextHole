@@ -497,7 +497,7 @@ func (d *Dashboard) replay(w http.ResponseWriter, r *http.Request) {
 			if cab.Legal(m) {
 				cab.Step(m)
 			}
-			add(n, e.T, m)
+			add(n, e.T, clean(m, 200))
 		}
 	}
 	reply(w, 200, map[string]any{"total": t.n + 1, "window": window, "frames": frames, "same_engine": engine == games.EngineVersion})

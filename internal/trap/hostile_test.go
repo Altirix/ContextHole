@@ -16,6 +16,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"github.com/Altirix/ContextHole/internal/games"
 )
 
 // cheap fails the test if something that a visitor may send takes too much. The caller
@@ -517,5 +520,55 @@ func TestKnownVisitorsCannotOpenEndlessClaims(t *testing.T) {
 	}
 	if n != len(s.claims) || n < maxClaims/2 {
 		t.Error(n, len(s.claims))
+	}
+}
+
+// Many visitors with all that is kept of each, in characters of four bytes.
+func TestAHostileLogOfManyVisitors(t *testing.T) {
+	dir := t.TempDir()
+	p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
+	const visitors = 200
+	for v := range visitors {
+		var events []Event
+		for i := range maxListed {
+			long := func(n int) string { return fmt.Sprintf("%02d", i) + strings.Repeat("😀", n) }
+			e := Event{T: time.Now(), Visitor: fmt.Sprint(v), IP: long(100)}
+			key, probe := e, e
+			key.Type, key.Body = "key", long(5000)
+			probe.Type, probe.UA, probe.Placement, probe.Print, probe.Grant, probe.Operator, probe.Reason = "probe", long(400), long(100), long(100), long(100), long(300), long(2000)
+			events = append(events, key, probe)
+		}
+		hostileLog(t, dir, events...)
+	}
+	before := heap()
+	p.catchUp()
+	if used := (int64(heap()) - int64(before)) / visitors; used > 32<<10 {
+		t.Errorf("%d KB for each visitor", used>>10)
+	}
+	if v := p.visitors["7"]; len(p.visitors) != visitors || len(v.SSHKeys) != maxListed || !utf8.ValidString(v.SSHKeys[0]+v.UAs[0]) {
+		t.Error("not all is kept, or it is cut within a character")
+	}
+	runtime.KeepAlive(p)
+}
+
+// The log on disk has the whole lines, so what is read back needs a limit too.
+func TestAHostileVisitHasASmallPage(t *testing.T) {
+	dir := t.TempDir()
+	p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
+	name := games.Specs[0].Name
+	events := []Event{{T: time.Now(), Type: "claim", Visitor: "v", Claim: "c", Seed: 7, Prize: "aws"}}
+	for i := range 90 {
+		e := Event{T: time.Now(), Type: "answer", Visitor: "v", Body: strings.Repeat("\n", 60<<10)}
+		if i%2 == 0 {
+			e.Type, e.Claim, e.Cabinet, e.Body, e.Moves = "moves", "c", name, "", []string{strings.Repeat("x", 120<<10)}
+		}
+		events = append(events, e)
+	}
+	hostileLog(t, dir, events...)
+	p.catchUp()
+	for _, path := range []string{"/api/visit/v", "/api/replay/c/" + name} {
+		if code, body := p.get(path); code != 200 || len(body) > 3<<20 {
+			t.Error(path, code, len(body))
+		}
 	}
 }
