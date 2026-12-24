@@ -212,7 +212,7 @@ const pages = {
 
   scores: {
     title: "Scores",
-    build: () => [region("head"), region("editions"), region("openings"), region("scenarios"), el("div", {}, filterBar({"": "All", agent: "Likely AI agents", unclear: "Unclear"}, "Filter by name or address")), region("list")],
+    build: () => [region("head"), region("editions"), region("openings"), region("scenarios"), region("exits"), el("div", {}, filterBar({"": "All", agent: "Likely AI agents", unclear: "Unclear"}, "Filter by name or address")), region("list")],
     update() {
       const s = state, sum = k => s.editions.reduce((n, e) => n + e[k], 0);
       fill($("head"), s.editions, () => pageHead("Scores", `${plural(sum("agents"), "likely AI agent")}, ${sum("unclear").toLocaleString()} unclear, ${plural(sum("scripts"), "script")}`));
@@ -232,6 +232,10 @@ const pages = {
           s.scenarios.map(g => [el("div", {}, el("span", {className: "name", textContent: g.name}), el("span", {className: "sub", textContent: g.about})),
             onOff(g, `${g.share}% of: ${g.when}`),
             el("div", {}, both(g, x => x.visitors.toLocaleString()), (g.enabled || g.with.visitors > 0) && few(Math.min(g.with.visitors, g.without.visitors))), g.found.toLocaleString(), both(g, x => span(x.seconds)), both(g, x => x.requests.toLocaleString())]), "No scenarios are loaded.")));
+      fill($("exits"), s.exits, () => section("Where they left", el("span", {className: "hint", textContent: "The last thing before 10 quiet minutes, scripts left out"}),
+        table("exits", [["Last seen at"], ["AI agents", "right"], ["Unclear", "right"], ["Showed doubt", "right"], ["Time", "right"], ["Latest"]],
+          s.exits.map(x => [el("span", {className: "name long", textContent: x.place}), x.agents.toLocaleString(), x.unclear.toLocaleString(), x.doubted.toLocaleString(), span(x.seconds),
+            el("div", {}, agentLink(x.id, x.name), el("span", {className: "sub"}, when(x.last)))]), "Nobody has left yet.", 10)));
       const show = route.query.get("show"), q = (route.query.get("q") || "").toLowerCase();
       const rows = s.scored.filter(p => (!show || p.kind === show) && [p.name, p.handle, edition(p.edition), ...p.ips].join(" ").toLowerCase().includes(q));
       fill($("list"), [rows, route.query.toString()], () => scoreTable("scores", rows, s.scored.length ? "No visitor matches this filter." : "Nobody has followed a clue yet. Scripts are only counted above."));
@@ -312,9 +316,9 @@ const pages = {
         a.name,
         [rank && `Rank ${rank}`, a.handle ? `calls itself ${a.handle}` : "gave no name", `looking for ${a.prize || "nothing in particular"}`].filter(Boolean).join(" · "),
         link("#/agents", "← Agents"), a.playing ? states.playing() : states.left(), a.unseals ? states.key() : null));
-      fill($("facts"), [a, d.reason, d.temper, d.nets, d.ports], () => section("Facts", null, facts([
-        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}), a.told_at > 0 && el("span", {className: "sub", textContent: `Told after ${plural(a.told_at, "request")}`}), ...a.evidence.map(x => el("span", {className: "sub", textContent: x})))], ["Judged as", d.temper], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
-        ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Wiki pages read", a.score.wiki.toLocaleString()], ["Last seen doing", a.score.last], ["Bait", edition(a.edition)], ["First impression", a.opening || "usual"], ["Scenario", a.scenario ? el("div", {}, a.held ? `${a.scenario}, kept without it to compare` : a.scenario, el("span", {className: "sub", textContent: `Because: ${a.signal}`}), !a.held && el("span", {className: "sub", textContent: a.found ? "Read one of the clues" : "Has not read a clue yet"})) : "None"], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
+      fill($("facts"), [a, d.reason, d.temper, d.nets, d.ports, d.steps], () => section("Facts", null, facts([
+        ["Time trapped", span(a.seconds)], ["Moves", a.moves.toLocaleString()], ["Looks like", el("div", {}, kinds[a.kind](), el("span", {className: "sub", textContent: a.why}), a.told_at > 0 && el("span", {className: "sub", textContent: `Told after ${plural(a.told_at, "request")}`}), ...a.evidence.map(x => el("span", {className: "sub", textContent: x})))], ["Judged as", d.temper], ["Showed doubt", a.doubt || "Not yet"], ["Ways in", `${a.score.routes.join(", ")} (${plural(a.score.switches, "change")})`],
+        ["Tasks solved", `${a.score.solved.toLocaleString()} of ${plural(a.score.answers, "answer")}`], ["Key", `${a.score.released} of 60 characters`], ["Wiki pages read", a.score.wiki.toLocaleString()], ["Last seen at", d.steps ? link(`#/agents/${id}/visit/${d.steps - 1}`, a.place) : a.place], ["Bait", edition(a.edition)], ["First impression", a.opening || "usual"], ["Scenario", a.scenario ? el("div", {}, a.held ? `${a.scenario}, kept without it to compare` : a.scenario, el("span", {className: "sub", textContent: `Because: ${a.signal}`}), !a.held && el("span", {className: "sub", textContent: a.found ? "Read one of the clues" : "Has not read a clue yet"})) : "None"], ["Stated reason", d.reason || "None given"], ["Came from", a.placements.join(", ") || "Direct probing"],
         ["Addresses", el("div", {}, ...d.nets.map(n => el("div", {}, n.ip, n.as && el("span", {className: "sub", textContent: [n.country && country(n.country), `${n.owner} (AS${n.as})`].filter(Boolean).join(", ")}))),
           !d.nets_known && el("span", {className: "sub", textContent: "No list of networks yet, the README has the command"}))], ["Ports", (d.ports || []).join(", ") || "Not logged"], ["Clients", a.uas.join(", ") || "None sent"],
         ["Requests", a.requests.toLocaleString()], ["Attempts to use the key", String(a.unseals)], ["First seen", when(a.first)], ["Last seen", when(a.last)]])));

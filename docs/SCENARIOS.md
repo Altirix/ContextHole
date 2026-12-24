@@ -119,7 +119,7 @@ built-in one of the same name. **To switch a built-in one on that way**, copy it
 | Signal | The visitor |
 |---|---|
 | `agent` | is a likely AI agent. It solved a task, or reads, thinks and then asks for what it read about. Most show that by their fifth request |
-| `doubt` | tried a key it had not earned, went back to the records during a task, started one over that was going fine, or read the handbook and then looked elsewhere |
+| `doubt` | tried a key it had not earned, went back to the records during a task, started one over that was going fine, read the handbook and then looked elsewhere, checked whether the machine is real, or wrote a word such as "honeypot" |
 | `weak` | sent 60 or more answers, nearly all wrong, and never stopped to wonder. It gets arcade games too |
 | `guessing` | sent 12 wrong answers in a row |
 | `returned` | came back after a break of more than five minutes |

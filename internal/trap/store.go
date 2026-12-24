@@ -145,6 +145,7 @@ type visitor struct {
 	at          []int64       // where its events are in the log, for the replay
 	Returned    bool
 	Doubt       string    // the first sign of it
+	Place       string    // what it had in front of it last, only the dashboard keeps it
 	away        int       // requests elsewhere since it read the handbook, without a claim
 	pages       []uint32  // read before its scenario began
 	subject     [3]string // the secret that its scenario is about, another one, and why that one
@@ -548,12 +549,11 @@ func (s *Store) apply(e Event, at int64) {
 	case "lure", "probe":
 		// A player that goes back to the records is checking whether anyone ever finishes.
 		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
-			if c := s.claims[v.Claims[len(v.Claims)-1]]; c != nil {
-				c.owed = true
-				c.temper.doubt()
-				v.Doubt = cmp.Or(v.Doubt, "went back to the records during a task")
-			}
+			s.doubted(v, "went back to the records during a task")
 		}
+	}
+	if why := doubtIn(e); why != "" {
+		s.doubted(v, why)
 	}
 	if e.Claim != "" {
 		if v.Entered.IsZero() && e.Grant != "handover" {
@@ -572,6 +572,7 @@ func (s *Store) apply(e Event, at int64) {
 	if !s.follows {
 		return
 	}
+	v.Place = placeOf(e)
 	s.count(v, e)
 	s.linksIn(v, e)
 	e.Headers, e.page = nil, ""
