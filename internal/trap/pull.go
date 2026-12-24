@@ -426,7 +426,7 @@ func (p *Puller) fetch(q ask) (a delivery, log, pulse, places []byte, err error)
 	if err != nil {
 		return fail("connect", err)
 	}
-	if err := s.Start("contexthole send"); err != nil { // the server runs its own command whatever is said here
+	if err := s.Start("chhp send"); err != nil { // the server runs its own command whatever is said here
 		return fail("answer", err)
 	}
 	if a, log, pulse, places, err = readAnswer(out); err != nil {

@@ -62,7 +62,7 @@ func main() {
 		err = fmt.Errorf("unknown command %q, use serve, trap, panel, pull, send, lure, simulate, score, scenarios, token or health", cmd)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "contexthole:", err)
+		fmt.Fprintln(os.Stderr, filepath.Base(os.Args[0])+":", err)
 		os.Exit(1)
 	}
 }
@@ -277,7 +277,7 @@ func startPull(l *listeners) error {
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		return fmt.Errorf("CH_PULL_ADDR: %w", err)
 	}
-	config, err := trap.PullConfig(env("CH_PULL_USER", "contexthole-send"), []byte(key+"\n"), os.Getenv("CH_PULL_HOST_KEY"))
+	config, err := trap.PullConfig(env("CH_PULL_USER", "chhp-send"), []byte(key+"\n"), os.Getenv("CH_PULL_HOST_KEY"))
 	if err != nil {
 		return fmt.Errorf("CH_PULL_KEY_FILE and CH_PULL_HOST_KEY: %w", err)
 	}
@@ -334,7 +334,7 @@ func dashToken() (string, error) {
 	raw := make([]byte, 24)
 	rand.Read(raw)
 	t = hex.EncodeToString(raw)
-	fmt.Fprintf(os.Stderr, "\n  Dashboard token written to %s, show it with: contexthole token\n\n", file)
+	fmt.Fprintf(os.Stderr, "\n  Dashboard token written to %s, show it with: chhp token\n\n", file)
 	return t, os.WriteFile(file, []byte(t+"\n"), 0o600)
 }
 

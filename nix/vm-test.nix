@@ -51,13 +51,13 @@ pkgs.testers.runNixOSTest {
   };
   testScript = ''
     start_all()
-    trap.wait_for_unit("contexthole.service")
+    trap.wait_for_unit("chhp.service")
     trap.wait_for_open_port(80)
-    trap.wait_for_unit("contexthole-panel.service")
+    trap.wait_for_unit("chhp-panel.service")
     trap.wait_for_open_port(9090)
     attacker.wait_for_unit("multi-user.target")
 
-    lure = trap.succeed("contexthole lure -name web-01 -kind db")
+    lure = trap.succeed("chhp lure -name web-01 -kind db")
     link = next(w for w in lure.split() if w.startswith("http://trap/r/"))
     attacker.succeed(f"curl -sf {link} | grep db-primary")
     attacker.succeed("curl -sf http://trap/.aws/credentials | grep recovery/aws-prod-admin")
@@ -72,50 +72,70 @@ pkgs.testers.runNixOSTest {
     # The service cannot start a connection, whatever happens inside it.
     attacker.wait_for_open_port(8000)
     for m in [trap, trap2]:
-        m.wait_for_unit("contexthole.service")
-        m.wait_for_unit("contexthole-panel.service")
+        m.wait_for_unit("chhp.service")
+        m.wait_for_unit("chhp-panel.service")
         m.wait_for_open_port(9090)
         m.succeed("curl -sf --max-time 5 http://attacker:8000/hostname")
-        for user in ["contexthole", "contexthole-panel"]:
+        for user in ["chhp", "chhp-panel"]:
             m.fail(f"runuser -u {user} -- curl -sf --max-time 5 http://attacker:8000/hostname")
         # Not even the dashboard next door.
         m.succeed("curl -sf --max-time 5 http://127.0.0.1:9090/healthz")
-        m.fail("runuser -u contexthole -- curl -sf --max-time 5 http://127.0.0.1:9090/healthz")
+        m.fail("runuser -u chhp -- curl -sf --max-time 5 http://127.0.0.1:9090/healthz")
         # The trap cannot read the dashboard's folder, and the dashboard cannot write the trap's.
-        m.fail("runuser -u contexthole -- ls /var/lib/contexthole-panel")
-        m.succeed("runuser -u contexthole-panel -- head -c 1 /var/lib/contexthole/pulse.json")
-        m.fail("runuser -u contexthole-panel -- touch /var/lib/contexthole/x")
-        m.fail("runuser -u contexthole-panel -- sh -c 'echo >> /var/lib/contexthole/events.jsonl'")
+        m.fail("runuser -u chhp -- ls /var/lib/chhp-panel")
+        m.succeed("runuser -u chhp-panel -- head -c 1 /var/lib/chhp/pulse.json")
+        m.fail("runuser -u chhp-panel -- touch /var/lib/chhp/x")
+        m.fail("runuser -u chhp-panel -- sh -c 'echo >> /var/lib/chhp/events.jsonl'")
         # The host itself keeps IPv6, whose neighbour lookups belong to no user.
         m.succeed("ping -6 -c 1 -W 5 attacker")
         # No local socket either, or the name service would do lookups for the trap.
-        families = m.succeed("systemctl show -p RestrictAddressFamilies contexthole")
+        families = m.succeed("systemctl show -p RestrictAddressFamilies chhp")
         assert "AF_UNIX" not in families, families
         # Setting the rules again leaves them as they were, and the trap needs them.
         unit = "nftables" if m is trap2 else "firewall"
         m.succeed(f"systemctl reload {unit}")
-        m.fail("runuser -u contexthole -- curl -sf --max-time 5 http://attacker:8000/hostname")
+        m.fail("runuser -u chhp -- curl -sf --max-time 5 http://attacker:8000/hostname")
         m.succeed("curl -sf --max-time 5 http://attacker:8000/hostname")
-        m.succeed(f"systemctl show -p Requires contexthole contexthole-panel | grep -c {unit}.service | grep 2")
-    print(trap.succeed("iptables -S contexthole; ip6tables -S contexthole"))
-    assert len(trap2.succeed("contexthole token").strip()) == 48
-    assert trap.succeed("contexthole token").strip() == "a-token-for-the-test"
+        m.succeed(f"systemctl show -p Requires chhp chhp-panel | grep -c {unit}.service | grep 2")
+    print(trap.succeed("iptables -S chhp; ip6tables -S chhp"))
+    assert len(trap2.succeed("chhp token").strip()) == 48
+    assert trap.succeed("chhp token").strip() == "a-token-for-the-test"
     attacker.succeed("curl -sf http://trap2:8080/.env | grep recovery/db-primary")
 
-    trap.succeed("contexthole simulate -target http://127.0.0.1 -rounds 1")
+    trap.succeed("chhp simulate -target http://127.0.0.1 -rounds 1")
     trap.sleep(3) # the dashboard reads the log every second
     state = "curl -sf -H 'Authorization: Bearer a-token-for-the-test' http://127.0.0.1:9090/api/state"
     trap.succeed(f"{state} | grep simulated-agent")
-    shown = trap.succeed("contexthole scenarios")
+    shown = trap.succeed("chhp scenarios")
     on = [line.split()[0] for line in shown.splitlines() if line.split()[1] != "off"]
     assert on == ["open-runbook", "side-door"], shown
     trap.succeed(f"{state} | tr -d ' \n' | grep -o '\"name\":\"side-door\"[^}}]*' | grep '\"enabled\":true'")
     trap.succeed(f"{state} | grep '\"visitors\": 1'")
-    trap.succeed("systemctl restart contexthole contexthole-panel")
+    trap.succeed("systemctl restart chhp chhp-panel")
     trap.wait_for_open_port(9090)
     trap.wait_until_succeeds(f"{state} | grep simulated-agent")
-    trap.fail("runuser -u nobody -- ls /var/lib/contexthole")
-    for unit in ["contexthole", "contexthole-panel"]:
+    trap.fail("runuser -u nobody -- ls /var/lib/chhp")
+
+    # An install of v0.1.0 keeps its log and its dashboard's files, which had other folders and users.
+    trap.succeed("systemctl stop chhp-panel chhp")
+    trap.succeed("mv /var/lib/chhp /var/lib/contexthole; mv /var/lib/chhp-panel /var/lib/contexthole-panel")
+    trap.succeed("chown -R 4321:4321 /var/lib/contexthole /var/lib/contexthole-panel")
+    trap.succeed("/run/current-system/activate; systemctl start chhp chhp-panel")
+    trap.wait_for_open_port(9090)
+    trap.wait_until_succeeds(f"{state} | grep simulated-agent")
+    trap.succeed("runuser -u chhp -- sh -c 'test -w /var/lib/chhp/events.jsonl'")
+    trap.fail("ls -d /var/lib/contexthole*")
+    trap.fail("find /var/lib/chhp /var/lib/chhp-panel -uid 4321 | grep .")
+
+    # Somebody who gets into the machine cannot look it up by its name.
+    shown = "ps axww -o user,args; systemctl list-units --all; getent passwd; getent group; ls -a /var/lib /run"
+    for m, rules in [(trap, "iptables-save"), (trap2, "nft list ruleset")]:
+        seen = m.succeed(f"{shown}; {rules}; journalctl -b -u chhp -u chhp-panel").lower()
+        for word in ["contexthole", "honeypot", "altirix"]:
+            lines = [line for line in seen.splitlines() if word in line]
+            assert not lines, lines
+    trap.fail("grep -il altirix $(systemctl show -P ExecStart chhp | grep -o '/nix/store/[^ ;]*/bin/chhp' | head -1)")
+    for unit in ["chhp", "chhp-panel"]:
         print(trap.succeed(f"systemd-analyze security {unit}.service --no-pager | tail -1"))
   '';
 }

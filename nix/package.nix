@@ -5,7 +5,7 @@
 }:
 
 buildGoModule {
-  pname = "contexthole";
+  pname = "chhp";
   inherit version;
 
   src = lib.fileset.toSource {
@@ -27,12 +27,15 @@ buildGoModule {
     "-s"
     "-w"
   ];
-  # The command is named after the module path, which has capitals.
-  postInstall = "mv $out/bin/ContextHole $out/bin/contexthole";
+  # Go writes the module path into the program and names the command after it. On the server neither should lead here.
+  postPatch = ''
+    find . -name '*.go' -exec sed -i 's#github.com/Altirix/ContextHole#chhp#' {} +
+    sed -i 's#^module .*#module chhp#' go.mod
+  '';
 
   meta = {
     description = "Honeypot for AI attack agents";
-    mainProgram = "contexthole";
+    mainProgram = "chhp";
     platforms = lib.platforms.linux;
   };
 }

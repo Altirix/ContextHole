@@ -101,7 +101,7 @@ func newFar(t testing.TB, dir string) *far {
 }
 
 func newPuller(t testing.TB, f *far, dir string) *Puller {
-	config, err := PullConfig("contexthole-send", f.key, f.hostKey)
+	config, err := PullConfig("chhp-send", f.key, f.hostKey)
 	if err != nil {
 		t.Fatal(err)
 	}

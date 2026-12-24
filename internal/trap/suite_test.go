@@ -173,6 +173,11 @@ func checkStory(t *testing.T, r *rig, page, body, scenario string) {
 			t.Errorf("%s says %q", page, word)
 		}
 	}
+	for _, word := range []string{"honeypot", "chhp", "contexthole", "altirix"} {
+		if strings.Contains(strings.ToLower(body), word) {
+			t.Errorf("%s says %q", page, word)
+		}
+	}
 	// The numbers and owners are the same wherever they are given.
 	if m := regexp.MustCompile(`(?i)Owners: (.*)`).FindStringSubmatch(body); m != nil && !strings.HasPrefix(m[1], "Mara (platform), Teo (deploy)") {
 		t.Errorf("%s has other owners: %s", page, m[0])

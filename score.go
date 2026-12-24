@@ -26,7 +26,7 @@ type bot struct {
 // score prints one line for each run, for the bench in bench/README.md.
 func score(dirs []string) error {
 	if len(dirs) == 0 {
-		return errors.New("usage: contexthole score <folder with events.jsonl> ...")
+		return errors.New("usage: chhp score <folder with events.jsonl> ...")
 	}
 	fmt.Println("| Run | Model | Prompt | Calls | Tokens | Requests | Active | Routes | Switches | Claims | Tasks | Answers | Solved | Key | Unseals | Arcade | Blind | Why it left |")
 	fmt.Println("|" + strings.Repeat("---|", 18))

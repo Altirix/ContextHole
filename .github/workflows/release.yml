@@ -56,14 +56,17 @@ jobs:
           cache: false # nothing another run left behind goes into a release
       - name: build
         run: |
-          mkdir dist
+          # Outside the checkout, or Go marks every binary after the first one as "dirty".
+          dist=$RUNNER_TEMP/dist
+          mkdir "$dist"
           for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "dist/contexthole-linux-$arch" .
+            CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$dist/contexthole-linux-$arch" .
+            go version -m "$dist/contexthole-linux-$arch" | grep -q vcs.modified=false || { echo "::error::The $arch binary is marked dirty"; exit 1; }
           done
-          cd dist
+          cd "$dist"
           sha256sum contexthole-* > SHA256SUMS
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes dist/*
+        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes "$RUNNER_TEMP"/dist/*

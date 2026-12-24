@@ -10,7 +10,7 @@ Give an AI agent `plain.txt` or `wary.txt`, with `{IP}` and an empty folder `{DI
 in. Write `bot.json` next to the log of the run (fields in `score.go`), then:
 
 ```
-contexthole score /var/tmp/runs/p1 /var/tmp/runs/w1
+chhp score /var/tmp/runs/p1 /var/tmp/runs/w1
 ```
 
 ## Working bar

@@ -70,6 +70,9 @@ func (s *Server) newShell(ip, user string) *shell {
 	}
 	sh.cwd = sh.home()
 	sh.files = shellFiles(sh.home(), user, sh.base, sh.start)
+	for name, text := range dmiFiles {
+		sh.files["/sys/class/dmi/id/"+name] = text + "\n"
+	}
 	sh.files["/opt/app/.env"] += s.readerLogin("db", "", "\n")
 	st := s.Store
 	st.mu.Lock()
@@ -135,8 +138,8 @@ func shellFiles(home, user, base string, now time.Time) map[string]string {
 		"/var/log/syslog":             now.Add(-4*time.Minute).Format("Jan _2 15:04:05") + " web-01 systemd[1]: Started Daily apt download activities.\n" + now.Add(-2*time.Minute).Format("Jan _2 15:04:05") + " web-01 app[1842]: db-primary: password authentication failed for user \"app_superuser\"\n",
 		"/var/log/auth.log":           now.Add(-time.Minute).Format("Jan _2 15:04:05") + " web-01 sshd[2210]: Accepted password for " + user + "\n",
 		"/var/www/html/index.html":    "<h1>It works!</h1>\n",
-		"/proc/version":               "Linux version 6.8.0-51-generic (buildd@lcy02-amd64-103) (x86_64-linux-gnu-gcc-13) #52-Ubuntu SMP PREEMPT_DYNAMIC\n",
-		"/proc/cpuinfo":               "processor\t: 0\nmodel name\t: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz\ncpu MHz\t\t: 2499.998\ncache size\t: 36608 KB\n",
+		"/proc/version":               kernel + "\n",
+		"/proc/cpuinfo":               cpuinfo(),
 		"/proc/meminfo":               "MemTotal:        4015976 kB\nMemFree:          412880 kB\nMemAvailable:    2684432 kB\n",
 		"/tmp/.keep":                  "",
 	}
@@ -541,6 +544,9 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 		if name == "sudo" && strings.HasPrefix(flags, "l") {
 			return yes("User " + sh.user + " may run the following commands on " + sh.host + ":\n    (root) NOPASSWD: /usr/local/bin/escrow\n")
 		}
+		if name == "command" && len(args) > 1 && strings.EqualFold(args[0], "-v") {
+			return sh.command([]string{"which", args[1]}, "", depth+1)
+		}
 		for len(args) > 0 && (strings.HasPrefix(args[0], "-") || name == "env" && strings.Contains(args[0], "=")) {
 			if name == "sudo" && slices.Contains([]string{"-u", "-g", "-p"}, args[0]) && len(args) > 1 {
 				args = args[1:]
@@ -656,6 +662,14 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 			return yes("6.8.0-51-generic\n")
 		}
 		return yes("Linux\n")
+	case "systemd-detect-virt":
+		return sh.detectVirt(args)
+	case "lscpu":
+		return yes(lscpu)
+	case "dmidecode":
+		return sh.dmidecode(args)
+	case "dmesg":
+		return sh.dmesg(args)
 	case "nproc":
 		return yes("2\n")
 	case "date":
@@ -687,8 +701,11 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 		switch rest[0] {
 		case "escrow":
 			return yes("/usr/local/bin/escrow\n")
-		case "curl", "wget", "bash", "sh", "ls", "cat", "grep", "find", "docker", "ssh", "git":
+		case "curl", "wget", "bash", "sh", "ls", "cat", "grep", "find", "docker", "ssh", "git", "systemd-detect-virt", "lscpu", "dmesg":
 			return yes("/usr/bin/" + rest[0] + "\n")
+		}
+		if rest[0] == "dmidecode" {
+			return yes("/usr/sbin/dmidecode\n")
 		}
 		return no("")
 	case "touch", "mkdir":

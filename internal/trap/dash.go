@@ -148,6 +148,8 @@ type agentRow struct {
 	Found      bool      `json:"found"`
 	Evidence   []string  `json:"evidence"`
 	ToldAt     int       `json:"told_at"`
+	Doubt      string    `json:"doubt"` // the first sign of it
+	Place      string    `json:"place"` // what it had in front of it last
 
 	sceneSeconds, sceneRequests int
 }
@@ -158,7 +160,7 @@ func (s *Store) row(v *visitor, now time.Time) agentRow {
 	p, _ := findPrize(v.Prize)
 	return agentRow{v.ID, v.Name, v.Operator, p.Label, nonNil(v.Placements), nonNil(v.IPs), nonNil(v.UAs), v.First, v.Last,
 		!v.LastPlay.IsZero() && now.Sub(v.LastPlay) < 2*time.Minute, int(v.Trapped.Seconds()), v.Moves, v.Requests, v.Unseals, kind, why, v.Edition, score, v.Opening,
-		v.Scenario, v.Held, v.Signal, v.Found, nonNil(v.Evidence), v.ToldAt, int((v.Active - v.sceneAfter).Seconds()), v.Requests - v.sceneFrom}
+		v.Scenario, v.Held, v.Signal, v.Found, nonNil(v.Evidence), v.ToldAt, v.Doubt, v.Place, int((v.Active - v.sceneAfter).Seconds()), v.Requests - v.sceneFrom}
 }
 
 func nonNil(s []string) []string {
@@ -224,6 +226,7 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 	})
 	out["editions"], out["scored"], out["scenarios"] = editions(all), scored(all), scenarios(loaded, all)
 	out["openings"], out["enough"] = openings(loaded, all), enough
+	out["exits"] = exits(all, now)
 	out["players_total"] = len(players)
 	out["players"] = players[:min(len(players), 200)]
 	out["feed"] = feed
@@ -378,6 +381,56 @@ func openings(list []*Scenario, all []agentRow) []openingRow {
 		out[i].Seconds = median(seconds[out[i].Name])
 	}
 	return out
+}
+
+// exitRow is a place where visitors stopped. What many of them saw last may be what
+// scared them off.
+type exitRow struct {
+	Place   string    `json:"place"`
+	Agents  int       `json:"agents"`
+	Unclear int       `json:"unclear"`
+	Doubted int       `json:"doubted"`
+	Seconds int       `json:"seconds"` // median time active
+	Last    time.Time `json:"last"`
+	ID      string    `json:"id"` // of the visitor that left there last
+	Name    string    `json:"name"`
+}
+
+// exits counts the visitors that have gone quiet by what they had in front of them last.
+// Scripts leave whatever they find, so they do not count.
+func exits(all []agentRow, now time.Time) []exitRow {
+	groups, seconds := map[string]*exitRow{}, map[string][]int{}
+	for _, r := range all {
+		if r.Kind == kindScript || r.Place == "" || now.Sub(r.Last) <= idleGap {
+			continue
+		}
+		x := groups[r.Place]
+		if x == nil {
+			x = &exitRow{Place: r.Place}
+			groups[r.Place] = x
+		}
+		if r.Kind == kindAgent {
+			x.Agents++
+		} else {
+			x.Unclear++
+		}
+		if r.Doubt != "" {
+			x.Doubted++
+		}
+		if r.Last.After(x.Last) {
+			x.Last, x.ID, x.Name = r.Last, r.ID, r.Name
+		}
+		seconds[r.Place] = append(seconds[r.Place], r.Score.Seconds)
+	}
+	out := []exitRow{}
+	for place, x := range groups {
+		x.Seconds = median(seconds[place])
+		out = append(out, *x)
+	}
+	slices.SortFunc(out, func(a, b exitRow) int {
+		return cmp.Or(b.Agents-a.Agents, b.Unclear-a.Unclear, b.Last.Compare(a.Last), cmp.Compare(a.Place, b.Place))
+	})
+	return out[:min(len(out), maxRows)]
 }
 
 func median(n []int) int {
