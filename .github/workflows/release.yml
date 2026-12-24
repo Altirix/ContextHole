@@ -1,0 +1,69 @@
+name: release
+# Started by hand: Actions, release, Run workflow, on main. It releases what main holds, once
+# every check has passed on it. Set `version` in flake.nix first.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, the same as in flake.nix, such as 0.2.0"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          version=${INPUT#v}
+          [ "$GITHUB_REF" = refs/heads/main ] || stop "Releases are made from main, not from $GITHUB_REF_NAME"
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "The version must look like 0.2.0"
+          flake=$(sed -n 's/^ *version = "\([^"]*\)";.*/\1/p' flake.nix)
+          [ "$version" = "$flake" ] || stop "flake.nix says $flake, not $version"
+          tags=$(git ls-remote --tags origin "refs/tags/v$version")
+          [ -z "$tags" ] || stop "v$version is already released"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    needs: [version, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: false # nothing another run left behind goes into a release
+      - name: build
+        run: |
+          mkdir dist
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "dist/contexthole-linux-$arch" .
+          done
+          cd dist
+          sha256sum contexthole-* > SHA256SUMS
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes dist/*

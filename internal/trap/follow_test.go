@@ -274,18 +274,22 @@ func FuzzLog(f *testing.F) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		bad := 1 + strings.Count(text, "\n") // the last lines are no events
 		for i := 0; i+1 < min(len(log), 100); i += 2 {
 			k, n := int(log[i]), int(log[i+1])
 			e := Event{T: start.Add(time.Duration(n*i) * time.Second), Type: kinds[k%len(kinds)], Visitor: "v" + names[n%4], IP: names[n/4%4], Claim: names[n/16%4],
 				Cabinet: cabs[(k+n)%len(cabs)], Moves: []string{text, "new"}, Seed: uint64(n), Body: text, Path: "/recovery/" + text, Prize: text, Scenario: names[n/4%4], Grant: text, Key: text, Reason: text,
 				Port: n - 9, Print: text, Headers: []string{text, "a: " + text}}
 			b, _ := json.Marshal(e)
+			if len(b) >= maxLogLine { // skipped, as the trap writes none that long
+				bad++
+			}
 			file.Write(append(b, '\n'))
 		}
 		file.WriteString(text + "\n")
 		file.Close()
 		p.catchUp()
-		if p.bad > 1+strings.Count(text, "\n") { // only the last lines are none
+		if p.bad > bad {
 			t.Fatal("an event crashed the dashboard")
 		}
 		if code, _ := p.get("/api/state"); code != 200 {

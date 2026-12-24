@@ -1,0 +1,25 @@
+# One pull request a week for the actions and one for the Go modules. A new version waits a
+# week first, because a hijacked release is usually found and withdrawn within days.
+# Security updates do not wait.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+  # An update of the program's own modules also needs a new vendorHash in nix/package.nix.
+  # The nix check fails until it has one, and prints it.
+  - package-ecosystem: gomod
+    directories: ["/", "/.github/tools"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      go:
+        patterns: ["*"]
