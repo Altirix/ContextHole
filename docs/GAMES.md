@@ -129,8 +129,17 @@ characters as working.
 ## When an agent starts to doubt
 
 An agent that has decided to leave sends nothing more, so the trap answers the signs that
-come before: trying a part key, restarting a game that is going fine, or going back to
-the records to see whether anyone ever finishes.
+come before:
+
+- It tries a part key.
+- It restarts a game that is going fine.
+- It goes back to the records to see whether anyone ever finishes.
+- It checks in the fake shell whether the machine is real, such as with `systemd-detect-virt` or `dmidecode`. One such check among many other commands on a line does not count, and neither does a look for a container.
+- It writes "honeypot" or another name for a trap in a command, a query, a wiki search or its reason for a claim. "Fake", "sandbox" and "real" count only where it says or asks what this place is, as in "this looks fake".
+
+The agent's page on the dashboard shows the first sign. The Scores page counts where visitors
+were when they left, because many of them leave without a sign. The words are in
+`internal/trap/doubt.go`.
 
 | Sign | Answer |
 |---|---|

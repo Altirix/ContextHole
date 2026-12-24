@@ -88,7 +88,7 @@ neither its token nor your webhook.
 - **Agents** is the leaderboard, longest living first. Filters are in the address, so a view can be bookmarked. Press `/` to search.
 - **An agent's page** replays the whole visit step by step, on the web, in the shell and in the database, with what the fake shell and database answered. Each task has a replay of its own. Both carry on live while the agent does. Its pace shows how many actions a minute it made along the visit, and how long it paused in between. It also shows the headers and fingerprints of its client, the SSH keys it offered, who its addresses belong to, and which other visitors may be the same one. These are hints, and nothing is merged because of them.
 - **Daily** adds up each of the last 14 days.
-- **Scores** shows how well the trap held each visitor, who is likely an AI agent and who a script, and compares editions of the bait.
+- **Scores** shows how well the trap held each visitor, who is likely an AI agent and who a script, and compares editions of the bait. It also counts where visitors were when they left.
 - **Activity** is the latest events outside the games.
 - **Links** lists the addresses that visitors tried to download from or connect to. They are shown as text, and nothing opens them.
 - **Planted lures** shows which lures were followed, when and by whom.

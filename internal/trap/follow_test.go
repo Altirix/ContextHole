@@ -69,6 +69,10 @@ func TestFollowerSeesWhatTheTrapKnows(t *testing.T) {
 	// The rig moves the clock of the trap only, so times differ.
 	a, b := r.store.row(v, now), p.row(w, now)
 	a.Last, a.Seconds, a.sceneSeconds, a.Score.Seconds, a.Score.Active, a.Evidence, a.ToldAt, a.Kind, a.Why, a.Playing = b.Last, b.Seconds, b.sceneSeconds, b.Score.Seconds, b.Score.Active, b.Evidence, b.ToldAt, b.Kind, b.Why, b.Playing
+	if a.Place != "" || b.Place != "Task session-log" {
+		t.Errorf("left at %q and %q", a.Place, b.Place)
+	}
+	a.Place = b.Place
 	if !reflect.DeepEqual(a, b) {
 		t.Errorf("\ntrap  %+v\npanel %+v", a, b)
 	}
