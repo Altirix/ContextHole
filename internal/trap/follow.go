@@ -28,6 +28,7 @@ const (
 	maxShared  = 1 << 20     // of any other file that the trap writes
 	maxPass    = 8 << 20     // of the log that is read before others get a turn
 	maxIndexed = 10_000_000  // places in the log that the dashboard remembers
+	maxID      = 64          // bytes of the name of a visitor or a claim
 	maxStarts  = 3           // of the trap in an hour, more often is worth an alert
 	clockSlip  = time.Hour   // events may be dated this far ahead, if a clock was set back
 )
@@ -332,13 +333,28 @@ func (e *Event) fits(now time.Time) bool {
 			*x.s = strings.Clone(*x.s)
 		}
 	}
+	// Many of these are kept for every visitor, so here bytes count and not characters.
+	cutBytes(&e.IP, 64)
+	cutBytes(&e.UA, 300)
+	cutBytes(&e.Grant, 40)
+	cutBytes(&e.Print, 80)
+	if e.Type == "key" {
+		cutBytes(&e.Body, 120)
+	}
 	e.Port = min(max(e.Port, 0), 65535)
 	e.Headers = slices.Clone(e.Headers[:min(len(e.Headers), maxHeaders)])
 	for i, h := range e.Headers {
 		e.Headers[i] = clean(h, 270)
 	}
-	return e.Visitor != "" && len(e.Visitor) <= 64 && len(e.Claim) <= 64 && len(e.Moves) <= maxBatch &&
+	return e.Visitor != "" && len(e.Visitor) <= maxID && len(e.Claim) <= maxID && len(e.Moves) <= maxBatch &&
 		slices.Contains(eventTypes, e.Type) && !e.T.After(now.Add(clockSlip))
+}
+
+// cutBytes keeps at most that many bytes, and only whole characters.
+func cutBytes(s *string, most int) {
+	if len(*s) > most {
+		*s = strings.Clone(strings.ToValidUTF8((*s)[:most], ""))
+	}
 }
 
 // accept takes in an event. If a hostile one finds a bug, the dashboard goes on.

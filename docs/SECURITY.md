@@ -54,7 +54,7 @@ time, and only up to 512 characters. They may have 500 steps, and one line may k
 
 ## The dashboard on another machine
 
-Added after the reviews above, and not yet checked by a reviewer that did not write it. [PANEL.md](PANEL.md) shows the setup.
+Added after the reviews above, and checked since by a reviewer that did not write it. [PANEL.md](PANEL.md) shows the setup. That review found no way from the trap to the dashboard's machine. It found ways for a trap that was taken over to stop the dashboard or the copying by using up their memory, and to make events of a visitor expire too early. These are fixed.
 
 - The server of the trap answers and never connects. The dashboard's key is tied to one command that takes at most 16 KB of input, opens three plain files for reading, and follows no links. Forwarding, terminals and other commands are refused by the SSH server.
 - The copying accepts one host key, so nobody in between can pose as the server. It takes at most 4 MB of log at a time, only whole lines of up to 128 KB, and writes to three files whose names the server cannot choose. The answers are fuzzed.
