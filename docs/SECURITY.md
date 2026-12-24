@@ -52,9 +52,20 @@ time, and only up to 512 characters. They may have 500 steps, and one line may k
 | Low | Every unknown lure address read a file again | Only when the file changed |
 | Low | The dashboard cookie could travel without TLS behind a TLS proxy | It is marked secure there |
 
+## The dashboard on another machine
+
+Added after the reviews above, and not yet checked by a reviewer that did not write it. [PANEL.md](PANEL.md) shows the setup.
+
+- The server of the trap answers and never connects. The dashboard's key is tied to one command that takes at most 16 KB of input, opens three plain files for reading, and follows no links. Forwarding, terminals and other commands are refused by the SSH server.
+- The copying accepts one host key, so nobody in between can pose as the server. It takes at most 4 MB of log at a time, only whole lines of up to 128 KB, and writes to three files whose names the server cannot choose. The answers are fuzzed.
+- It only adds to the copy. A server that was taken over can fill it with made-up events up to its limit, which stops the copying with an alert, but cannot delete or change what is there.
+- What the server says about an error stays in the journal. The dashboard and the alerts only show fixed words.
+- The key, the dashboard's token and the webhook are not on the server. The copying runs as a user of its own, and cannot read the token or the webhook.
+
 ## What is left
 
-- **Whoever takes over the trap owns its log.** They could add made-up visitors, delete real ones, keep the sign of life going or fill the disk. They would not reach the dashboard's token or the webhook. `contexthole serve` still runs both in one process and is only for trying it out. The host should hold nothing else of value.
+- **Whoever takes over the trap owns its log.** They could add made-up visitors, delete real ones, keep the sign of life going or fill the disk. They would not reach the dashboard's token or the webhook. A dashboard [on another machine](PANEL.md) keeps the events that it copied before. `contexthole serve` still runs both in one process and is only for trying it out. The host should hold nothing else of value.
+- **The trap's server sees the public address of the machine that copies**, as it sees yours when you sign in.
 - **Alerts that wait for the webhook are lost if the dashboard restarts.** They are still in the journal and on the dashboard.
 - **IPv6 visitors on Docker** arrive with the address of the Docker network, so they count as one visitor. NixOS sees the real address.
 - **The dashboard cannot report its own failure.** systemd and Docker start it again, but if it stays down no alert is sent.
@@ -67,4 +78,4 @@ time, and only up to 512 characters. They may have 500 steps, and one line may k
 
 ## How it is checked
 
-CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of every parser that reads visitor input (PostgreSQL, shell, moves, MCP, Telnet, SSH greetings), of scenario files and of the log as the dashboard reads it, a check that the trap and dashboard answer in Docker while nothing gets out, and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found. The third (scenarios, replays, alerts, the split, both firewalls) was done by one reviewer that did not write the code. A fourth reviewer checked those fixes and every input for what it can cost, and a fifth checked the fixes for that and ran 7,000 connections against the real program: it stayed at 54 MB and kept answering. Stalled TLS handshakes, slow readers and Telnet floods were checked by reading only. The fuzz tests fail on any input that takes more than 5 seconds or 300 MB.
+CI (`.github/workflows/test.yml`) runs on every push: `gofmt`, `go vet`, `staticcheck`, the tests under the race detector, `govulncheck`, a short fuzz of every parser that reads visitor input (PostgreSQL, shell, moves, MCP, Telnet, SSH greetings), of scenario files, of the log as the dashboard reads it and of what a trap on another machine sends, a check that the trap and dashboard answer in Docker while nothing gets out, and `nix flake check`. Mutation testing (`.github/workflows/mutation.yml`, `gremlins`) runs weekly and on demand: it changes the code on purpose and fails if the tests do not notice, which guards the invariants the tests exist to protect. The second review (fake database, canary key, realistic tasks, bench) was done by two reviewers that did not write the code; this section reflects what they found. The third (scenarios, replays, alerts, the split, both firewalls) was done by one reviewer that did not write the code. A fourth reviewer checked those fixes and every input for what it can cost, and a fifth checked the fixes for that and ran 7,000 connections against the real program: it stayed at 54 MB and kept answering. Stalled TLS handshakes, slow readers and Telnet floods were checked by reading only. The fuzz tests fail on any input that takes more than 5 seconds or 300 MB.

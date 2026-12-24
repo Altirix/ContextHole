@@ -41,6 +41,11 @@ func main() {
 		err = run(startTrap)
 	case "panel":
 		err = run(startPanel)
+	case "pull": // copies what a trap on another machine writes, for the dashboard here
+		err = run(startPull)
+	case "send": // answers that, over SSH
+		time.AfterFunc(time.Minute, func() { os.Exit(1) }) // a client that says nothing must not leave it behind
+		err = trap.Send(dataDir(), os.Stdin, os.Stdout)
 	case "lure":
 		err = lure(args)
 	case "simulate":
@@ -54,7 +59,7 @@ func main() {
 	case "health":
 		err = health(args)
 	default:
-		err = fmt.Errorf("unknown command %q, use serve, trap, panel, lure, simulate, score, scenarios, token or health", cmd)
+		err = fmt.Errorf("unknown command %q, use serve, trap, panel, pull, send, lure, simulate, score, scenarios, token or health", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "contexthole:", err)
@@ -255,6 +260,44 @@ func startTrap(l *listeners) error {
 	if keep > 0 {
 		go store.KeepTidy(time.Duration(keep) * 24 * time.Hour)
 	}
+	return nil
+}
+
+// startPull keeps a copy of what a trap on another machine writes, in the place where the
+// dashboard looks for it.
+func startPull(l *listeners) error {
+	key, err := secret("CH_PULL_KEY")
+	if err != nil {
+		return err
+	}
+	address := os.Getenv("CH_PULL_ADDR")
+	if key == "" || address == "" {
+		return errors.New("set CH_PULL_ADDR and CH_PULL_KEY_FILE")
+	}
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		return fmt.Errorf("CH_PULL_ADDR: %w", err)
+	}
+	config, err := trap.PullConfig(env("CH_PULL_USER", "contexthole-send"), []byte(key+"\n"), os.Getenv("CH_PULL_HOST_KEY"))
+	if err != nil {
+		return fmt.Errorf("CH_PULL_KEY_FILE and CH_PULL_HOST_KEY: %w", err)
+	}
+	every, err := time.ParseDuration(env("CH_PULL_EVERY", "5s"))
+	if err != nil || every < time.Second || every > 30*time.Second {
+		return errors.New("CH_PULL_EVERY must be a duration from 1s to 30s")
+	}
+	days, err := strconv.Atoi(env("CH_KEEP_DAYS", "90"))
+	if err != nil || days < 0 || days > 36500 {
+		return errors.New("CH_KEEP_DAYS must be a whole number of days, 0 keeps everything")
+	}
+	maxMB, err := strconv.Atoi(env("CH_MAX_COPY_MB", "4096"))
+	if err != nil || maxMB < 1 {
+		return errors.New("CH_MAX_COPY_MB must be a whole number of megabytes")
+	}
+	if err := os.MkdirAll(dataDir(), 0o700); err != nil {
+		return err
+	}
+	p := &trap.Puller{Dir: dataDir(), Address: address, Config: config, Every: every, Keep: time.Duration(days) * 24 * time.Hour, MaxSize: int64(maxMB) << 20}
+	go p.Run()
 	return nil
 }
 

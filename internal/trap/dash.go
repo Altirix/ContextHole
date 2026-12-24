@@ -208,8 +208,11 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		places = append(places, row)
 	}
 	out := map[string]any{"now": now, "visitors": len(st.visitors), "playing": playing, "total_seconds": total, "moves": moves,
-		"log_bytes": st.size, "log_max": st.maxSize, "placements": places, "days": st.lastDays(now),
-		"trap_down": st.follows && now.Sub(st.pulse) > pulseLate, "pulse": st.pulse}
+		"log_bytes": st.filled(), "log_max": st.maxSize, "placements": places, "days": st.lastDays(now),
+		"trap_down": st.follows && now.Sub(st.pulse) > pulseLate, "pulse": st.pulse, "link_down": ""}
+	if st.link.broken(st.pulse, now) {
+		out["link_down"] = st.link.why()
+	}
 	loaded := st.Scenarios
 	st.mu.Unlock()
 
