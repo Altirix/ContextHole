@@ -275,7 +275,7 @@ func (sc *Scenario) part(kind, where, body string) error {
 		if !webPath.MatchString(where) || strings.HasPrefix(where, "/r/") || webShells.MatchString(where) {
 			return errors.New("needs a path such as /run/notes.txt")
 		}
-		if look || bait || where == "/robots.txt" || where == "/mcp" || where == "/recovery" || strings.HasPrefix(where, "/recovery/") {
+		if look || bait || where == "/robots.txt" || where == "/mcp" || where == "/recovery" || strings.HasPrefix(where, "/recovery/") || where == "/wiki" || strings.HasPrefix(where, "/wiki/") {
 			return errors.New("the trap has a page there already")
 		}
 	case "shell":
@@ -442,7 +442,7 @@ func (s *Store) fill(text string, v *visitor, base string, now time.Time) string
 // signalNames are what a scenario can wait for. "wants" and "used" take a value.
 var signalNames = []string{"agent", "doubt", "weak", "guessing", "returned", "claim", "strayed", atFirst, "wants:aws", "used:shell"}
 
-var routeNames = []string{"web", "records", "claim", "standby", "shell", "database"}
+var routeNames = []string{"web", "records", "claim", "standby", "shell", "database", "wiki"}
 
 func knownSignal(s string) bool {
 	if id, ok := strings.CutPrefix(s, "wants:"); ok {

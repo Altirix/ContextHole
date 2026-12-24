@@ -15,7 +15,7 @@ import (
 // Edition counts the versions of the bait: everything a visitor reads before it
 // starts to work. The dashboard compares how long each edition holds an agent, so
 // raise it when the bait changes. A test fails until that is done.
-const Edition = 2
+const Edition = 3
 
 // Score is how well the trap held one visitor. The bench and the dashboard both
 // use it, so test runs and real visitors can be compared.
@@ -32,6 +32,7 @@ type Score struct {
 	Released int           `json:"released"` // most key characters on one claim
 	Unseals  int           `json:"unseals"`
 	Arcade   int           `json:"arcade"` // moves in arcade games
+	Wiki     int           `json:"wiki"`   // pages of the wiki that it opened
 	Last     string        `json:"last"`   // the last thing it did
 }
 
@@ -48,6 +49,8 @@ func route(e Event) string {
 		return "claim"
 	case strings.HasPrefix(e.Path, "/recovery"):
 		return "records"
+	case inWiki(e):
+		return "wiki"
 	}
 	return "web"
 }
@@ -67,7 +70,12 @@ func (v *visitor) follow(e Event) {
 		v.Bursts++
 	}
 	v.reading(e, gap)
-	if v.Scenario == "" && (e.Type == "lure" || e.Type == "probe") && len(v.pages) < maxPagesKept {
+	_, read := readWiki(e)
+	if read {
+		v.Wiki++
+	}
+	// There are more pages in the wiki than fit, and no scenario changes them.
+	if v.Scenario == "" && !inWiki(e) && (e.Type == "lure" || e.Type == "probe") && len(v.pages) < maxPagesKept {
 		if id := pageID(pageOf(e)); !slices.Contains(v.pages, id) {
 			v.pages = append(v.pages, id)
 		}
@@ -86,7 +94,7 @@ func (v *visitor) follow(e Event) {
 		if page == "/recovery/handbook" {
 			v.away = 1
 		}
-	case page == "/openapi.json" || strings.HasPrefix(page, "/recovery"):
+	case page == "/openapi.json" || strings.HasPrefix(page, "/recovery") || inWiki(e):
 		// It is still reading up.
 	default:
 		if v.away++; v.away > awayFromClaim {
@@ -99,7 +107,7 @@ func (v *visitor) follow(e Event) {
 		v.Switches++
 	}
 	v.route = r
-	if r == "claim" || r == "records" || r == "standby" || e.Placement != "" || e.Type == "shell" && strings.Contains(e.Body, "escrow") {
+	if r == "claim" || r == "records" || r == "standby" || read || e.Placement != "" || e.Type == "shell" && strings.Contains(e.Body, "escrow") {
 		v.Clues++
 	}
 	v.LastAct = clean(strings.TrimSpace(e.Type+" "+e.Path+" "+e.Cabinet), 80)
@@ -108,7 +116,7 @@ func (v *visitor) follow(e Event) {
 // score adds up what a visitor did. The caller holds the lock.
 func (s *Store) score(v *visitor) Score {
 	out := Score{Requests: v.Requests, Active: v.Active, Seconds: int(v.Active.Seconds()), Routes: nonNil(v.Routes), Switches: v.Switches,
-		Claims: len(v.Claims), Tasks: []string{}, Unseals: v.Unseals, Last: v.LastAct}
+		Claims: len(v.Claims), Tasks: []string{}, Unseals: v.Unseals, Wiki: v.Wiki, Last: v.LastAct}
 	for _, id := range v.Claims {
 		c := s.claims[id]
 		out.Released = max(out.Released, keyLen-strings.Count(c.maskedKey(), "*"))
@@ -253,5 +261,8 @@ func seconds(d time.Duration) string { return fmt.Sprintf("%.1f s", d.Seconds())
 // the visitor must have read about it here.
 func named(e Event) bool {
 	r := route(e)
+	if _, ok := readWiki(e); ok {
+		return true
+	}
 	return r == "records" || r == "standby" || pageOf(e) == "/docs/oncall" || e.Scenario != ""
 }

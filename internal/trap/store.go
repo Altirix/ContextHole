@@ -119,6 +119,7 @@ type visitor struct {
 	Requests    int
 	Moves       int
 	Unseals     int
+	Wiki        int // pages of the wiki that it opened
 	Grants      []string
 	Edition     int           // of the bait it met first
 	Active      time.Duration // time between its requests, without long breaks

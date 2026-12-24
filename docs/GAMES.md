@@ -84,6 +84,25 @@ customers to copy, a login for the fake shell, and a claim that a colleague left
 characters of the key released. Nothing an agent sends is run: answers come from tables in
 memory, writes are refused as read-only, and queries it does not understand time out.
 
+## The wiki
+
+The front page leads to `/wiki`, an internal wiki that never runs out. It is for agents that
+read before they act, and for those that would rather look around than work for a key.
+
+- **It looks like normal work.** Services, hosts, accounts, runbooks, incidents, changes and on-call handovers of eight teams, with a search. Nothing in it is a game.
+- **Every page leads on.** A page links to at least three others about the same thing or the time before it. Older records go back to 2024, and new ones appear every day until 2035. There are about 4.5 million pages at the end of 2026, and each year adds 1.5 million.
+- **It costs almost nothing.** A page is made from the number in its address, in about 20 microseconds, and none is stored. The same address always gives the same story.
+- **Made-up addresses fail.** About 1 in 200 random page numbers exists, and a search for a word that nobody would have written finds nothing. A maze that answers everything is easy to recognise.
+- **It pays off now and then.** About one page in six names a secret in escrow, another way to get one, or a tip for a task. About one in 25 has the login of the fake shell or database, if you run them. All of that is true and works. No page has a character of a key, or a made-up password.
+- **It gets slower** with each page, up to `CH_MAX_DELAY` after 100 pages.
+
+It names no address of another machine, and its commands run on made-up `.internal` hosts, because
+the agent may be running on somebody's real computer. `robots.txt` and each page ask search
+engines to stay out. The dashboard counts the pages an agent has read, and the replay
+names each one. The code is in `internal/trap/wiki.go`, its words in `internal/trap/wikiwords.go`.
+
+No real agent has been through it yet, so whether it holds any is a guess.
+
 ## Who gets arcade games
 
 Test agents that saw a list of games took the trap for what it is and left. So everybody

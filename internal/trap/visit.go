@@ -151,6 +151,9 @@ func noteOf(e Event) string {
 		}
 		return "The trap began the scenario " + e.Scenario
 	}
+	if p, ok := readWiki(e); ok {
+		return "Read in the wiki: " + p.title()
+	}
 	switch {
 	case e.Placement != "":
 		return "Followed the lure planted at " + e.Placement
