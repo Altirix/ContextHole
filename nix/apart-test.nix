@@ -133,7 +133,8 @@ pkgs.testers.runNixOSTest {
       lab.wait_until_succeeds(f"test $({lines}) -gt {before}", timeout=30)
       vps.succeed("systemctl stop sshd.service; pkill sshd || true")
       lab.wait_until_succeeds(f"{state(lab)} | grep 'does not answer'", timeout=150)
-      lab.succeed("journalctl -u contexthole-panel | grep 'may still be running'")
+      # The page works it out when it is asked, and the alert follows within a second or so.
+      lab.wait_until_succeeds("journalctl -u contexthole-panel | grep 'may still be running'", timeout=30)
       lab.fail("journalctl -u contexthole-panel | grep 'The trap has stopped'")
     '';
 }
