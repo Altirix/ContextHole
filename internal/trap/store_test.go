@@ -359,3 +359,27 @@ func TestTemperThresholds(t *testing.T) {
 		t.Errorf("%+v", m)
 	}
 }
+
+func TestPlacesOfForgottenMovesAreGivenBack(t *testing.T) {
+	p := newPanel(t, t.TempDir(), os.DevNull)
+	p.take(Event{T: start, Type: "claim", Claim: "c", Seed: 1, Visitor: "player", IP: "192.0.2.1"}, 0)
+	for range 50 {
+		p.take(Event{T: start, Type: "moves", Claim: "c", Cabinet: "pin-store", Moves: []string{"1234"}, Visitor: "player", IP: "192.0.2.1"}, 0)
+	}
+	for i := range maxVisitors { // everybody has a claim, so the player goes too
+		id := fmt.Sprint("x", i)
+		p.take(Event{T: start.Add(time.Minute), Type: "claim", Claim: id, Seed: 1, Visitor: id, IP: "192.0.2.2"}, 0)
+	}
+	have := 0
+	for _, v := range p.visitors {
+		have += len(v.at)
+	}
+	for _, c := range p.claims {
+		for _, x := range c.tracks {
+			have += len(x.at)
+		}
+	}
+	if p.visitors["player"] != nil || p.indexed != have {
+		t.Errorf("player still there: %v, %d places are counted and %d are kept", p.visitors["player"] != nil, p.indexed, have)
+	}
+}

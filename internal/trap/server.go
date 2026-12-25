@@ -791,9 +791,13 @@ func (s *Server) worked(ip string, d time.Duration) {
 }
 
 func (l *limiter) allow(key string, now time.Time) bool {
+	return l.take(key, now, rateBurst, ratePerSec)
+}
+
+func (l *limiter) take(key string, now time.Time, burst, perSec float64) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := l.bucket(key, now, rateBurst, ratePerSec)
+	b := l.bucket(key, now, burst, perSec)
 	if b.tokens < 1 {
 		return false
 	}

@@ -26,6 +26,12 @@ var webFiles embed.FS
 
 const cookieName = "contexthole"
 
+// Wrong tokens that one address may try.
+const (
+	loginBurst  = 10
+	loginPerSec = 1.0 / 6
+)
+
 // Dashboard is the private side. It must never be reachable from the trap.
 type Dashboard struct {
 	Store  *Store
@@ -94,7 +100,8 @@ func secure(r *http.Request) bool {
 func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !d.logins.allow(ip, time.Now()) {
+	ip = ipKey(ip)
+	if !d.logins.take(ip, time.Now(), loginBurst, loginPerSec) {
 		reply(w, 429, map[string]any{"error": "too many attempts"})
 		return
 	}
@@ -102,25 +109,41 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]any{"error": "wrong token"})
 		return
 	}
+	d.logins.giveBack(ip)
 	//nolint:gosec // Secure would lock out a dashboard without TLS on 127.0.0.1
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
 	reply(w, 200, map[string]any{"ok": true})
 }
 
+// giveBack returns what a try took that turned out to be right.
+func (l *limiter) giveBack(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b := l.m[key]; b != nil {
+		b.tokens++
+	}
+}
+
 func (d *Dashboard) logout(w http.ResponseWriter, r *http.Request) {
-	b := make([]byte, 32)
-	rand.Read(b)
-	d.sess.Store(&b) // every existing cookie stops verifying
+	if d.signedIn(r) { // or a form on any other site could sign the owner out
+		b := make([]byte, 32)
+		rand.Read(b)
+		d.sess.Store(&b) // every existing cookie stops verifying
+	}
 	//nolint:gosec // the same
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	reply(w, 200, map[string]any{"ok": true})
 }
 
+func (d *Dashboard) signedIn(r *http.Request) bool {
+	c, err := r.Cookie(cookieName)
+	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return (err == nil && same(c.Value, d.session())) || (ok && same(bearer, d.Token))
+}
+
 func (d *Dashboard) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if (err == nil && same(c.Value, d.session())) || (ok && same(bearer, d.Token)) {
+		if d.signedIn(r) {
 			next(w, r)
 			return
 		}
@@ -211,6 +234,7 @@ func (d *Dashboard) state(w http.ResponseWriter, _ *http.Request) {
 		prize, _ := findPrize(p.Prize)
 		row := map[string]any{"name": p.Name, "prize": prize.Label, "created": p.Created, "visitors": hits[p.Name]}
 		if h, ok := st.hits[p.Name]; ok {
+			row["visitors"] = max(1, hits[p.Name]) // it may be forgotten by now, but it was there
 			row["last"], row["agent"], row["agent_name"] = h.T, h.Visitor, alias(h.Visitor)
 		}
 		places = append(places, row)
@@ -463,13 +487,23 @@ type feedRow struct {
 }
 
 func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
+	out := d.about(r.PathValue("id"))
+	if out == nil {
+		reply(w, 404, map[string]any{"error": "no such agent"})
+		return
+	}
+	reply(w, 200, out)
+}
+
+// about is all that is known of one visitor, or nil. It has the lock, so it leaves the
+// answer to others: a browser that is slow to read must not hold everything up.
+func (d *Dashboard) about(id string) map[string]any {
 	st := d.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	v := st.visitors[r.PathValue("id")]
+	v := st.visitors[id]
 	if v == nil {
-		reply(w, 404, map[string]any{"error": "no such agent"})
-		return
+		return nil
 	}
 	nets := []Network{}
 	for _, ip := range v.IPs {
@@ -494,8 +528,8 @@ func (d *Dashboard) agent(w http.ResponseWriter, r *http.Request) {
 				"status": cab.Status(), "start": t.start, "end": t.end, "key": c.maskedKey()})
 		}
 	}
-	reply(w, 200, map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at), "pace": v.paceRow(),
-		"nets": nets, "nets_known": d.Nets.known(), "ports": v.Ports, "prints": nonNil(v.Prints), "ssh_keys": nonNil(v.SSHKeys), "headers": headers, "alike": st.alike(v)})
+	return map[string]any{"agent": st.row(v, time.Now()), "reason": v.Reason, "temper": st.temperOf(v), "replays": replays, "steps": len(v.at), "pace": v.paceRow(),
+		"nets": nets, "nets_known": d.Nets.known(), "ports": v.Ports, "prints": nonNil(v.Prints), "ssh_keys": nonNil(v.SSHKeys), "headers": headers, "alike": st.alike(v)}
 }
 
 type frame struct {
