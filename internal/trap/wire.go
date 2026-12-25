@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // HASSH is defined with it
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
@@ -337,6 +337,6 @@ func hassh(head []byte) string {
 		}
 		lists, head = append(lists, string(head[:n])), head[n:]
 	}
-	h := md5.Sum([]byte(strings.Join([]string{lists[0], lists[2], lists[4], lists[6]}, ";")))
+	h := md5.Sum([]byte(strings.Join([]string{lists[0], lists[2], lists[4], lists[6]}, ";"))) //nolint:gosec // that is how HASSH is defined
 	return hex.EncodeToString(h[:])
 }

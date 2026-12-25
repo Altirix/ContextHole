@@ -63,7 +63,9 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 			p.send('S', []byte(kv[0]+"\x00"+kv[1]+"\x00"))
 		}
 		p.send('K', append(be32(int(randomSeed()%30000)+1000), be32(int(randomSeed()>>33))...))
-		p.ready()
+		if p.ready() != nil {
+			return
+		}
 		p.serve(&database{srv: s, ip: from.IP, port: from.Port, now: time.Now().UTC()})
 	})
 }

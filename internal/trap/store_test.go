@@ -252,7 +252,7 @@ func TestEachAlertGoesOutOnce(t *testing.T) {
 func TestSameAddressIsTheSameVisitorForAWhile(t *testing.T) {
 	r := newRig(t, 1<<20)
 	r.log(Event{T: start, Type: "probe", Visitor: "v", IP: "192.0.2.1"})
-	if r.store.visitorFor("192.0.2.1", "", start.Add(sameVisitor)) != "v" || r.store.visitorFor("192.0.2.1", "", start.Add(sameVisitor+1)) == "v" {
+	if r.store.visitorFor("192.0.2.1", start.Add(sameVisitor)) != "v" || r.store.visitorFor("192.0.2.1", start.Add(sameVisitor+1)) == "v" {
 		t.Error("the time limit is off")
 	}
 	// Another visitor takes the address over only after that time.

@@ -123,8 +123,10 @@ function hole(s, followed) {
     const label = `${p.name}, ${word}, trapped for ${span(p.seconds)}`;
     const trail = el("i", {"aria-hidden": "true"});
     trail.style.height = `calc((100% - 24px) * ${p.seconds / deepest})`;
+    const end = el("b", {"aria-hidden": "true"});
+    end.dataset.mark = mark; // drawn by the style sheet, because it is no part of the link's name
     const a = el("a", {className: `shaft ${kind}`, href: `#/agents/${p.id}`, title: label, "aria-label": label},
-      el("span", {className: "drop"}, trail, el("b", {"aria-hidden": "true", textContent: mark})),
+      el("span", {className: "drop"}, trail, end),
       el("span", {className: "who", "aria-hidden": "true", textContent: p.name}));
     a.dataset.key = `shaft ${p.id}`;
     return el("li", {}, a);

@@ -282,12 +282,12 @@ func (f *Follower) read(now time.Time, most int64) error {
 	latest := f.saved
 	for {
 		line, err := r.ReadSlice('\n')
-		if err == bufio.ErrBufferFull {
+		if errors.Is(err, bufio.ErrBufferFull) {
 			f.size += int64(len(line)) // too long for an event, so the rest of it is passed over
 			f.skip = true
 			continue
 		}
-		if err == io.EOF { // the rest of the line is still to come
+		if errors.Is(err, io.EOF) { // the rest of the line is still to come
 			break
 		}
 		if err != nil {

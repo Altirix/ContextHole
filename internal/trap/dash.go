@@ -98,6 +98,7 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	//nolint:gosec // Secure would lock out a dashboard without TLS on 127.0.0.1
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
 	reply(w, 200, map[string]any{"ok": true})
 }
@@ -106,6 +107,7 @@ func (d *Dashboard) logout(w http.ResponseWriter, _ *http.Request) {
 	b := make([]byte, 32)
 	rand.Read(b)
 	d.sess.Store(&b) // every existing cookie stops verifying
+	//nolint:gosec // it only deletes the cookie
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	reply(w, 200, map[string]any{"ok": true})
 }

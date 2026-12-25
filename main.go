@@ -115,7 +115,7 @@ func run(sides ...func(*listeners) error) error {
 	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, s := range l.servers {
-		s.Shutdown(end)
+		_ = s.Shutdown(end) // what is still open after that is cut off
 	}
 	for _, c := range l.closers {
 		c.Close()

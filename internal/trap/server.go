@@ -153,7 +153,7 @@ func (s *Server) note(e Event) {
 	st := s.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	e.Visitor = st.visitorFor(e.IP, "", e.T)
+	e.Visitor = st.visitorFor(e.IP, e.T)
 	if v := st.visitors[e.Visitor]; e.Type == "key" && v != nil && (len(v.SSHKeys) >= maxSSHKeys || slices.Contains(v.SSHKeys, e.Body)) {
 		return
 	}
@@ -705,7 +705,7 @@ func write(w http.ResponseWriter, status int, kind, body string) {
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	io.WriteString(w, body)
+	io.WriteString(w, body) //nolint:gosec // a visitor only gets back its own text
 }
 
 // clean makes attacker text safe to store and show: printable, one line, short.

@@ -71,7 +71,7 @@ func (s *Server) answered(proto, ip, text string) {
 	st := s.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	v := st.visitors[st.visitorFor(ip, "", e.T)]
+	v := st.visitors[st.visitorFor(ip, e.T)]
 	if e.Body == "" || v == nil || v.Requests > maxEventsPerVis {
 		return
 	}
@@ -203,7 +203,7 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, from E
 			sh.ctx = ctx
 			if r.Type == "exec" {
 				var cmd struct{ Line string }
-				ssh.Unmarshal(r.Payload, &cmd)
+				_ = ssh.Unmarshal(r.Payload, &cmd) // a broken request is an empty command
 				s.typed(from, user, cmd.Line)
 				if !pty {
 					sh.stderr = ch.Stderr()
@@ -293,7 +293,7 @@ func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) 
 		case c == '\r' || c == '\n':
 			if c == '\r' && in.Buffered() > 0 {
 				if next, _ := in.Peek(1); next[0] == '\n' || next[0] == 0 {
-					in.ReadByte()
+					_, _ = in.Discard(1)
 				}
 			}
 			print("\r\n")

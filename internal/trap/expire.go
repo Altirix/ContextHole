@@ -2,6 +2,7 @@ package trap
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -62,7 +63,7 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	var e Event
 	for {
 		line, err := nextLine(r)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {

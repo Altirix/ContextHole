@@ -135,10 +135,10 @@ func resume(log io.ReaderAt, size int64, q ask) (at int64, missing int, err erro
 	skip := false // in the middle of a line that is too long
 	for pos := int64(0); ; {
 		line, err := r.ReadSlice('\n')
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return at, missing, nil
 		}
-		if err != nil && err != bufio.ErrBufferFull {
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 			return 0, 0, err
 		}
 		pos += int64(len(line))

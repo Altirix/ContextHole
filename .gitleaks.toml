@@ -1,0 +1,10 @@
+# Secrets in the files and the history. The default rules apply. Allow only values that are
+# known to be fake, and say where they live.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up tokens, keys and passwords of the tests"
+paths = ['''_test\.go$''', '''^nix/vm-test\.nix$''']
+regexes = ['''^0123456789abcdef$''', '''^AKIAABCDEFGHIJKLMNOP$''', '''^" \+ user \+ ":" \+ password \+ "$''', '''^a-token-for-the-test$''']
+condition = "AND"

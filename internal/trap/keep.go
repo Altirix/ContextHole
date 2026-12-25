@@ -37,10 +37,10 @@ func ExpireCopy(dir string, keep time.Duration, now time.Time) error {
 		r, skip := bufio.NewReaderSize(io.NewSectionReader(log, 0, info.Size()), maxLogLine), false
 		for pos := int64(0); ; {
 			line, err := r.ReadSlice('\n')
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return nil
 			}
-			if err != nil && err != bufio.ErrBufferFull {
+			if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 				return err
 			}
 			pos += int64(len(line))

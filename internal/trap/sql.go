@@ -105,7 +105,7 @@ func (db *database) handover() [][]string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := time.Now().UTC()
-	id := st.visitorFor(db.ip, "", now)
+	id := st.visitorFor(db.ip, now)
 	var c *claim
 	if v := st.visitors[id]; v != nil {
 		for _, x := range v.Claims {

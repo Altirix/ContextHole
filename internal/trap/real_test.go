@@ -185,7 +185,7 @@ func TestDatabaseAnswersLikePostgres(t *testing.T) {
 		"select 1, 2":                                             "1 2",
 		"select 1 as a, 'b' as b":                                 "1 b",
 	} {
-		got := "ERROR"
+		var got string
 		if res, err := db.query(q); err == nil {
 			cells := []string{}
 			for _, row := range res.rows {

@@ -1,0 +1,51 @@
+name: codeql
+# Looks for security holes and mistakes in the Go code, the dashboard's script and the
+# workflows. Any finding fails the check and also shows under Security, Code scanning.
+# Weekly too, for new rules on code that did not change.
+on:
+  pull_request:
+    paths-ignore: ["**.md", "bench/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "bench/**"]
+  schedule:
+    - cron: "0 6 * * 3"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # the findings
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [go, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.language == 'go'
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          output: sarif
+      - name: fail on any finding
+        run: |
+          jq -r '.runs[].results[] | select((.suppressions // []) == []) | "::error file=\(.locations[0].physicalLocation.artifactLocation.uri),line=\(.locations[0].physicalLocation.region.startLine)::\(.ruleId): \(.message.text | gsub("\n"; " "))"' sarif/*.sarif | tee findings
+          test ! -s findings

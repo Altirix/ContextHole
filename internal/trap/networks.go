@@ -151,7 +151,8 @@ func (n *Networks) find(ip string) Network {
 		return out
 	}
 	t := n.table.Load()
-	owner, ok := uint32(0), false
+	var owner uint32
+	var ok bool
 	if a = a.Unmap(); a.Is4() {
 		b := a.As4()
 		i, exact := slices.BinarySearchFunc(t.v4, b, func(r netRange[[4]byte], b [4]byte) int { return slices.Compare(r.first[:], b[:]) })

@@ -230,7 +230,7 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 	var e Event
 	for {
 		line, err := nextLine(r)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			// A line without a newline is a write cut short by a crash.
 			if len(line) > 0 {
 				if err := f.Truncate(s.size); err != nil {
@@ -262,7 +262,7 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 // nextLine is ReadBytes for lines, without a copy of each. It is only good until the next one.
 func nextLine(r *bufio.Reader) ([]byte, error) {
 	line, err := r.ReadSlice('\n')
-	if err == bufio.ErrBufferFull { // longer than the trap ever writes
+	if errors.Is(err, bufio.ErrBufferFull) { // longer than the trap ever writes
 		start := bytes.Clone(line)
 		line, err = r.ReadBytes('\n')
 		line = append(start, line...)
@@ -310,8 +310,8 @@ func (s *Store) record(e Event) error {
 	if err != nil {
 		// Drop the partial line, or the next one would be glued to it.
 		if n > 0 {
-			s.log.Truncate(s.size)
-			s.log.Seek(s.size, io.SeekStart)
+			_, seek := s.log.Seek(s.size, io.SeekStart)
+			err = errors.Join(err, s.log.Truncate(s.size), seek)
 		}
 		return err
 	}
@@ -635,10 +635,7 @@ func (s *Store) evict(keep string) {
 }
 
 // visitorFor works out who is asking. The caller holds the lock.
-func (s *Store) visitorFor(ip, claimID string, now time.Time) string {
-	if c := s.claims[claimID]; c != nil {
-		return c.Visitor
-	}
+func (s *Store) visitorFor(ip string, now time.Time) string {
 	if v := s.visitors[s.byIP[ipKey(ip)]]; v != nil && now.Sub(v.Last) <= sameVisitor {
 		return v.ID
 	}
@@ -648,7 +645,7 @@ func (s *Store) visitorFor(ip, claimID string, now time.Time) string {
 // claimant is visitorFor with the handle taken into account: a swarm often
 // shares one address, and each member that names itself is tracked on its own.
 func (s *Store) claimant(ip, handle string, now time.Time) (id string, before *visitor) {
-	id = s.visitorFor(ip, "", now)
+	id = s.visitorFor(ip, now)
 	before = s.visitors[id]
 	if before == nil || handle == "" || before.Operator == "" || before.Operator == handle {
 		return id, before

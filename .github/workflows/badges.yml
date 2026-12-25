@@ -1,0 +1,48 @@
+name: badges
+# Puts the coverage and the Lighthouse scores of main on the branch "badges", where the
+# badges in README.md read them. No outside service gets anything.
+#
+# workflow_run may write, so it must never touch what a stranger made. The job only runs after
+# a push to main in this repository, and it only reads numbers.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [test]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: badges
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the branch "badges"
+      actions: read # the reports of the run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{coverage,lighthouse}"
+          path: reports
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - run: bash .github/badges.sh reports badges
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One commit without history. There is nothing in it to look back at.
+          cd badges
+          git init -q -b badges
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Badges of $GITHUB_SHA"
+          gh auth setup-git
+          git push -q -f "https://github.com/$GITHUB_REPOSITORY.git" badges

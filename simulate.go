@@ -79,7 +79,7 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 		}
 		b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		var out map[string]any
-		json.Unmarshal(b, &out)
+		_ = json.Unmarshal(b, &out) // the first pages are plain text
 		return out, string(b), err
 	}
 
@@ -98,8 +98,7 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 	if id == "" {
 		return fmt.Errorf("no claim was opened: %s", body)
 	}
-	for i := 0; i < len(games.Specs); i++ {
-		spec := games.Specs[i]
+	for _, spec := range games.Specs {
 		if spec.Arcade() { // only there if the trap took this for a weak player
 			if shown, _, err := call("GET", "/recovery/claims/"+id+"/"+spec.Name, nil); err != nil {
 				return err
