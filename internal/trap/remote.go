@@ -276,54 +276,63 @@ func (s *Server) talk(rw io.ReadWriter, sh *shell, from Event, user string, echo
 // readLine reads one line and, on a terminal, shows it while it is typed.
 func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) {
 	var line []byte
-	print := func(s string) {
-		if echo {
+	say := func(s string, when bool) {
+		if when {
 			io.WriteString(out, s)
 		}
 	}
 	for {
 		c, err := in.ReadByte()
+		if err == io.EOF && len(line) > 0 {
+			return string(line), nil
+		}
 		if err != nil {
-			if len(line) > 0 && err == io.EOF {
-				return string(line), nil
-			}
 			return "", err
 		}
 		switch {
 		case c == '\r' || c == '\n':
-			if c == '\r' && in.Buffered() > 0 {
-				if next, _ := in.Peek(1); next[0] == '\n' || next[0] == 0 {
-					_, _ = in.Discard(1)
-				}
+			if c == '\r' {
+				skipFeed(in)
 			}
-			print("\r\n")
+			say("\r\n", echo)
 			return string(line), nil
 		case c == 3: // ^C
-			print("^C\r\n")
+			say("^C\r\n", echo)
 			return "", nil
 		case c == 4 && len(line) == 0: // ^D
 			return "", io.EOF
 		case c == 127 || c == 8:
 			if len(line) > 0 {
 				line = line[:len(line)-1]
-				if show {
-					print("\b \b")
-				}
+				say("\b \b", echo && show)
 			}
-		case c == 27: // an arrow key or similar
-			for in.Buffered() > 0 {
-				if c, _ := in.ReadByte(); c >= 'A' && c <= 'Z' && c != 'O' || c == '~' {
-					break
-				}
-			}
+		case c == 27:
+			skipKey(in)
 		case c >= 32 || c == '\t':
 			if len(line) > maxLine {
 				return "", errors.New("line too long")
 			}
 			line = append(line, c)
-			if show {
-				print(string([]byte{c}))
-			}
+			say(string([]byte{c}), echo && show)
+		}
+	}
+}
+
+// skipFeed drops what some clients send after a carriage return.
+func skipFeed(in *bufio.Reader) {
+	if in.Buffered() == 0 {
+		return
+	}
+	if next, _ := in.Peek(1); next[0] == '\n' || next[0] == 0 {
+		_, _ = in.Discard(1)
+	}
+}
+
+// skipKey drops the rest of an arrow key or similar.
+func skipKey(in *bufio.Reader) {
+	for in.Buffered() > 0 {
+		if c, _ := in.ReadByte(); c >= 'A' && c <= 'Z' && c != 'O' || c == '~' {
+			return
 		}
 	}
 }
