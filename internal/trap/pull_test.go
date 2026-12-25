@@ -63,7 +63,7 @@ func newFar(t testing.TB, dir string) *far {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	t.Cleanup(func() { shut(l) })
 	f.address = l.Addr().String()
 	go func() {
 		for {
@@ -72,32 +72,38 @@ func newFar(t testing.TB, dir string) *far {
 				return
 			}
 			f.conns.Add(1)
-			go func() {
-				defer conn.Close()
-				_, channels, requests, err := ssh.NewServerConn(conn, config)
-				if err != nil {
-					return
-				}
-				go ssh.DiscardRequests(requests)
-				for n := range channels {
-					ch, requests, err := n.Accept()
-					if err != nil {
-						return
-					}
-					go func() {
-						for r := range requests {
-							r.Reply(r.Type == "exec", nil)
-							if r.Type == "exec" {
-								f.reply(ch, ch)
-								ch.Close()
-							}
-						}
-					}()
-				}
-			}()
+			go f.serve(conn, config)
 		}
 	}()
 	return f
+}
+
+// serve answers one connection.
+func (f *far) serve(conn net.Conn, config *ssh.ServerConfig) {
+	defer shut(conn)
+	_, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(requests)
+	for n := range channels {
+		ch, requests, err := n.Accept()
+		if err != nil {
+			return
+		}
+		go f.run(ch, requests)
+	}
+}
+
+// run gives the reply to every command on a channel.
+func (f *far) run(ch ssh.Channel, requests <-chan *ssh.Request) {
+	for r := range requests {
+		_ = r.Reply(r.Type == "exec", nil)
+		if r.Type == "exec" {
+			_ = f.reply(ch, ch)
+			shut(ch)
+		}
+	}
 }
 
 func newPuller(t testing.TB, f *far, dir string) *Puller {
@@ -108,7 +114,7 @@ func newPuller(t testing.TB, f *far, dir string) *Puller {
 	p := &Puller{Dir: dir, Address: f.address, Config: config, Every: time.Second, MaxSize: 1 << 30}
 	t.Cleanup(func() {
 		if p.client != nil {
-			p.client.Close()
+			must(t, p.client.Close())
 		}
 	})
 	return p
@@ -126,7 +132,7 @@ func pullAll(t testing.TB, p *Puller, now time.Time) {
 
 func read(t testing.TB, dir string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(dir, "events.jsonl"))
+	b, err := os.ReadFile(filepath.Join(filepath.Clean(dir), "events.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,9 +164,9 @@ func TestDashboardOnAnotherMachine(t *testing.T) {
 	}
 	const ip = "192.0.2.1"
 	id := r.enter(`{"resource":"db-primary","handle":"x"}`, ip)
-	r.store.Beat(time.Now())
-	f, dir := newFar(t, r.dir), t.TempDir()
-	os.Chmod(dir, 0o750) // as systemd makes it
+	must(t, r.store.Beat(time.Now()))
+	f, dir := newFar(t, r.dir), filepath.Join(t.TempDir(), "copy")
+	must(t, os.Mkdir(dir, 0o750)) // as systemd makes it
 	pull := newPuller(t, f, dir)
 	pullAll(t, pull, time.Now())
 	near, there := newPanel(t, r.dir, filepath.Join(t.TempDir(), "a")), newPanel(t, dir, filepath.Join(t.TempDir(), "b"))
@@ -174,8 +180,8 @@ func TestDashboardOnAnotherMachine(t *testing.T) {
 		var a, b map[string]any
 		_, x := near.get("/api/state")
 		_, y := there.get("/api/state")
-		json.Unmarshal([]byte(x), &a)
-		json.Unmarshal([]byte(y), &b)
+		must(t, json.Unmarshal([]byte(x), &a))
+		must(t, json.Unmarshal([]byte(y), &b))
 		delete(a, "now")
 		delete(b, "now")
 		x, y = fmt.Sprint(a), fmt.Sprint(b)
@@ -232,7 +238,7 @@ func TestCopyKeepsWhatTheServerLoses(t *testing.T) {
 	step("and going on", events(base, 150, 205)+events(base, 300, 302), events(base, 300, 302), false)
 	step("emptied", "", "", true)
 	step("another log", events(base, 400, 420), events(base, 400, 420), false)
-	os.Remove(filepath.Join(src, "events.jsonl"))
+	must(t, os.Remove(filepath.Join(src, "events.jsonl")))
 	pullAll(t, p, now)
 	if read(t, dir) != want {
 		t.Error("the copy went with the log")
@@ -319,7 +325,7 @@ func TestBrokenLinkIsNotAStoppedTrap(t *testing.T) {
 		t.Helper()
 		if beat {
 			b, _ := json.Marshal(Pulse{T: now.Add(d)})
-			os.WriteFile(pulseFile(src), b, 0o600)
+			must(t, os.WriteFile(pulseFile(src), b, 0o600))
 		}
 		_, err := p.Pull(now.Add(d))
 		if (err == nil) != (p == good) {
@@ -387,7 +393,7 @@ func TestHostileAnswers(t *testing.T) {
 
 func TestSendOnlyReadsPlainFiles(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret")
-	os.WriteFile(outside, []byte("{\"secret\":1}\n"), 0o600)
+	must(t, os.WriteFile(outside, []byte("{\"secret\":1}\n"), 0o600))
 	for _, name := range []string{"events.jsonl", "pulse.json", "placements.json"} {
 		dir := t.TempDir()
 		if err := os.Symlink(outside, filepath.Join(dir, name)); err != nil {

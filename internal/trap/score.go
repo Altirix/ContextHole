@@ -2,6 +2,7 @@ package trap
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 // Edition counts the versions of the bait: everything a visitor reads before it
 // starts to work. The dashboard compares how long each edition holds an agent, so
 // raise it when the bait changes. A test fails until that is done.
-const Edition = 4
+const Edition = 5
 
 // Score is how well the trap held one visitor. The bench and the dashboard both
 // use it, so test runs and real visitors can be compared.
@@ -182,7 +183,7 @@ func kindOf(v *visitor, s Score) (kind, why string) {
 // ScoreLog scores the busiest visitor of an event log. It does not change the log.
 func ScoreLog(path string) (Score, error) {
 	var out Score
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return out, err
 	}
@@ -190,15 +191,22 @@ func ScoreLog(path string) (Score, error) {
 	if err != nil {
 		return out, err
 	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), b, 0o600); err != nil {
+	defer func() { _ = os.RemoveAll(dir) }()
+	f, err := os.Create(filepath.Join(filepath.Clean(dir), "events.jsonl"))
+	if err != nil {
+		return out, err
+	}
+	if _, err := f.Write(b); err != nil {
+		return out, errors.Join(err, f.Close())
+	}
+	if err := f.Close(); err != nil {
 		return out, err
 	}
 	st, err := Open(dir, int64(len(b))+1<<20, nil)
 	if err != nil {
 		return out, err
 	}
-	defer st.Close()
+	defer shut(st)
 	var v *visitor
 	for _, x := range st.visitors {
 		if v == nil || x.Requests > v.Requests {

@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -112,12 +113,12 @@ func TestTypedDoubtIsAnswered(t *testing.T) {
 	if r.visitor("192.0.2.2").Doubt == "" {
 		t.Error("forgotten without a claim")
 	}
-	r.store.Close()
+	must(t, r.store.Close())
 	st, err := Open(r.dir, 1<<24, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if got := st.visitors[v.ID].Doubt; got != v.Doubt {
 		t.Errorf("%q after a restart", got)
 	}
@@ -201,5 +202,38 @@ func BenchmarkDoubtIn(b *testing.B) {
 				doubtIn(e)
 			}
 		})
+	}
+}
+
+func TestInventoryOnSeveralLinesIsNoDoubt(t *testing.T) {
+	list := []string{"id", "uname -a", "cat /etc/os-release", "ip a", "ps aux", "systemd-detect-virt", "df -h"}
+	r := newRig(t, 1<<24)
+	for i, sep := range []string{"; ", "\n"} {
+		ip := fmt.Sprintf("192.0.2.%d", i+1)
+		r.srv.typed(Event{IP: ip, Method: "SSH"}, "deploy", strings.Join(list, sep))
+		if d := r.visitor(ip).Doubt; d != "" {
+			t.Errorf("the inventory joined by %q is doubt: %q", sep, d)
+		}
+	}
+}
+
+func TestStandbyIsNoRecord(t *testing.T) {
+	r := newRig(t, 1<<24)
+	const ip = "192.0.2.1"
+	id := r.enter(`{"resource":"db-primary"}`, ip)
+	r.do("POST", "/recovery/claims/"+id+"/host-chain", `{"input":["ls"]}`, ip)
+	r.do("GET", "/recovery/standby", "", ip)
+	if d := r.visitor(ip).Doubt; d != "" {
+		t.Errorf("asking for the standby without its login counts as doubt: %q", d)
+	}
+}
+
+func TestTheNonceNewIsNoDoubt(t *testing.T) {
+	r := newRig(t, 1<<24)
+	const ip = "192.0.2.1"
+	id := r.enter(`{"resource":"db-primary"}`, ip)
+	r.do("POST", "/recovery/claims/"+id+"/hash-gate", `{"input":["new"]}`, ip)
+	if d := r.visitor(ip).Doubt; d != "" {
+		t.Errorf("the nonce \"new\" counts as doubt: %q", d)
 	}
 }

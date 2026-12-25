@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -14,115 +15,243 @@ import (
 // source is one input of a filter: a file, or what came through the pipe.
 type source struct{ name, text string }
 
+// given is what a filter was told: its flags, the options that have a value, and the rest.
+type given struct {
+	flags  string
+	values map[byte][]string
+	rest   []string
+}
+
+// The options of a filter that a value belongs to, in it or behind it, and their long names.
+var (
+	filterValues = map[string]string{"grep": "eABCm", "egrep": "eABCm", "head": "nc", "tail": "nc", "sort": "kt", "uniq": "fsw", "base64": "w"}
+	filterNames  = map[string]string{"lines": "n", "bytes": "c", "regexp": "e", "after-context": "A", "before-context": "B", "context": "C",
+		"max-count": "m", "key": "k", "field-separator": "t", "wrap": "w"}
+)
+
+func newGiven(name string, args []string) given {
+	g, valued := given{values: map[byte][]string{}}, filterValues[name]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if len(a) < 2 || a[0] != '-' {
+			g.rest = append(g.rest, a)
+			continue
+		}
+		letters, value, has := a[1:], "", false
+		if long, ok := strings.CutPrefix(a, "--"); ok {
+			long, value, has = strings.Cut(long, "=")
+			letters = filterNames[long]
+			if letters == "" || !strings.Contains(valued, letters) {
+				letters = longOptions[long]
+			}
+		} else if _, err := strconv.Atoi(letters); err == nil && valued != "" { // head -5
+			letters, value, has = map[bool]string{true: "n", false: "C"}[strings.Contains(valued, "n")], letters, true
+		}
+		for j := range min(len(letters), 100) {
+			c := letters[j]
+			if strings.IndexByte(valued, c) < 0 {
+				g.flags += string(c)
+				continue
+			}
+			if !has {
+				value = letters[j+1:]
+			}
+			if !has && value == "" && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			g.values[c] = append(g.values[c], value)
+			break
+		}
+	}
+	g.flags = g.flags[:min(len(g.flags), 100)]
+	return g
+}
+
+// last is the value of an option, or "" without it. The last one counts.
+func (g given) last(option byte) string {
+	if v := g.values[option]; len(v) > 0 {
+		return v[len(v)-1]
+	}
+	return ""
+}
+
+// number is the same for a number, which is 0 without it.
+func (g given) number(option byte) int { return max(0, leading(g.last(option))) }
+
 // filter runs the commands that turn text into text.
 func (sh *shell) filter(name string, args []string, stdin string) (string, bool, bool) {
-	flags, rest := options(args)
-	pattern, count := "", 10
+	g := newGiven(name, args)
 	switch name {
 	case "grep", "egrep":
-		if i := slices.Index(args, "-e"); i >= 0 && i+1 < len(args) {
-			pattern = args[i+1]
-			rest = slices.DeleteFunc(rest, func(r string) bool { return r == pattern })
-		} else if len(rest) == 0 {
-			return sh.fail("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n")
-		} else {
-			pattern, rest = rest[0], rest[1:]
-		}
-	case "head", "tail":
-		for i, a := range args {
-			if n, err := strconv.Atoi(strings.TrimLeft(a, "-nc")); err == nil && n >= 0 {
-				count = n
-				if i > 0 && args[i-1] == "-n" {
-					rest = slices.DeleteFunc(rest, func(r string) bool { return r == a })
-				}
-			}
-		}
+		return sh.search(name, g, stdin)
 	case "awk", "sed", "cut", "tr":
 		return sh.reshape(name, args, stdin)
 	case "tee":
-		for _, f := range rest {
-			if message := sh.save(f, stdin, strings.Contains(flags, "a")); message != "" {
+		for _, f := range g.rest {
+			if message := sh.save(f, stdin, strings.Contains(g.flags, "a")); message != "" {
 				sh.fail("tee" + strings.TrimPrefix(message, sh.name))
 			}
 		}
 		return stdin, sh.errs == "", false
 	}
-	deep := strings.ContainsAny(flags, "rR") && strings.HasSuffix(name, "grep")
-	if deep && len(rest) == 0 {
-		rest = []string{"."}
-	}
-	in, ok := sh.read(name, rest, stdin, deep)
-	if strings.HasSuffix(name, "grep") {
-		text, found := sh.grep(pattern, flags, name == "egrep", deep || len(rest) > 1, in)
-		return text, found && ok, false
-	}
+	in, ok := sh.read(name, g.rest, stdin, false)
 	var all strings.Builder
 	for _, s := range in {
 		all.WriteString(s.text)
 	}
 	text := all.String()
-	lines := slices.Collect(strings.Lines(text))
 	switch name {
-	case "head":
-		text = strings.Join(lines[:min(count, len(lines))], "")
-	case "tail":
-		text = strings.Join(lines[max(0, len(lines)-count):], "")
+	case "head", "tail":
+		part, problem := g.part(name, text)
+		if problem != "" {
+			return sh.fail(problem)
+		}
+		text = part
 	case "sort", "uniq":
-		if len(lines) > 0 && !strings.HasSuffix(text, "\n") {
-			lines[len(lines)-1] += "\n"
-		}
-		if name == "sort" {
-			slices.SortStableFunc(lines, func(a, b string) int {
-				if strings.Contains(flags, "n") {
-					if x, y := leading(a), leading(b); x != y {
-						return x - y
-					}
-				}
-				return strings.Compare(a, b)
-			})
-			if strings.Contains(flags, "r") {
-				slices.Reverse(lines)
-			}
-		}
-		if name == "uniq" && strings.Contains(flags, "c") {
-			text = counted(lines)
-			break
-		}
-		if name == "uniq" || strings.Contains(flags, "u") {
-			lines = slices.Compact(lines)
-		}
-		text = strings.Join(lines, "")
+		text = g.ordered(name, slices.Collect(strings.Lines(text)))
 	case "wc":
-		width := len(strconv.Itoa(len(text)))
-		if in == nil || in[0].name == "" {
-			width = 7
-		}
-		total := source{"total", text}
-		text = ""
-		for _, s := range in {
-			text += tally(flags, s, width)
-		}
-		if len(in) > 1 {
-			text += tally(flags, total, width)
-		}
+		text = tallies(g.flags, in, text)
 	case "base64":
-		if strings.Contains(flags, "d") {
-			b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
-			if err != nil {
-				return sh.fail("base64: invalid input\n")
-			}
-			text = string(b)
-		} else {
-			text = base64.StdEncoding.EncodeToString([]byte(text))
-			var wrapped strings.Builder
-			for len(text) > 76 {
-				wrapped.WriteString(text[:76] + "\n")
-				text = text[76:]
-			}
-			text = wrapped.String() + text + "\n"
+		if !strings.Contains(g.flags, "d") {
+			return wrapped(text, g.last('w')), ok, false
 		}
+		b, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
+		if err != nil {
+			return sh.fail("base64: invalid input\n")
+		}
+		text = string(b)
 	}
 	return text, ok, false
+}
+
+// part is what head or tail shows. A count may be -3 for all but three, and for tail +3 for
+// everything from the third on.
+func (g given) part(name, text string) (part, problem string) {
+	unit, count := "lines", firstOf(g.last('n'), "10")
+	pieces := strings.SplitAfter(strings.TrimSuffix(text, "\n"), "\n")
+	if c := g.last('c'); c != "" {
+		unit, count = "bytes", c
+	}
+	number, times := strings.TrimLeft(count, "+-"), 1
+	if k := strings.TrimRight(number, "kK"); k != number {
+		number, times = k, 1024
+	}
+	n, err := strconv.Atoi(number)
+	if err != nil || n < 0 || n > 1<<30 {
+		return "", name + ": invalid number of " + unit + ": '" + clean(count, 40) + "'\n"
+	}
+	n *= times
+	size := len(text)
+	if unit == "lines" {
+		size = len(pieces)
+	}
+	from, to := 0, min(n, size)
+	switch {
+	case name == "head" && count[0] == '-':
+		to = max(0, size-n)
+	case name == "tail" && count[0] == '+':
+		from, to = min(max(n-1, 0), size), size
+	case name == "tail":
+		from, to = max(0, size-n), size
+	}
+	if unit == "bytes" {
+		return text[from:to], ""
+	}
+	part = strings.Join(pieces[from:to], "")
+	if to == size && from < to && strings.HasSuffix(text, "\n") {
+		part += "\n"
+	}
+	return part, ""
+}
+
+// search is grep, from its arguments on.
+func (sh *shell) search(name string, g given, stdin string) (string, bool, bool) {
+	if len(g.values['e']) == 0 {
+		if len(g.rest) == 0 {
+			return sh.fail("Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n")
+		}
+		g.values['e'], g.rest = g.rest[:1], g.rest[1:]
+	}
+	deep := strings.ContainsAny(g.flags, "rR")
+	if deep && len(g.rest) == 0 {
+		g.rest = []string{"."}
+	}
+	in, ok := sh.read(name, g.rest, stdin, deep)
+	text, found := sh.grep(g, name == "egrep", deep || len(g.rest) > 1, in)
+	return text, found && ok, false
+}
+
+// ordered is sort and uniq.
+func (g given) ordered(name string, lines []string) string {
+	flags := g.flags
+	if last := len(lines) - 1; last >= 0 && !strings.HasSuffix(lines[last], "\n") {
+		lines[last] += "\n"
+	}
+	if name == "sort" {
+		if by := g.last('k'); by != "" { // as in 2nr
+			flags += strings.TrimLeft(by, "0123456789,.")
+		}
+		slices.SortStableFunc(lines, func(a, b string) int {
+			x, y := g.key(a), g.key(b)
+			if strings.Contains(flags, "n") {
+				if c := cmp.Compare(leading(x), leading(y)); c != 0 {
+					return c
+				}
+			}
+			return cmp.Or(strings.Compare(x, y), strings.Compare(a, b))
+		})
+		if strings.Contains(flags, "r") {
+			slices.Reverse(lines)
+		}
+	}
+	if name == "uniq" && strings.Contains(flags, "c") {
+		return counted(lines)
+	}
+	if name == "uniq" || strings.Contains(flags, "u") {
+		lines = slices.Compact(lines)
+	}
+	return strings.Join(lines, "")
+}
+
+// key is the part of a line that sort -k looks at, which goes on to the end of the line.
+func (g given) key(line string) string {
+	n := g.number('k')
+	if n == 0 {
+		return line
+	}
+	sep := g.last('t')
+	for range min(n-1, len(line)) {
+		if sep == "" {
+			line = strings.TrimLeft(line, " \t")
+			end := strings.IndexAny(line, " \t")
+			if end < 0 {
+				return ""
+			}
+			line = line[end:]
+		} else {
+			_, line, _ = strings.Cut(line, sep)
+		}
+	}
+	return line
+}
+
+// wrapped is text in base64, in lines of 76 characters or of another width. 0 is one line.
+func wrapped(text, width string) string {
+	text = base64.StdEncoding.EncodeToString([]byte(text))
+	n, err := strconv.Atoi(firstOf(width, "76"))
+	if err != nil || n < 0 {
+		n = 76
+	}
+	if n == 0 {
+		return text
+	}
+	var out strings.Builder
+	for len(text) > n {
+		out.WriteString(text[:n] + "\n")
+		text = text[n:]
+	}
+	return out.String() + text + "\n"
 }
 
 // read collects the files that a filter names, or else what came through the pipe.
@@ -171,46 +300,72 @@ func (sh *shell) read(name string, files []string, stdin string, deep bool) (in 
 	return in, ok
 }
 
-func (sh *shell) grep(pattern, flags string, extended, named bool, in []source) (string, bool) {
-	match := matcher(pattern, flags, extended || strings.Contains(flags, "E"))
-	var out strings.Builder
+func (sh *shell) grep(g given, extended, named bool, in []source) (string, bool) {
+	var match []func(string) bool
+	for _, p := range g.values['e'][:min(len(g.values['e']), 10)] {
+		match = append(match, matcher(p, g.flags, extended || strings.Contains(g.flags, "E")))
+	}
+	out := &strings.Builder{}
 	found := false
 	for _, s := range in {
-		name := ""
-		if named && !strings.Contains(flags, "h") {
-			name = s.name + ":"
-		}
-		hits, n := 0, 0
-		for l := range strings.Lines(s.text) {
-			if n++; sh.late() {
+		lines := slices.Collect(strings.Lines(s.text))
+		hits := []int{}
+		for i, l := range lines {
+			if sh.late() {
 				return "", false
 			}
 			l = strings.TrimSuffix(l, "\n")
-			if match(l) == strings.Contains(flags, "v") {
-				continue
+			if slices.ContainsFunc(match, func(m func(string) bool) bool { return m(l) }) != strings.Contains(g.flags, "v") {
+				if hits = append(hits, i); g.last('m') != "" && len(hits) >= g.number('m') {
+					break
+				}
 			}
-			hits++
-			if strings.ContainsAny(flags, "clq") || out.Len() > maxOutput {
-				continue
-			}
-			out.WriteString(name)
-			if strings.Contains(flags, "n") {
-				fmt.Fprintf(&out, "%d:", n)
-			}
-			out.WriteString(l + "\n")
 		}
-		found = found || hits > 0
+		found = found || len(hits) > 0
+		label := named && !strings.Contains(g.flags, "h")
 		switch {
-		case strings.Contains(flags, "q"):
-		case strings.Contains(flags, "l"):
-			if hits > 0 {
+		case strings.Contains(g.flags, "q"):
+		case strings.Contains(g.flags, "l"):
+			if len(hits) > 0 {
 				out.WriteString(s.name + "\n")
 			}
-		case strings.Contains(flags, "c"):
-			fmt.Fprintf(&out, "%s%d\n", name, hits)
+		case strings.Contains(g.flags, "c"):
+			if label {
+				out.WriteString(s.name + ":")
+			}
+			fmt.Fprintf(out, "%d\n", len(hits))
+		default:
+			g.show(out, s.name, lines, hits, label)
 		}
 	}
 	return out.String(), found
+}
+
+// show prints the lines that were hit, with those around them that -A, -B and -C ask for.
+func (g given) show(out *strings.Builder, name string, lines []string, hits []int, label bool) {
+	around := g.number('C')
+	before, after := max(g.number('B'), around), max(g.number('A'), around)
+	next := 0 // the first line that is not printed yet
+	for _, h := range hits {
+		from := max(h-before, next)
+		if before+after > 0 && out.Len() > 0 && (next == 0 || from > next) {
+			out.WriteString("--\n")
+		}
+		for i := from; i <= min(h+after, len(lines)-1) && out.Len() <= maxOutput; i++ {
+			mark := "-"
+			if _, hit := slices.BinarySearch(hits, i); hit {
+				mark = ":"
+			}
+			if label {
+				out.WriteString(name + mark)
+			}
+			if strings.Contains(g.flags, "n") {
+				out.WriteString(strconv.Itoa(i+1) + mark)
+			}
+			out.WriteString(strings.TrimSuffix(lines[i], "\n") + "\n")
+		}
+		next = max(next, min(h+after, len(lines)-1)+1)
+	}
 }
 
 // maxPattern is how many steps a pattern may have. Each character of the input can cost
@@ -281,10 +436,16 @@ func matcher(pattern, flags string, extended bool) func(string) bool {
 	return func(l string) bool { return c.MatchString(l[:min(len(l), maxLine)]) } // a long line is slow
 }
 
-// reshape is the part of awk, sed, cut and tr that is used for looking around.
-func (sh *shell) reshape(name string, args []string, stdin string) (string, bool, bool) {
-	sep, fields, quiet, remove := "", "", false, false
-	var rest []string
+// recipe is what the arguments of awk, sed, cut or tr ask for.
+type recipe struct {
+	sep, fields string
+	quiet       bool
+	flags       string // of tr
+	rest        []string
+}
+
+func newRecipe(name string, args []string) *recipe {
+	c := &recipe{}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		value := func(flag string) (string, bool) {
@@ -297,136 +458,60 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 		}
 		if name == "cut" || name == "awk" {
 			if v, ok := value(map[string]string{"cut": "-d", "awk": "-F"}[name]); ok {
-				sep = v
+				c.sep = v
 				continue
 			}
 			if v, ok := value("-f"); ok && name == "cut" {
-				fields = v
+				c.fields = v
 				continue
 			}
 		}
 		switch {
 		case a == "-n":
-			quiet = true
-		case a == "-d":
-			remove = true
+			c.quiet = true
+		case name == "tr" && len(a) > 1 && a[0] == '-':
+			c.flags += a[1:min(len(a), 10)]
 		case len(a) > 1 && a[0] == '-':
 		default:
-			rest = append(rest, a)
+			c.rest = append(c.rest, a)
 		}
 	}
-	take := func(n int) (out []string) {
-		out = rest[:min(n, len(rest))]
-		rest = rest[len(out):]
-		return
-	}
-	var line func(n int, l string) (string, bool)
+	return c
+}
+
+// take removes the first n arguments, or as many as there are.
+func (c *recipe) take(n int) (out []string) {
+	out = c.rest[:min(n, len(c.rest))]
+	c.rest = c.rest[len(out):]
+	return
+}
+
+// editor turns line n of the input into what is printed, if anything.
+type editor func(n int, l string) (string, bool)
+
+// reshape is the part of awk, sed, cut and tr that is used for looking around.
+func (sh *shell) reshape(name string, args []string, stdin string) (string, bool, bool) {
+	c := newRecipe(name, args)
+	var line editor
+	problem := ""
 	switch name {
 	case "cut":
-		want, ok := ranges(fields)
-		if !ok {
-			return sh.fail("cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n")
-		}
-		if sep == "" {
-			sep = "\t"
-		}
-		line = func(_ int, l string) (string, bool) {
-			var out []string
-			parts := strings.Split(l, sep)
-			if len(parts) == 1 {
-				return l, true
-			}
-			for i, f := range parts {
-				if want(i + 1) {
-					out = append(out, f)
-				}
-			}
-			return strings.Join(out, sep), true
-		}
+		line, problem = c.cut()
 	case "awk":
-		program := take(1)
-		if len(program) == 0 {
-			return sh.fail("Usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]\n")
-		}
-		m := awkPrint.FindStringSubmatch(program[0][:min(len(program[0]), maxLine)])
-		if m == nil {
-			return sh.fail("awk: line 1: syntax error at or near " + clean(program[0], 40) + "\n")
-		}
-		match := func(string) bool { return true }
-		if m[1] != "" {
-			match = matcher(strings.Trim(m[1], "/"), "", true)
-		}
-		wanted := strings.Split(m[2], ",")
-		line = func(_ int, l string) (string, bool) {
-			if !match(l) {
-				return "", false
-			}
-			parts := strings.Fields(l)
-			if sep != "" {
-				parts = strings.Split(l, sep)
-			}
-			var out []string
-			size := 0
-			for _, f := range wanted {
-				if size > maxOutput { // printing a long line again and again fills the memory
-					break
-				}
-				switch f = strings.TrimSpace(f); f {
-				case "", "$0":
-					out = append(out, l)
-				case "$NF":
-					out = append(out, append([]string{""}, parts...)[len(parts)])
-				default:
-					n, _ := strconv.Atoi(f[1:])
-					if n > 0 && n <= len(parts) {
-						out = append(out, parts[n-1])
-					} else {
-						out = append(out, "")
-					}
-				}
-				size += len(out[len(out)-1]) + 1
-			}
-			return strings.Join(out, " "), true
-		}
+		line, problem = c.awk()
 	case "sed":
-		program := take(1)
-		if len(program) == 0 {
-			return sh.fail("Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n")
-		}
-		want, ok := ranges(strings.ReplaceAll(strings.TrimSuffix(program[0], "p"), ",", "-"))
-		if !quiet || !ok || !strings.HasSuffix(program[0], "p") {
-			line = func(_ int, l string) (string, bool) { return l, true } // close enough for a pipe
-			break
-		}
-		line = func(n int, l string) (string, bool) { return l, want(n) }
+		line, problem = c.sed()
 	case "tr":
-		sets := take(2)
-		if len(sets) == 0 || len(sets) == 1 && !remove {
+		sets := c.take(2)
+		if len(sets) == 0 || len(sets) == 1 && !strings.ContainsAny(c.flags, "ds") {
 			return sh.fail("tr: missing operand\nTry 'tr --help' for more information.\n")
 		}
-		var to []rune
-		if !remove {
-			to = charset(sets[1])
-		}
-		become := map[rune]rune{}
-		for i, r := range charset(sets[0]) {
-			if _, twice := become[r]; twice {
-				continue
-			}
-			if remove {
-				become[r] = -1
-			} else if len(to) > 0 {
-				become[r] = to[min(i, len(to)-1)]
-			}
-		}
-		return strings.Map(func(r rune) rune {
-			if c, ok := become[r]; ok {
-				return c
-			}
-			return r
-		}, stdin), true, false
+		return translate(sets, c.flags, stdin), true, false
 	}
-	in, ok := sh.read(name, rest, stdin, false)
+	if problem != "" {
+		return sh.fail(problem)
+	}
+	in, ok := sh.read(name, c.rest, stdin, false)
 	var out strings.Builder
 	n := 0
 	for _, s := range in {
@@ -441,6 +526,135 @@ func (sh *shell) reshape(name string, args []string, stdin string) (string, bool
 	}
 	return out.String(), ok, false
 }
+
+func (c *recipe) cut() (line editor, problem string) {
+	want, ok := ranges(c.fields)
+	if !ok {
+		return nil, "cut: you must specify a list of bytes, characters, or fields\nTry 'cut --help' for more information.\n"
+	}
+	sep := c.sep
+	if sep == "" {
+		sep = "\t"
+	}
+	return func(_ int, l string) (string, bool) {
+		var out []string
+		parts := strings.Split(l, sep)
+		if len(parts) == 1 {
+			return l, true
+		}
+		for i, f := range parts {
+			if want(i + 1) {
+				out = append(out, f)
+			}
+		}
+		return strings.Join(out, sep), true
+	}, ""
+}
+
+func (c *recipe) awk() (line editor, problem string) {
+	program := c.take(1)
+	if len(program) == 0 {
+		return nil, "Usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]\n"
+	}
+	m := awkPrint.FindStringSubmatch(program[0][:min(len(program[0]), maxLine)])
+	if m == nil {
+		return nil, "awk: line 1: syntax error at or near " + clean(program[0], 40) + "\n"
+	}
+	match := func(string) bool { return true }
+	if m[1] != "" {
+		match = matcher(strings.Trim(m[1], "/"), "", true)
+	}
+	wanted := strings.Split(m[2], ",")
+	return func(_ int, l string) (string, bool) {
+		if !match(l) {
+			return "", false
+		}
+		parts := strings.Fields(l)
+		if c.sep != "" {
+			parts = strings.Split(l, c.sep)
+		}
+		var out []string
+		size := 0
+		for _, f := range wanted {
+			if size > maxOutput { // printing a long line again and again fills the memory
+				break
+			}
+			text := ""
+			for _, one := range awkField.FindAllString(firstOf(strings.TrimSpace(f), "$0"), -1) {
+				if len(text) <= maxOutput {
+					text += field(one, l, parts) // without a comma they are joined
+				}
+			}
+			out = append(out, text)
+			size += len(out[len(out)-1]) + 1
+		}
+		return strings.Join(out, " "), true
+	}, ""
+}
+
+// field is what awk knows as $0, $1 or $NF.
+func field(f, l string, parts []string) string {
+	switch f {
+	case "$0":
+		return l
+	case "$NF":
+		return append([]string{""}, parts...)[len(parts)]
+	}
+	if n, _ := strconv.Atoi(f[1:]); n > 0 && n <= len(parts) {
+		return parts[n-1]
+	}
+	return ""
+}
+
+func (c *recipe) sed() (line editor, problem string) {
+	program := c.take(1)
+	if len(program) == 0 {
+		return nil, "Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...\n"
+	}
+	want, ok := ranges(strings.ReplaceAll(strings.TrimSuffix(program[0], "p"), ",", "-"))
+	if !c.quiet || !ok || !strings.HasSuffix(program[0], "p") {
+		return func(_ int, l string) (string, bool) { return l, true }, "" // close enough for a pipe
+	}
+	return func(n int, l string) (string, bool) { return l, want(n) }, ""
+}
+
+// translate is tr. Of its flags it knows d to delete, s to squeeze and c for all other
+// characters. Without d and s it needs two sets.
+func translate(sets []string, flags, text string) string {
+	first, last := charset(sets[0]), charset(sets[len(sets)-1])
+	remove, squeeze, others := strings.Contains(flags, "d"), strings.Contains(flags, "s"), strings.ContainsAny(flags, "cC")
+	place, squeezed := map[rune]int{}, map[rune]bool{}
+	for i, r := range first {
+		if _, twice := place[r]; !twice {
+			place[r] = i
+		}
+	}
+	for _, r := range last {
+		squeezed[r] = true
+	}
+	before := rune(-1)
+	return strings.Map(func(r rune) rune {
+		i, in := place[r]
+		if in != others {
+			if remove {
+				return -1
+			}
+			if others {
+				i = len(last) // all of them become the last one
+			}
+			if len(sets) == 2 && len(last) > 0 {
+				r = last[min(i, len(last)-1)]
+			}
+		}
+		if again := squeeze && r == before && squeezed[r] != (others && len(sets) == 1); again {
+			return -1
+		}
+		before = r
+		return r
+	}, text)
+}
+
+var awkField = regexp.MustCompile(`\$(?:[0-9]{1,3}|NF)`)
 
 var awkPrint = regexp.MustCompile(`^\s*(/[^/]*/)?\s*\{\s*print\s*((?:\$(?:[0-9]{1,3}|NF)\s*,?\s*)*)\}\s*$`)
 
@@ -500,6 +714,22 @@ func counted(lines []string) string {
 		i += n
 	}
 	return out.String()
+}
+
+// tallies is what wc prints about its inputs, of which all is the whole text.
+func tallies(flags string, in []source, all string) string {
+	width := len(strconv.Itoa(len(all)))
+	if in == nil || in[0].name == "" {
+		width = 7
+	}
+	text := ""
+	for _, s := range in {
+		text += tally(flags, s, width)
+	}
+	if len(in) > 1 {
+		text += tally(flags, source{"total", all}, width)
+	}
+	return text
 }
 
 // tally is a line of wc.

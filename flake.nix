@@ -11,7 +11,7 @@
         "aarch64-linux"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0.2.0"; # the release that this code is, or comes after
+      version = "0.3.0"; # the release that this code is, or comes after
     in
     {
       packages = forAllSystems (pkgs: rec {
@@ -28,7 +28,7 @@
               self.packages.${pkgs.stdenv.hostPlatform.system}.contexthole;
         };
 
-      # `nix flake check` builds the package, which runs the Go tests, and tries the service in a VM.
+      # `nix flake check` builds the package and tries the service in VMs. The Go tests run apart from it.
       checks = forAllSystems (pkgs: {
         inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) contexthole;
         vm = import ./nix/vm-test.nix {

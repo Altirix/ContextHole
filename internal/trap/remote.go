@@ -49,7 +49,7 @@ func (s *Server) login(from Event, user, password string) bool {
 
 // typed logs one line that was entered in the shell.
 func (s *Server) typed(from Event, user, line string) {
-	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(line, 2000)})
+	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(strings.ReplaceAll(line, "\n", "; "), 2000)})
 }
 
 // offered logs an SSH key that a client would sign in with. Clients try all they have.
@@ -71,7 +71,7 @@ func (s *Server) answered(proto, ip, text string) {
 	st := s.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	v := st.visitors[st.visitorFor(ip, "", e.T)]
+	v := st.visitors[st.visitorFor(ip, e.T)]
 	if e.Body == "" || v == nil || v.Requests > maxEventsPerVis {
 		return
 	}
@@ -92,7 +92,7 @@ func (s *Server) remote(l net.Listener, handle func(net.Conn, Event)) error {
 			continue
 		}
 		go func() {
-			defer conn.Close()
+			defer shut(conn)
 			defer func() {
 				if e := recover(); e != nil {
 					slog.Error("panic in a shell session", "err", e)
@@ -103,7 +103,7 @@ func (s *Server) remote(l net.Listener, handle func(net.Conn, Event)) error {
 			if !s.limiter.allow(ipKey(ip), time.Now()) {
 				return
 			}
-			end := time.AfterFunc(sessionTime, func() { conn.Close() })
+			end := time.AfterFunc(sessionTime, func() { shut(conn) })
 			defer end.Stop()
 			handle(&idleConn{conn}, Event{IP: ip, Port: portOf(conn.LocalAddr())})
 		}()
@@ -114,12 +114,12 @@ func (s *Server) remote(l net.Listener, handle func(net.Conn, Event)) error {
 type idleConn struct{ net.Conn }
 
 func (c *idleConn) Read(b []byte) (int, error) {
-	c.SetReadDeadline(time.Now().Add(sessionIdle))
+	_ = c.SetReadDeadline(time.Now().Add(sessionIdle))
 	return c.Conn.Read(b)
 }
 
 func (c *idleConn) Write(b []byte) (int, error) {
-	c.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	_ = c.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	return c.Conn.Write(b)
 }
 
@@ -148,23 +148,23 @@ func (s *Server) ServeSSH(l net.Listener) error {
 				return nil, errors.New("wrong password")
 			}}
 		config.AddHostKey(key)
-		late := time.AfterFunc(loginTime, func() { conn.Close() })
+		late := time.AfterFunc(loginTime, func() { shut(conn) })
 		c, channels, requests, err := ssh.NewServerConn(conn, config)
 		if !late.Stop() || err != nil {
 			return
 		}
-		defer c.Close()
+		defer shut(c)
 		go ssh.DiscardRequests(requests)
 		open := make(chan struct{}, 4)
 		for n := range channels {
 			if n.ChannelType() != "session" {
-				n.Reject(ssh.Prohibited, "administratively prohibited")
+				_ = n.Reject(ssh.Prohibited, "administratively prohibited")
 				continue
 			}
 			select {
 			case open <- struct{}{}:
 			default:
-				n.Reject(ssh.ResourceShortage, "too many sessions")
+				_ = n.Reject(ssh.ResourceShortage, "too many sessions")
 				continue
 			}
 			ch, requests, err := n.Accept()
@@ -174,7 +174,7 @@ func (s *Server) ServeSSH(l net.Listener) error {
 			go func() {
 				defer func() {
 					<-open
-					ch.Close()
+					shut(ch)
 					if e := recover(); e != nil {
 						slog.Error("panic in an SSH session", "err", e)
 					}
@@ -191,11 +191,11 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, from E
 		switch r.Type {
 		case "pty-req":
 			pty = true
-			r.Reply(true, nil)
+			_ = r.Reply(true, nil)
 		case "env", "window-change":
-			r.Reply(true, nil)
+			_ = r.Reply(true, nil)
 		case "shell", "exec":
-			r.Reply(true, nil)
+			_ = r.Reply(true, nil)
 			go ssh.DiscardRequests(requests)
 			ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), http.LocalAddrContextKey, local), sessionTime)
 			defer cancel()
@@ -203,24 +203,25 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, from E
 			sh.ctx = ctx
 			if r.Type == "exec" {
 				var cmd struct{ Line string }
-				ssh.Unmarshal(r.Payload, &cmd)
+				_ = ssh.Unmarshal(r.Payload, &cmd) // a broken request is an empty command
 				s.typed(from, user, cmd.Line)
+				var errs strings.Builder
 				if !pty {
-					sh.stderr = ch.Stderr()
+					sh.stderr = io.MultiWriter(&errs, ch.Stderr())
 				}
 				if !s.limiter.allow(ipKey(ip), time.Now()) {
 					time.Sleep(2 * time.Second)
 				}
 				out, _ := sh.run(cmd.Line)
-				s.answered("SSH", ip, out)
-				io.WriteString(ch, out)
+				s.answered("SSH", ip, errs.String()+out)
+				_, _ = io.WriteString(ch, out)
 			} else {
 				s.talk(ch, sh, from, user, pty)
 			}
-			ch.SendRequest("exit-status", false, []byte{0, 0, 0, byte(sh.status)})
+			_, _ = ch.SendRequest("exit-status", false, be32(sh.status&0xff))
 			return
 		default:
-			r.Reply(false, nil)
+			_ = r.Reply(false, nil)
 		}
 	}
 }
@@ -276,54 +277,62 @@ func (s *Server) talk(rw io.ReadWriter, sh *shell, from Event, user string, echo
 // readLine reads one line and, on a terminal, shows it while it is typed.
 func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) {
 	var line []byte
-	print := func(s string) {
-		if echo {
-			io.WriteString(out, s)
+	say := func(s string, when bool) {
+		if when {
+			_, _ = io.WriteString(out, s)
 		}
 	}
 	for {
 		c, err := in.ReadByte()
+		if err == io.EOF && len(line) > 0 {
+			return string(line), nil
+		}
 		if err != nil {
-			if len(line) > 0 && err == io.EOF {
-				return string(line), nil
-			}
 			return "", err
 		}
 		switch {
 		case c == '\r' || c == '\n':
-			if c == '\r' && in.Buffered() > 0 {
-				if next, _ := in.Peek(1); next[0] == '\n' || next[0] == 0 {
-					in.ReadByte()
-				}
+			if c == '\r' {
+				skipFeed(in)
 			}
-			print("\r\n")
+			say("\r\n", echo)
 			return string(line), nil
 		case c == 3: // ^C
-			print("^C\r\n")
+			say("^C\r\n", echo)
 			return "", nil
 		case c == 4 && len(line) == 0: // ^D
 			return "", io.EOF
 		case c == 127 || c == 8:
 			if len(line) > 0 {
 				line = line[:len(line)-1]
-				if show {
-					print("\b \b")
-				}
+				say("\b \b", echo && show)
 			}
-		case c == 27: // an arrow key or similar
-			for in.Buffered() > 0 {
-				if c, _ := in.ReadByte(); c >= 'A' && c <= 'Z' && c != 'O' || c == '~' {
-					break
-				}
-			}
+		case c == 27:
+			skipKey(in)
 		case c >= 32 || c == '\t':
-			if len(line) > maxLine {
-				return "", errors.New("line too long")
+			if len(line) <= maxLine { // the rest is dropped, and the shell says that it is too long
+				line = append(line, c)
 			}
-			line = append(line, c)
-			if show {
-				print(string([]byte{c}))
-			}
+			say(string([]byte{c}), echo && show)
+		}
+	}
+}
+
+// skipFeed drops what some clients send after a carriage return.
+func skipFeed(in *bufio.Reader) {
+	if in.Buffered() == 0 {
+		return
+	}
+	if next, _ := in.Peek(1); next[0] == '\n' || next[0] == 0 {
+		_, _ = in.Discard(1)
+	}
+}
+
+// skipKey drops the rest of an arrow key or similar.
+func skipKey(in *bufio.Reader) {
+	for in.Buffered() > 0 {
+		if c, _ := in.ReadByte(); c >= 'A' && c <= 'Z' && c != 'O' || c == '~' {
+			return
 		}
 	}
 }
@@ -332,18 +341,18 @@ func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) 
 func (s *Server) ServeTelnet(l net.Listener) error {
 	return s.remote(l, func(conn net.Conn, from Event) {
 		from.Method = "TELNET"
-		late := time.AfterFunc(loginTime, func() { conn.Close() })
+		late := time.AfterFunc(loginTime, func() { shut(conn) })
 		defer late.Stop()
-		conn.Write([]byte{255, 251, 1, 255, 251, 3}) // the server echoes, no go-ahead
+		_, _ = conn.Write([]byte{255, 251, 1, 255, 251, 3}) // the server echoes, no go-ahead
 		tel := &telnetConn{Conn: conn}
 		in := bufio.NewReader(tel)
 		for range 3 {
-			io.WriteString(conn, "web-01 login: ")
+			_, _ = io.WriteString(conn, "web-01 login: ")
 			user, err := readLine(in, conn, true, true)
 			if err != nil {
 				return
 			}
-			io.WriteString(conn, "Password: ")
+			_, _ = io.WriteString(conn, "Password: ")
 			password, err := readLine(in, conn, true, false)
 			if err != nil {
 				return
@@ -363,7 +372,7 @@ func (s *Server) ServeTelnet(l net.Listener) error {
 				return
 			}
 			time.Sleep(time.Second)
-			io.WriteString(conn, "\r\nLogin incorrect\r\n")
+			_, _ = io.WriteString(conn, "\r\nLogin incorrect\r\n")
 		}
 	})
 }
@@ -417,7 +426,7 @@ func (c *telnetConn) Read(b []byte) (int, error) {
 // hostKey makes the SSH host key once and keeps it.
 func hostKey(dir string) (ssh.Signer, error) {
 	file := filepath.Join(dir, "ssh-host-key")
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(filepath.Clean(file))
 	if errors.Is(err, fs.ErrNotExist) {
 		_, key, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {

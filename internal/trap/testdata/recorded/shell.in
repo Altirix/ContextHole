@@ -1,0 +1,73 @@
+ls -la; cat /etc/passwd | grep root && echo $HOME
+# only a remark
+echo a # remark\necho b
+echo 'a"b' 2>&1 >> /tmp/f; cat /tmp/f; sh /tmp/f
+echo "a\xx \x$HOME $HOME 'q'" '$HOME \xx'
+echo a\x b \x$HOME \x\n c
+echo 'open
+echo "open
+echo a&>/tmp/both; cat /tmp/both; ls /nope &>/tmp/both; cat /tmp/both
+ls /nope 2>/tmp/e; cat /tmp/e; ls /nope 2>>/tmp/e; wc -l /tmp/e
+ls /nope 2>&1 | wc -l; ls /nope 2>&1 >/dev/null | wc -c
+ls /nope >/tmp/o 2>&1; cat /tmp/o
+echo x >&2; echo x >&1; ls /nope 2>&2
+ssh:echo x >&2; ls /nope; echo out
+ssh:ls /nope 2>&1; echo y 1>/tmp/one; cat /tmp/one; cat /tmp/none
+ssh:cat < /nope; cat < /etc/hostname; echo lost > /nope/x
+cat <<< hello; cat <<<hello <<< again; cat << EOF
+false && echo no || echo yes; true || echo no && echo both; false; echo $?; ls /nope; echo $? $$ $USER $PWD ${USER} $SHELL
+echo a;;echo b;| cat;&& ls
+echo a & echo b
+echo a\tb\r\necho c
+>/tmp/empty; ls -l /tmp
+2>
+| | &&
+ls \x
+A=b C=d; A=b whoami
+exit
+logout; echo not here
+sudo -l; sudo id; sudo -u root /bin/sh; sudo escrow list | head -3; sudo
+env; env A=b whoami; printenv; env -i id
+nohup whoami; time id; exec id; command -v curl; command -V nothing; busybox whoami; command
+sh -c "sh -c 'sh -c \x"sh -c id\x"'"; bash -xc 'echo $?; false'; echo $?
+sh /opt/app/bin/backup.sh; sh /nope; bash; echo id | sh; sh -c 'sh /nope 2>&1' >&2
+sudo sudo sudo sudo sudo sudo sudo id
+escrow; escrow list | wc -l; escrow show nothing; escrow show db-primary | head -2; escrow handbook | wc -l; escrow list more
+pwd; cd /opt/app; pwd; ls; cd; pwd; cd /nope a; cd ..; pwd; cd ~/.ssh; pwd; cd -
+ls /; ls -a; ll /opt/app /etc/hosts; ls /nope /tmp; ls -d; dir /usr/local/bin; ls -l /opt/app/bin
+cat; cat /etc/hosts /nope /etc /etc/shadow -; echo in | cat - /etc/hostname; less /etc/hostname; more; strings /etc/hostname; xxd /etc/hostname
+head -n 2 /etc/passwd; head -2 /etc/passwd; head -n2 /etc/passwd; tail -n 1 /etc/passwd /etc/hosts; tail -1 /etc/passwd; head -c 3 /etc/hosts; head /nope; tail -n 0 /etc/hosts; head -n x /etc/hosts
+grep; grep root /etc/passwd; grep -n o /etc/passwd /etc/hosts; grep -c o /etc/passwd /etc/hosts; grep -l root /etc/passwd /etc/hosts; grep -q root /etc/passwd; echo $?; grep -q nobody /etc/passwd; echo $?
+grep -v root /etc/passwd; grep -i ROOT /etc/passwd; grep -w app -r /opt; grep -rh password /opt /home; grep -r escrow; grep -e root /etc/passwd; grep -E 'root|deploy' /etc/passwd; egrep 'a(b|p)+' /opt/app/.env; grep 'root\x|deploy' /etc/passwd
+grep -F '.' /etc/hosts; grep '[' /etc/hosts; grep -E '(.?){900}' /etc/hosts; grep '\x.' /etc/hosts; grep root /nope /etc/passwd; grep -rn DB_ /opt/app; grep -o x; grep 'a+b' <<< 'a+b'
+sort /etc/passwd; sort -r /etc/passwd; echo '10\n9\n9\nx\n2' | sort -n; echo '10\n9\n9\nx\n2' | sort -rnu; echo 'a\na\nb\na' | uniq; echo 'a\na\nb\na' | uniq -c; printf 'b\na' | sort; printf '' | sort; sort -u /etc/passwd /etc/passwd
+wc /etc/passwd; wc -l /etc/passwd /etc/hosts; wc -c < /etc/hosts; echo a b | wc; echo a b | wc -w; wc /nope; wc -lw /etc/hosts
+base64 /etc/hosts; base64 /etc/hosts | base64 -d; echo '!!' | base64 -d; echo aGk= | base64 --decode; echo hi | base64
+tee /tmp/a /tmp/b <<< both; cat /tmp/a /tmp/b; echo c | tee -a /tmp/a; cat /tmp/a; echo x | tee /nope/y; echo x | tee /etc/passwd
+awk -F: '{print $1,$NF}' /etc/passwd; awk -F : '/root|deploy/ {print $1}' /etc/passwd; awk '{print}' /etc/hostname; awk '{ print $0 , $9 }' /etc/hosts; awk; awk 'BEGIN{x}' /etc/hosts; awk '{print $2}' /nope; echo 'a b  c' | awk '{print $3 $1}'; echo | awk '{print $NF}'
+cut -d: -f1,3-4 /etc/passwd; cut -d : -f 6- /etc/passwd; cut -f1 /etc/hosts; cut -d: /etc/passwd; cut -d: -f0 /etc/passwd; cut -d: -f-2 /etc/passwd; cut -d: -fx /etc/passwd; printf 'a\tb\tc\n' | cut -f2,3
+sed -n 1,3p /etc/passwd; sed -n 2p /etc/passwd; sed s/a/b/ /etc/hostname; sed; sed -n '3,p' /etc/passwd; sed -n xp /etc/hosts; sed 2p /etc/hosts
+tr a-z A-Z < /etc/hosts; echo hello | tr -d l; echo hello | tr l; tr; echo hello | tr lo x; echo hello | tr '[:lower:]' '[:upper:]'; echo aab | tr aa xy; echo abc | tr abc ''; echo a-b | tr - _; echo a1 | tr -d '[:digit:]'
+curl; curl -s; curl -sS http://nowhere.example/; curl http://nowhere.example/x; curl -s http://nowhere.example/; curl http://10.0.0.1:81/; curl http://10.0.0.1/; wget; wget http://nowhere.example/; curl 'http://%zz/'; curl http://
+curl -s http://escrow.internal/robots.txt; curl -I http://escrow.internal/robots.txt; curl -X FOO http://escrow.internal/; curl -s -X OPTIONS http://escrow.internal/robots.txt | wc -l; curl -so /tmp/r http://escrow.internal/robots.txt; wc -l /tmp/r; curl -o /nope/r http://escrow.internal/robots.txt
+wget -qO- http://escrow.internal/robots.txt | head -2; wget -O /tmp/w escrow.internal/robots.txt; ls /tmp; wget http://escrow.internal/robots.txt | head -1; curl -O http://escrow.internal/robots.txt | head -1
+curl -s -d a=b http://escrow.internal/recovery/claims/x; curl -s --data @/etc/hostname http://escrow.internal/recovery/claims/x; curl --json '{}' escrow.internal/recovery/claims/x; curl -XPUT -d x escrow.internal/nope; curl -s -u a:b -H 'Authorization: Bearer x' -H 'A: b' -A me --max-time 3 http://escrow.internal/nope; curl http://u:p@escrow.internal/nope; curl -X
+find; find /opt; find / -name '*.sh'; find /nope; find /opt -name [; find / -perm -4000; find /opt -perm -4000; find / -perm; find /etc -iname hosts -type f; find -name notes.txt; find /tmp -name zzz
+echo; echo -n x; echo -e 'a\xtb\xn'; echo -ne 'a\xn'; echo -E 'a\xtb'; echo -x y; printf; printf '%s-%d-%b%%%x\xn' a 2 c d e; printf '%s\xn' a b c; printf 'plain'; printf '%'; printf '%d'
+whoami; id; groups; hostname; uname; uname -a; uname -m; uname -r; uname -s; nproc; date; uptime; w; who; last; ps aux; top; ip a; ifconfig; ss -tlnp; netstat; df -h; free -m; history
+systemd-detect-virt; systemd-detect-virt -c; lscpu; dmidecode; dmidecode -s system-product-name; dmesg; dmesg | head -3
+which; which escrow; which curl nothing; type ls; which dmidecode; which nothing
+touch /tmp/new /etc/new /tmp /etc/hosts; mkdir /tmp/d /nope /etc/d; ls /tmp; touch /tmp/d/x; ls /tmp/d; mkdir /tmp/d
+rm /tmp/new; rm /tmp/new; rm -f /tmp/new; rm /tmp/d; rm -r /tmp/d; rm -rf /; rm /etc/hosts; rm -rf /opt/app; ls /opt/app; ls /tmp
+chmod +x /tmp/x; export A=b; set; true; :; clear; sleep 100; kill 1; crontab -l; source x; . x; ulimit -a
+ssh root@db-primary uptime; ssh; telnet h 23; nc 10.0.0.1 80; ping a; scp x u@h; psql -h db; mysql
+docker ps; kubectl get pods; apt install x; apt-get; dpkg -l; su; passwd; useradd x; systemctl status; service x; for i in 1; while x; if x; function x; { x; ( x
+/usr/local/bin/escrow list | wc -l; /etc/hosts; /nope; ./x; nothing here; echo $?; /opt/app/bin/backup.sh; cat /etc/hosts > /tmp/s.sh; /tmp/s.sh
+echo '#!/bin/sh\necho in script\nwhoami' > /tmp/s.sh; /tmp/s.sh; cd /tmp; ./s.sh; echo 'curl -s x' > c; ./c; echo $?
+reset
+cat ~/.bash_history ~/notes.txt; cat ~; cat ~x; cat /proc/version /proc/cpuinfo /proc/meminfo; cat /sys/class/dmi/id/sys_vendor
+rm -rf /tmp; ls /tmp; rm -rf ~; ls -a ~; pwd; cat ~/notes.txt
+echo a && (echo b); echo a|cat|cat|wc -c; echo a>/tmp/q;cat</tmp/q
+echo "a'b"'c"d'e\x"f; echo ""; echo '' x; "whoami"; w'ho'ami; echo a""b
+echo x > ; echo y 2> ; cat <
+echo 1>/tmp/n; cat /tmp/n; echo 2 >/tmp/n; cat /tmp/n; echo a2>/tmp/n; cat /tmp/n; echo 12>/tmp/n; cat /tmp/n; echo 2>&1; echo 1>&2; echo x2>&1

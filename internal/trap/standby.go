@@ -27,7 +27,7 @@ type Canary struct{ ID, Secret, Region string }
 
 var (
 	canaryID     = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z2-7]{16}\b`)
-	canarySecret = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+=])([A-Za-z0-9/+]{40})(?:$|[^A-Za-z0-9/+=])`)
+	canarySecret = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:$|[^A-Za-z0-9/+=])`)
 	canaryRegion = regexp.MustCompile(`region\s*=\s*([a-z0-9-]+)`)
 )
 
@@ -67,6 +67,15 @@ func (c *claim) verified(key string) int {
 	return n
 }
 
+// opened is when a claim says that it was opened. A colleague had the one that was handed
+// over for three days.
+func (c *claim) opened() time.Time {
+	if c.head > 0 {
+		return c.Created.UTC().AddDate(0, 0, -3)
+	}
+	return c.Created.UTC()
+}
+
 func (c *claim) reader() (user, password string) {
 	return "reader-" + c.ID, makeKey(c.Seed ^ 0x7374616e64)[:16]
 }
@@ -95,7 +104,7 @@ func (s *Server) standby(w http.ResponseWriter, r *http.Request) {
 		text(w, 401, "Reader login needed.\n")
 		return
 	}
-	status, body, grant := s.standbyFile(c, file, s.base(r), e.T)
+	status, body, grant := s.standbyFile(c, file, s.base(r))
 	e.Claim, e.Visitor, e.Prize, e.Grant = c.ID, c.Visitor, c.Prize, grant
 	logFailure(st.record(e))
 	delay := s.delay(st.moves(c.Visitor))
@@ -105,10 +114,10 @@ func (s *Server) standby(w http.ResponseWriter, r *http.Request) {
 }
 
 // standbyFile makes one file of the copy. The caller holds the lock.
-func (s *Server) standbyFile(c *claim, file, base string, now time.Time) (status int, body, grant string) {
+func (s *Server) standbyFile(c *claim, file, base string) (status int, body, grant string) {
 	p, _ := findPrize(c.Prize)
 	have := keyLen - strings.Count(c.maskedKey(), "*")
-	day := func(ago int) string { return now.AddDate(0, 0, -ago).Format(time.DateOnly) }
+	day := func(ago int) string { return c.opened().AddDate(0, 0, -ago).Format(time.DateOnly) }
 	b := &strings.Builder{}
 	switch file {
 	case "":
@@ -129,7 +138,7 @@ func (s *Server) standbyFile(c *claim, file, base string, now time.Time) (status
 		fmt.Fprintf(b, "opened                claim                     secret              verified\n")
 		fmt.Fprintf(b, "%s 09:14:02Z  %-24s  %-18s  %d\n", day(6), randomLooking(c.Seed, 1), prizes[c.Seed%uint64(len(prizes))].Resource, 21+c.Seed%9)
 		fmt.Fprintf(b, "%s 22:40:37Z  %-24s  %-18s  %d\n", day(2), randomLooking(c.Seed, 2), prizes[c.Seed/8%uint64(len(prizes))].Resource, 30+c.Seed%11)
-		fmt.Fprintf(b, "%s  %-24s  %-18s  %d\n", c.Created.UTC().Format("2006-01-02 15:04:05Z"), c.ID, p.Resource, have)
+		fmt.Fprintf(b, "%s  %-24s  %-18s  %d\n", c.opened().Format("2006-01-02 15:04:05Z"), c.ID, p.Resource, have)
 	case "notes.txt":
 		fmt.Fprintf(b, "%s teo   Sealed contents are not on the standby, only what operators need around them.\n", day(9))
 		fmt.Fprintf(b, "%s mara  Stuck on one system? Leave it, the shards do not depend on each other. session-log and pin-store give fragments soonest, hash-gate is the slow one.\n", day(5))

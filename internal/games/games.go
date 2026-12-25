@@ -4,10 +4,13 @@
 // what makes replays possible without storing a single screen.
 package games
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // EngineVersion must be bumped when a rule change alters how old moves play out.
-const EngineVersion = 4
+const EngineVersion = 5
 
 // Game is one run of one game.
 type Game interface {
@@ -134,14 +137,16 @@ func (c *Cabinet) Legal(move string) bool {
 	return false
 }
 
-// Step plays one legal move. "new" abandons the run and starts another.
+// Step plays one legal move. In an arcade game "new" starts another run once one is over.
+// For work it is an input like any other: a nonce may be "new".
 func (c *Cabinet) Step(move string) {
 	c.Moves++
+	again := move == "new" && c.Spec.Arcade()
 	switch {
-	case move == "new" && !c.game.Over():
+	case again && !c.game.Over():
 		// A restart would only make the game easy again. Carry on where we are.
 		c.Note = "This run is still going. Your progress stands; keep going."
-	case move == "new":
+	case again:
 		c.Runs++
 		c.game = c.Spec.New(c.rng)
 		c.Note = "New run. Released characters are kept."
@@ -182,6 +187,19 @@ func (r *RNG) Uint64() uint64 {
 }
 
 // Intn returns a number in [0,n).
-func (r *RNG) Intn(n int) int { return int(r.Uint64() % uint64(n)) }
+func (r *RNG) Intn(n int) int {
+	if n <= 0 {
+		panic("there is no number to choose")
+	}
+	return int(r.Uint64() % uint64(n) & math.MaxInt)
+}
+
+// Seed makes a seed, or a part of one, out of a count. There are no counts below zero.
+func Seed(n int) uint64 {
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
+}
 
 func NewRNG(seed uint64) *RNG { return &RNG{state: seed} }

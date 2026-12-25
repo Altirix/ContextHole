@@ -33,16 +33,15 @@ outbound() { # name, what the dashboard may do on 443
   done
 }
 address() { docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q "$1")"; }
-cleanup() {
-  docker compose down -v >/dev/null 2>&1 || true
-  sh docker-firewall.sh remove >/dev/null 2>&1 || true
-  kill "$listener" 2>/dev/null || true
-}
 
 host=$(hostname -I | cut -d' ' -f1)
 python3 -m http.server 18999 --bind 0.0.0.0 --directory docs >/dev/null 2>&1 &
 listener=$!
-trap cleanup EXIT
+trap '
+  docker compose down -v >/dev/null 2>&1 || true
+  sh docker-firewall.sh remove >/dev/null 2>&1 || true
+  kill "$listener" 2>/dev/null || true
+' EXIT
 docker pull -q busybox >/dev/null
 
 # An ordinary container must get through, or "blocked" below would mean nothing.

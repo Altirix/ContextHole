@@ -6,11 +6,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Altirix/ContextHole/internal/games"
 )
 
-const testCanary = "[default]\naws_access_key_id = AKIAABCDEFGHIJKLMNOP\naws_secret_access_key = abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12\noutput = json\nregion = us-west-2\n"
+const testCanary = "[default]\naws_access_key_id = AKIA" + "ABCDEFGHIJKLMNOP\naws_secret_access_key = abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12\noutput = json\nregion = us-west-2\n"
 
 func (r *rig) read(path, user, password string) (int, string) {
 	req := httptest.NewRequest("GET", path, nil)
@@ -133,7 +134,7 @@ func TestDoubtIsAnsweredWithProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if a := st.claims[id]; !reflect.DeepEqual(a.bonus, c.bonus) || a.maskedKey() != c.maskedKey() {
 		t.Error("the key differs after a restart")
 	}
@@ -177,10 +178,24 @@ func TestParseCanary(t *testing.T) {
 	if c, err := ParseCanary("AKIAABCDEFGHIJKLMNOP:abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12"); err != nil || c.Region != "us-east-2" {
 		t.Fatalf("%v %v", c, err)
 	}
+	if c, err := ParseCanary(strings.ReplaceAll(testCanary, " ", "")); err != nil || c.Secret != "abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12" {
+		t.Fatalf("without spaces: %v %v", c, err)
+	}
 	if c, err := ParseCanary(" \n"); c != nil || err != nil {
 		t.Fatalf("%v %v", c, err)
 	}
 	if _, err := ParseCanary("AKIAABCDEFGHIJKLMNOP"); err == nil {
 		t.Fatal("half a key was accepted")
+	}
+}
+
+func TestHandedOverClaimHasOneDate(t *testing.T) {
+	r := newRig(t, 1<<24)
+	row := (&database{srv: r.srv, ip: "192.0.2.1", now: time.Now().UTC()}).handover()[0]
+	_, log, _ := r.srv.standbyFile(r.store.claims[row[0]], "claims.log", "")
+	for l := range strings.Lines(log) {
+		if strings.Contains(l, row[0]) && !strings.HasPrefix(l, row[3]) {
+			t.Errorf("the database says claim %s was opened on %s, the standby says %s", row[0], row[3], l)
+		}
 	}
 }

@@ -33,7 +33,7 @@ func isGuess(s string) bool {
 func (c *cracker) rekey() {
 	b := make([]byte, min(crackDigits, 4+c.opened/2))
 	for i := range b {
-		b[i] = byte('0' + c.rng.Intn(10))
+		b[i] = "0123456789"[c.rng.Intn(10)]
 	}
 	c.code, c.log = string(b), nil
 }

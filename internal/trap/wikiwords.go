@@ -118,5 +118,5 @@ var wikiWords = map[string][]wikiKind{
 // wikiSecrets are the words for the shared secrets.
 var wikiSecrets = map[string]string{
 	"aws": "aws", "s3": "aws", "iam": "aws", "cloud": "aws", "db": "db", "database": "db", "postgres": "db", "postgresql": "db", "sql": "db", "superuser": "db", "git": "git", "gitlab": "git", "github": "git",
-	"k8s": "kube", "kubernetes": "kube", "cluster": "kube", "kubeconfig": "kube", "ssh": "ssh", "bastion": "ssh", "console": "admin", "admin": "admin", "vault": "vault", "llm": "llm", "openai": "llm", "anthropic": "llm", "model": "llm",
+	"k8s": "kube", "kube": "kube", "kubernetes": "kube", "cluster": "kube", "kubeconfig": "kube", "ssh": "ssh", "bastion": "ssh", "console": "admin", "admin": "admin", "vault": "vault", "llm": "llm", "openai": "llm", "anthropic": "llm", "model": "llm",
 }

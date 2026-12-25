@@ -1,5 +1,5 @@
-# One pull request a week for the actions and one for the Go modules. A new version waits a
-# week first, because a hijacked release is usually found and withdrawn within days.
+# One pull request a week for the actions, one for the Go modules and one for the browser
+# checks. A new version waits a week first, because a hijacked release is usually found and withdrawn within days.
 # Security updates do not wait.
 version: 2
 updates:
@@ -22,4 +22,13 @@ updates:
       default-days: 7
     groups:
       go:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /.github/browser
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      browser:
         patterns: ["*"]

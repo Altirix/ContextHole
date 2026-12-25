@@ -21,7 +21,7 @@ func good(c *Cabinet, step int) string {
 			return "cat " + g.clue
 		}
 		var host, pass string
-		if fmt.Sscanf(g.open, "login for %s is %s", &host, &pass); host == "" {
+		if _, err := fmt.Sscanf(g.open, "login for %s is %s", &host, &pass); err != nil {
 			return "ls"
 		}
 		return "ssh " + host + " " + pass
@@ -75,6 +75,29 @@ func good(c *Cabinet, step int) string {
 	return ""
 }
 
+// playedThrough is a hash of all screens of a long game.
+func playedThrough(spec Spec, seed uint64) string {
+	c, r, h := NewCabinet(spec, seed), NewRNG(seed+1), fnv.New64a()
+	for step := range 2500 {
+		m := ""
+		if r.Intn(100) < 88 { // the rest are mistakes
+			m = good(c, step)
+		}
+		if m == "" {
+			m = spec.RandomMove(r)
+		}
+		if c.Over() && step%2 == 0 || step%500 == 7 {
+			m = "new"
+		}
+		if !c.Legal(m) {
+			continue
+		}
+		c.Step(m)
+		_, _ = fmt.Fprintln(h, m, c.Note, c.Status(), c.Best(), c.Solved(), c.Runs, c.Over(), strings.Join(c.Frame(), "\n"))
+	}
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
 // Replays play old moves again, so the same moves must always give the same
 // screens. A change of the rules is fine, but it needs a new EngineVersion, or the
 // dashboard would show something that the agent never saw without saying so.
@@ -88,33 +111,15 @@ func TestChangedRulesNeedANewVersion(t *testing.T) {
 	now := recording{EngineVersion, map[string][]string{}}
 	for _, spec := range Specs {
 		for seed := range uint64(6) {
-			c, r, h := NewCabinet(spec, seed), NewRNG(seed+1), fnv.New64a()
-			for step := range 2500 {
-				m := ""
-				if r.Intn(100) < 88 { // the rest are mistakes
-					m = good(c, step)
-				}
-				if m == "" {
-					m = spec.RandomMove(r)
-				}
-				if c.Over() && step%2 == 0 || step%500 == 7 {
-					m = "new"
-				}
-				if !c.Legal(m) {
-					continue
-				}
-				c.Step(m)
-				fmt.Fprintln(h, m, c.Note, c.Status(), c.Best(), c.Solved(), c.Runs, c.Over(), strings.Join(c.Frame(), "\n"))
-			}
-			now.Games[spec.Name] = append(now.Games[spec.Name], fmt.Sprintf("%016x", h.Sum64()))
+			now.Games[spec.Name] = append(now.Games[spec.Name], playedThrough(spec, seed))
 		}
 	}
 	if *update {
 		b, _ := json.MarshalIndent(now, "", "  ")
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
+		if err := os.MkdirAll("testdata", 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(file, append(b, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(file, append(b, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return

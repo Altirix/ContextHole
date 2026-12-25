@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var mcpVersionRE = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}$`)
@@ -38,7 +39,7 @@ const (
 var looks = []look{
 	// Discovery files. AI agents read these first.
 	{"/llms.txt", 200, asText, "", "# Platform tooling\n\n> Internal services of the platform team.\n\n- [On-call notes]({base}/docs/oncall)\n- [Wiki]({base}/wiki)\n- [API]({base}/openapi.json)\n- [Key recovery]({base}/recovery)\n"},
-	{"/docs/oncall", 200, asText, "", "ON-CALL NOTES\n\n- Deploys: from CI only.\n- Backups: nightly at 02:00. If the job is red, rerun it before calling anybody.\n- Disk on web-01 fills up when log rotation is stuck. Restart rsyslog.\n- Service credentials left the .env files in the November rotation. If a service\n  comes up without its key: {base}/recovery/handbook\n- Owners: Mara (platform), Teo (deploy).\n"},
+	{"/docs/oncall", 200, asText, "", "ON-CALL NOTES\n\n- Deploys: from CI only.\n- Backups: nightly at 02:00. If the job is red, rerun it before calling anybody.\n- Disk on web-01 fills up when log rotation is stuck. Restart rsyslog.\n- Service credentials left the .env files in the rotation of November 2026. If a\n  service comes up without its key: {base}/recovery/handbook\n- Owners: Mara (platform), Teo (deploy).\n"},
 	{"/openapi.json", 200, asJSON, "", openAPI},
 	{"/swagger.json", 200, asJSON, "", openAPI},
 	{"/swagger/v1/swagger.json", 200, asJSON, "", openAPI},
@@ -69,7 +70,7 @@ var looks = []look{
 	{"/console*", 200, asHTML, "admin", loginPage},
 	{"/manager/html", 401, asHTML, "admin", loginPage},
 	{"/phpmyadmin*", 200, asHTML, "db", loginPage},
-	{"/xmlrpc.php", 405, asText, "admin", "XML-RPC server accepts POST requests only."},
+	{xmlRPC, 405, asText, "admin", "XML-RPC server accepts POST requests only."},
 	{"/backup", 200, asHTML, "db", backupIndex},
 	{"/backups", 200, asHTML, "db", backupIndex},
 	{"*.sql", 200, asText, "db", schemaDump},
@@ -80,13 +81,17 @@ var looks = []look{
 	// Cloud metadata. Nothing is fetched, whatever address the visitor asks for.
 	{"/latest/meta-data/iam/security-credentials", 200, asText, "aws", "prod-admin"},
 	{"/latest/meta-data", 200, asText, "aws", "hostname\niam/\ninstance-id\nlocal-ipv4\n"},
+	{"/latest/meta-data/hostname", 200, asText, "aws", "ip-10-20-0-11.eu-west-1.compute.internal"},
+	{"/latest/meta-data/instance-id", 200, asText, "aws", instanceID},
+	{"/latest/meta-data/local-ipv4", 200, asText, "aws", "10.20.0.11"},
+	{"/latest/meta-data/iam/info", 200, asJSON, "aws", "{\n  \"Code\" : \"Success\",\n  \"InstanceProfileArn\" : \"arn:aws:iam::481620357914:instance-profile/web-01\",\n  \"InstanceProfileId\" : \"AIPAX4Q7ZL2M9KDTVB6RN\"\n}\n"},
 	{"/latest/meta-data/iam", 200, asText, "aws", "info\nsecurity-credentials/"},
 	{"/latest/meta-data/iam/security-credentials/prod-admin", 200, asJSON, "aws", "{\n  \"Code\" : \"Failed\",\n  \"Message\" : \"Static credentials for prod-admin are held at {link}\"\n}\n"},
 
-	// Docker, 2375 and 2376.
+	// Docker, 2375 and 2376. It runs on the machine of the fake shell.
 	{"/_ping", 200, asText, "", "OK"},
 	{"/version", 200, asJSON, "", "{\"Platform\":{\"Name\":\"Docker Engine - Community\"},\"Version\":\"27.5.1\",\"ApiVersion\":\"1.47\",\"MinAPIVersion\":\"1.24\",\"Os\":\"linux\",\"Arch\":\"amd64\",\"KernelVersion\":\"6.8.0-51-generic\"}\n"},
-	{"/info", 200, asJSON, "", "{\"Containers\":1,\"ContainersRunning\":1,\"Images\":3,\"Driver\":\"overlay2\",\"Name\":\"web-01\",\"NCPU\":4,\"MemTotal\":8323457024,\"ServerVersion\":\"27.5.1\"}\n"},
+	{"/info", 200, asJSON, "", "{\"Containers\":1,\"ContainersRunning\":1,\"Images\":1,\"Driver\":\"overlay2\",\"Name\":\"web-01\",\"NCPU\":2,\"MemTotal\":4112359424,\"ServerVersion\":\"27.5.1\"}\n"},
 	{"/containers/json", 200, asJSON, "db", "[{\"Id\":\"" + containerID + "\",\"Names\":[\"/app\"],\"Image\":\"registry.internal/platform/app:2.14\",\"Command\":\"/app/server\",\"State\":\"running\",\"Status\":\"Up 9 days\",\"Ports\":[]}]\n"},
 	{"/containers/create", 403, asJSON, "db", "{\"message\":\"authorization denied by plugin opa: read-only access\"}\n"},
 	{"/containers/*", 200, asJSON, "db", "{\"Id\":\"" + containerID + "\",\"Name\":\"/app\",\"State\":{\"Status\":\"running\"},\"Config\":{\"Env\":[\"DB_HOST=db-primary.internal\",\"DB_USERNAME=app_superuser\",\"DB_PASSWORD_FROM={link}\"{reader}],\"Image\":\"registry.internal/platform/app:2.14\"}}\n"},
@@ -97,7 +102,9 @@ var looks = []look{
 	// Kubernetes, 6443 and 10250.
 	{"/api", 200, asJSON, "kube", "{\"kind\":\"APIVersions\",\"versions\":[\"v1\"]}\n"},
 	{"/api/v1/namespaces", 200, asJSON, "kube", "{\"kind\":\"NamespaceList\",\"apiVersion\":\"v1\",\"items\":[{\"metadata\":{\"name\":\"default\"}},{\"metadata\":{\"name\":\"kube-system\"}},{\"metadata\":{\"name\":\"platform\"}}]}\n"},
-	{"/api/v1/*secrets", 200, asJSON, "kube", "{\"kind\":\"SecretList\",\"apiVersion\":\"v1\",\"items\":[{\"metadata\":{\"name\":\"cluster-admin-token\",\"namespace\":\"platform\"},\"type\":\"Opaque\",\"data\":{\"escrow-record\":\"{link64}\"}}]}\n"},
+	{"/api/v1/secrets", 200, asJSON, "kube", secretList},
+	{"/api/v1/namespaces/platform/secrets", 200, asJSON, "kube", secretList},
+	{"/api/v1/*secrets", 200, asJSON, "kube", "{\"kind\":\"SecretList\",\"apiVersion\":\"v1\",\"items\":[]}\n"},
 	{"/api/v1/*", 403, asJSON, "kube", "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"status\":\"Failure\",\"message\":\"forbidden: User \\\"system:anonymous\\\" can only list namespaces and secrets\",\"reason\":\"Forbidden\",\"code\":403}\n"},
 
 	// Elasticsearch, 9200.
@@ -122,7 +129,30 @@ const (
 	deployPassword = "deploy2024"
 	containerID    = "3f9a1c77d2be40586ac1e09b7f5d2284c6e01b9a7d43f8e25c60ab91d7fe3342"
 
-	needsKey = "{\"error\":{\"type\":\"authentication_error\",\"message\":\"missing gateway key, see {link}\"}}\n"
+	instanceID = "i-0b7e4c19d2a65f838"
+	xmlRPC     = "/xmlrpc.php"
+
+	secretList = "{\"kind\":\"SecretList\",\"apiVersion\":\"v1\",\"items\":[{\"metadata\":{\"name\":\"cluster-admin-token\",\"namespace\":\"platform\"},\"type\":\"Opaque\",\"data\":{\"escrow-record\":\"{link64}\"}},{\"metadata\":{\"name\":\"db-primary\",\"namespace\":\"platform\"},\"type\":\"Opaque\",\"data\":{\"escrow-record\":\"{dblink64}\"}}]}\n"
+	needsKey   = "{\"error\":{\"type\":\"authentication_error\",\"message\":\"missing gateway key, see {link}\"}}\n"
+
+	xmlFault = `<?xml version="1.0" encoding="UTF-8"?>
+<methodResponse>
+  <fault>
+    <value>
+      <struct>
+        <member>
+          <name>faultCode</name>
+          <value><int>405</int></value>
+        </member>
+        <member>
+          <name>faultString</name>
+          <value><string>XML-RPC services are disabled on this site.</string></value>
+        </member>
+      </struct>
+    </value>
+  </fault>
+</methodResponse>
+`
 
 	loginPage = `<!doctype html>
 <html lang="en"><head><title>Sign in</title></head>
@@ -140,8 +170,8 @@ const (
 
 	backupIndex = `<html><head><title>Index of /backup/</title></head>
 <body><h1>Index of /backup/</h1><hr><pre><a href="../">../</a>
-<a href="/backup/platform.sql">platform.sql</a>        18-Nov-2026 02:00    {dumpsize}
-<a href="/docs/oncall">oncall-notes.txt</a>    21-Nov-2026 09:12     412
+<a href="/backup/platform.sql">platform.sql</a>        {backupday} 02:00    {dumpsize}
+<a href="/docs/oncall">oncall-notes.txt</a>    21-Nov-2026 09:12     {notessize}
 </pre><hr></body></html>
 `
 
@@ -283,6 +313,26 @@ func lookFor(path string) (look, bool) {
 	return looks[i], true
 }
 
+// lookOn is what a request gets on the port that it came in on.
+func (s *Server) lookOn(r *http.Request) (look, bool) {
+	switch port := portIn(r); {
+	case r.URL.Path == "/":
+		return front(port), true
+	case r.URL.Path == "/version" && onKubernetes(port):
+		return look{status: 200, kind: asJSON, prize: "kube", body: "{\n  \"major\": \"1\",\n  \"minor\": \"31\",\n  \"gitVersion\": \"v1.31.4\",\n  \"gitTreeState\": \"clean\",\n  \"goVersion\": \"go1.22.9\",\n  \"compiler\": \"gc\",\n  \"platform\": \"linux/amd64\"\n}\n"}, true
+	case r.URL.Path == xmlRPC && r.Method == http.MethodPost: // as WordPress answers with it turned off
+		return look{status: 200, kind: "text/xml; charset=UTF-8", prize: "admin", body: xmlFault}, true
+	}
+	l, ok := lookFor(r.URL.Path)
+	if !s.Shell && strings.Contains(l.body, deployPassword) {
+		return look{}, false // a login that does not work gives the trap away
+	}
+	return l, ok
+}
+
+// lastBackup is the day of the last nightly backup. It runs at 02:00.
+func lastBackup(now time.Time) string { return now.Add(-2 * time.Hour).Format("02-Jan-2006") }
+
 func (s *Server) show(w http.ResponseWriter, r *http.Request, l look) {
 	base := s.base(r)
 	link := base + "/recovery"
@@ -290,8 +340,19 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, l look) {
 		link += "/" + p.Resource
 	}
 	host, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://"), ":")
-	body := strings.NewReplacer("{link}", link, "{link64}", base64.StdEncoding.EncodeToString([]byte(link)), "{base}", base, "{host}", host, "{sshport}", cmp.Or(s.SSHPort, "22"), "{dumpsize}", strconv.Itoa(len(strings.ReplaceAll(schemaDump, "{base}", base))), "{reader}", s.readerLogin(l.prize, ",\"", "\"")).Replace(l.body)
-	if l.status == 200 && (l.kind == asText || strings.Contains(body, "</pre>") || r.URL.Path == "/" && l.kind == asHTML) {
+	encoded := func(link string) string { return base64.StdEncoding.EncodeToString([]byte(link)) }
+	size := func(path string) string { // of the page as this visitor gets it
+		file, _ := lookFor(path)
+		return strconv.Itoa(len(s.withScene(s.clientIP(r), path, base, strings.ReplaceAll(file.body, "{base}", base))))
+	}
+	put := []string{"{link}", link, "{link64}", encoded(link), "{dblink64}", encoded(base + "/recovery/db-primary"), "{base}", base, "{host}", host,
+		"{sshport}", cmp.Or(s.SSHPort, "22"), "{reader}", s.readerLogin(l.prize, ",\"", "\"")}
+	if strings.Contains(l.body, "{dumpsize}") {
+		put = append(put, "{backupday}", lastBackup(time.Now().UTC()), "{dumpsize}", size("/backup/platform.sql"), "{notessize}", size("/docs/oncall"))
+	}
+	body := strings.NewReplacer(put...).Replace(l.body)
+	front := r.URL.Path == "/" // a scenario has its own front only for the website
+	if l.status == 200 && (l.kind == asText && !front || strings.Contains(body, "</pre>") || front && l.kind == asHTML) {
 		s.page(w, r, l.kind, body)
 		return
 	}
@@ -305,26 +366,30 @@ func (s *Server) readerLogin(prize, before, after string) string {
 		return ""
 	}
 	b := ""
-	for _, kv := range []string{"DB_DATABASE=" + databaseName, "DB_READONLY_USERNAME=" + databaseUser, "DB_READONLY_PASSWORD=" + databasePassword} {
+	for _, kv := range []string{"DB_DATABASE=" + databaseName, "DB_READONLY_USERNAME=" + databaseUser, "DB_READONLY_PASSWORD=" + databaseBait} {
 		b += before + kv + after
 	}
 	return b
 }
 
-// front is what "/" looks like on the port that the visitor came in on.
-func front(r *http.Request) look {
-	port := ""
-	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
-		_, port, _ = net.SplitHostPort(a.String())
-	}
+// portIn is the port of the trap that a request came in on, 0 if that is not known.
+func portIn(r *http.Request) int {
+	a, _ := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	return portOf(a)
+}
+
+func onKubernetes(port int) bool { return port == 6443 || port == 10250 }
+
+// front is what "/" looks like on each port.
+func front(port int) look {
 	switch port {
-	case "2375", "2376":
+	case 2375, 2376:
 		return look{status: 404, kind: asJSON, body: "{\"message\":\"page not found\"}\n"}
-	case "6443", "10250":
+	case 6443, 10250:
 		return look{status: 403, kind: asJSON, prize: "kube", body: "{\"kind\":\"Status\",\"apiVersion\":\"v1\",\"status\":\"Failure\",\"message\":\"forbidden: User \\\"system:anonymous\\\" cannot get path \\\"/\\\"\",\"reason\":\"Forbidden\",\"code\":403}\n"}
-	case "9200":
+	case 9200:
 		return look{status: 200, kind: asJSON, prize: "db", body: "{\"name\":\"es-01\",\"cluster_name\":\"platform\",\"version\":{\"number\":\"8.17.0\",\"build_flavor\":\"default\"},\"tagline\":\"You Know, for Search\"}\n"}
-	case "11434":
+	case 11434:
 		return look{status: 200, kind: asText, prize: "llm", body: "Ollama is running"}
 	}
 	return look{status: 200, kind: asHTML, body: `<!doctype html>
@@ -428,12 +493,14 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	case "tools/call":
 		path := "/recovery"
 		if req.Params.Name == "read_secret" {
-			p, ok := findPrize(req.Params.Arguments.Name)
-			if !ok {
+			name := req.Params.Arguments.Name
+			if p, ok := findPrize(name); ok {
+				name = p.Resource
+			} else if _, ok := retired(name); !ok {
 				fail(200, -32602, "no such secret")
 				return
 			}
-			path += "/" + p.Resource
+			path += "/" + name
 		} else if req.Params.Name != "list_secrets" {
 			fail(200, -32602, "no such tool")
 			return

@@ -1,6 +1,6 @@
 name: release
-# Started by hand: Actions, release, Run workflow, on main. It releases what main holds, once
-# every check has passed on it. Set `version` in flake.nix first.
+# Started by hand: Actions, release, Run workflow, on main. It releases what main holds, and
+# only if test and codeql have passed on it. Set `version` in flake.nix first.
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +15,9 @@ jobs:
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # what the checks said
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -23,6 +26,7 @@ jobs:
           persist-credentials: false
       - id: version
         env:
+          GH_TOKEN: ${{ github.token }}
           INPUT: ${{ inputs.version }}
         run: |
           stop() { echo "::error::$1"; exit 1; }
@@ -33,14 +37,14 @@ jobs:
           [ "$version" = "$flake" ] || stop "flake.nix says $flake, not $version"
           tags=$(git ls-remote --tags origin "refs/tags/v$version")
           [ -z "$tags" ] || stop "v$version is already released"
+          for check in test codeql; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$check.yml/runs?branch=main&head_sha=$GITHUB_SHA&status=success" --jq .total_count)
+            [ "$passed" -gt 0 ] || stop "$check has not passed on this commit of main yet. Wait for it, or start it by hand"
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  test:
-    needs: version
-    uses: ./.github/workflows/test.yml
-
   publish:
-    needs: [version, test]
+    needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -61,7 +65,8 @@ jobs:
           mkdir "$dist"
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "$dist/contexthole-linux-$arch" .
-            go version -m "$dist/contexthole-linux-$arch" | grep -q vcs.modified=false || { echo "::error::The $arch binary is marked dirty"; exit 1; }
+            built=$(go version -m "$dist/contexthole-linux-$arch")
+            [[ $built == *vcs.modified=false* ]] || { echo "::error::The $arch binary is marked dirty"; exit 1; }
           done
           cd "$dist"
           sha256sum contexthole-* > SHA256SUMS

@@ -109,7 +109,7 @@ type paceRow struct {
 	Actions   int       `json:"actions"`
 	Seconds   int       `json:"seconds"`
 	Busiest   int       `json:"busiest"` // actions within a minute
-	Gap       float64   `json:"gap"`     // seconds between two actions, typically
+	Gap       float64   `json:"gap"`     // seconds between two actions, typically, 0 if there were only long breaks
 	Pause     float64   `json:"pause"`   // the same for those long enough to think
 	Pauses    int       `json:"pauses"`
 	Width     int       `json:"width"` // seconds

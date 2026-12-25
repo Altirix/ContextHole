@@ -1,0 +1,288 @@
+"" [true true]
+  0 "" EOF
+  shows 0 ""
+"" [true false]
+  0 "" EOF
+  shows 0 ""
+"" [false false]
+  0 "" EOF
+  shows 0 ""
+"" [false true]
+  0 "" EOF
+  shows 0 ""
+"ls" [true true]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 2 "ls"
+"ls" [true false]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 0 ""
+"ls" [false false]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 0 ""
+"ls" [false true]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 0 ""
+"ls\n" [true true]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 4 "ls\r\n"
+"ls\n" [true false]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"ls\n" [false false]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 0 ""
+"ls\n" [false true]
+  2 "ls" <nil>
+  0 "" EOF
+  shows 0 ""
+"ls\r\nid\r\x00x\ry" [true true]
+  2 "ls" <nil>
+  2 "id" <nil>
+  1 "x" <nil>
+  1 "y" <nil>
+  0 "" EOF
+  shows 12 "ls\r\nid\r\nx\r\ny"
+"ls\r\nid\r\x00x\ry" [true false]
+  2 "ls" <nil>
+  2 "id" <nil>
+  1 "x" <nil>
+  1 "y" <nil>
+  0 "" EOF
+  shows 6 "\r\n\r\n\r\n"
+"ls\r\nid\r\x00x\ry" [false false]
+  2 "ls" <nil>
+  2 "id" <nil>
+  1 "x" <nil>
+  1 "y" <nil>
+  0 "" EOF
+  shows 0 ""
+"ls\r\nid\r\x00x\ry" [false true]
+  2 "ls" <nil>
+  2 "id" <nil>
+  1 "x" <nil>
+  1 "y" <nil>
+  0 "" EOF
+  shows 0 ""
+"l\x7fx\b\b\by\n" [true true]
+  1 "y" <nil>
+  0 "" EOF
+  shows 11 "l\b \bx\b \by\r\n"
+"l\x7fx\b\b\by\n" [true false]
+  1 "y" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"l\x7fx\b\b\by\n" [false false]
+  1 "y" <nil>
+  0 "" EOF
+  shows 0 ""
+"l\x7fx\b\b\by\n" [false true]
+  1 "y" <nil>
+  0 "" EOF
+  shows 0 ""
+"\x03" [true true]
+  0 "" <nil>
+  0 "" EOF
+  shows 4 "^C\r\n"
+"\x03" [true false]
+  0 "" <nil>
+  0 "" EOF
+  shows 4 "^C\r\n"
+"\x03" [false false]
+  0 "" <nil>
+  0 "" EOF
+  shows 0 ""
+"\x03" [false true]
+  0 "" <nil>
+  0 "" EOF
+  shows 0 ""
+"ab\x03cd\n" [true true]
+  0 "" <nil>
+  2 "cd" <nil>
+  0 "" EOF
+  shows 10 "ab^C\r\ncd\r\n"
+"ab\x03cd\n" [true false]
+  0 "" <nil>
+  2 "cd" <nil>
+  0 "" EOF
+  shows 6 "^C\r\n\r\n"
+"ab\x03cd\n" [false false]
+  0 "" <nil>
+  2 "cd" <nil>
+  0 "" EOF
+  shows 0 ""
+"ab\x03cd\n" [false true]
+  0 "" <nil>
+  2 "cd" <nil>
+  0 "" EOF
+  shows 0 ""
+"\x04" [true true]
+  0 "" EOF
+  shows 0 ""
+"\x04" [true false]
+  0 "" EOF
+  shows 0 ""
+"\x04" [false false]
+  0 "" EOF
+  shows 0 ""
+"\x04" [false true]
+  0 "" EOF
+  shows 0 ""
+"ab\x04c\n" [true true]
+  3 "abc" <nil>
+  0 "" EOF
+  shows 5 "abc\r\n"
+"ab\x04c\n" [true false]
+  3 "abc" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"ab\x04c\n" [false false]
+  3 "abc" <nil>
+  0 "" EOF
+  shows 0 ""
+"ab\x04c\n" [false true]
+  3 "abc" <nil>
+  0 "" EOF
+  shows 0 ""
+"\x1b[Als\x1b[3~\x1bOAx\n" [true true]
+  3 "lsx" <nil>
+  0 "" EOF
+  shows 5 "lsx\r\n"
+"\x1b[Als\x1b[3~\x1bOAx\n" [true false]
+  3 "lsx" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"\x1b[Als\x1b[3~\x1bOAx\n" [false false]
+  3 "lsx" <nil>
+  0 "" EOF
+  shows 0 ""
+"\x1b[Als\x1b[3~\x1bOAx\n" [false true]
+  3 "lsx" <nil>
+  0 "" EOF
+  shows 0 ""
+"a\tb\x01\x02\n" [true true]
+  3 "a\tb" <nil>
+  0 "" EOF
+  shows 5 "a\tb\r\n"
+"a\tb\x01\x02\n" [true false]
+  3 "a\tb" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"a\tb\x01\x02\n" [false false]
+  3 "a\tb" <nil>
+  0 "" EOF
+  shows 0 ""
+"a\tb\x01\x02\n" [false true]
+  3 "a\tb" <nil>
+  0 "" EOF
+  shows 0 ""
+"é\n" [true true]
+  2 "é" <nil>
+  0 "" EOF
+  shows 4 "é\r\n"
+"é\n" [true false]
+  2 "é" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"é\n" [false false]
+  2 "é" <nil>
+  0 "" EOF
+  shows 0 ""
+"é\n" [false true]
+  2 "é" <nil>
+  0 "" EOF
+  shows 0 ""
+"\x1b" [true true]
+  0 "" EOF
+  shows 0 ""
+"\x1b" [true false]
+  0 "" EOF
+  shows 0 ""
+"\x1b" [false false]
+  0 "" EOF
+  shows 0 ""
+"\x1b" [false true]
+  0 "" EOF
+  shows 0 ""
+"\x1b[" [true true]
+  0 "" EOF
+  shows 0 ""
+"\x1b[" [true false]
+  0 "" EOF
+  shows 0 ""
+"\x1b[" [false false]
+  0 "" EOF
+  shows 0 ""
+"\x1b[" [false true]
+  0 "" EOF
+  shows 0 ""
+"\r" [true true]
+  0 "" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"\r" [true false]
+  0 "" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"\r" [false false]
+  0 "" <nil>
+  0 "" EOF
+  shows 0 ""
+"\r" [false true]
+  0 "" <nil>
+  0 "" EOF
+  shows 0 ""
+"\r\n" [true true]
+  0 "" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"\r\n" [true false]
+  0 "" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"\r\n" [false false]
+  0 "" <nil>
+  0 "" EOF
+  shows 0 ""
+"\r\n" [false true]
+  0 "" <nil>
+  0 "" EOF
+  shows 0 ""
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [true true]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 4099 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [true false]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [false false]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 0 ""
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [false true]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 0 ""
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [true true]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 4100 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [true false]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [false false]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 0 ""
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [false true]
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 0 ""

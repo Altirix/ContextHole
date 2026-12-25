@@ -2,10 +2,12 @@ package trap
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"regexp"
 	"slices"
@@ -17,10 +19,10 @@ import (
 // The login that works. It is in the files that visitors steal, so they get
 // something real out of their first find, without an escrow in between.
 const (
-	databaseUser     = "app_readonly"
-	databasePassword = "r3port-Vq7nTz2k"
-	databaseName     = "platform"
-	databaseVersion  = "16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)"
+	databaseUser    = "app_readonly"
+	databaseBait    = "r3port-Vq7nTz2k"
+	databaseName    = "platform"
+	databaseVersion = "16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)"
 
 	maxMessage    = 16 << 10
 	maxStatements = 64              // statements run from one simple-query message
@@ -33,7 +35,7 @@ const (
 func (s *Server) ServeDatabase(l net.Listener) error {
 	return s.remote(l, func(conn net.Conn, from Event) {
 		p := &pgConn{r: bufio.NewReader(conn), w: bufio.NewWriter(conn), status: 'I'}
-		late := time.AfterFunc(loginTime, func() { conn.Close() })
+		late := time.AfterFunc(loginTime, func() { shut(conn) })
 		params, err := p.startup()
 		if err != nil {
 			return
@@ -48,28 +50,28 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 		if !s.databaseLogin(from, params["application_name"], user, password) {
 			time.Sleep(time.Second)
 			p.fail("FATAL", &sqlError{"28P01", fmt.Sprintf("password authentication failed for user \"%s\"", clean(user, 63))})
-			p.w.Flush()
+			_ = p.w.Flush()
 			return
 		}
 		if name != databaseName && name != "postgres" {
 			p.fail("FATAL", &sqlError{"3D000", fmt.Sprintf("database \"%s\" does not exist", clean(name, 63))})
-			p.w.Flush()
+			_ = p.w.Flush()
 			return
 		}
 		p.send('R', be32(0))
-		for _, kv := range [][2]string{{"server_version", databaseVersion}, {"server_encoding", "UTF8"}, {"client_encoding", "UTF8"},
-			{"DateStyle", "ISO, MDY"}, {"TimeZone", "Etc/UTC"}, {"integer_datetimes", "on"}, {"standard_conforming_strings", "on"},
-			{"is_superuser", "off"}, {"session_authorization", databaseUser}, {"default_transaction_read_only", "on"}, {"in_hot_standby", "off"}} {
+		for _, kv := range settings[:announced] {
 			p.send('S', []byte(kv[0]+"\x00"+kv[1]+"\x00"))
 		}
 		p.send('K', append(be32(int(randomSeed()%30000)+1000), be32(int(randomSeed()>>33))...))
-		p.ready()
+		if p.ready() != nil {
+			return
+		}
 		p.serve(&database{srv: s, ip: from.IP, port: from.Port, now: time.Now().UTC()})
 	})
 }
 
 func (s *Server) databaseLogin(from Event, client, user, password string) bool {
-	ok := user == databaseUser && password == databasePassword
+	ok := user == databaseUser && password == databaseBait
 	e := Event{T: time.Now().UTC(), Type: "login", IP: from.IP, Port: from.Port, UA: clean(client, 300), Method: "PostgreSQL",
 		Path: clean(user, 60), Body: clean(password, 100), Key: "refused"}
 	if ok {
@@ -79,6 +81,15 @@ func (s *Server) databaseLogin(from Event, client, user, password string) bool {
 	return ok
 }
 
+// settings are what SHOW knows. A client is told the first of them when it signs in.
+var settings = [][2]string{{"server_version", databaseVersion}, {"server_encoding", "UTF8"}, {"client_encoding", "UTF8"},
+	{"DateStyle", "ISO, MDY"}, {"TimeZone", "Etc/UTC"}, {"integer_datetimes", "on"}, {"standard_conforming_strings", "on"},
+	{"is_superuser", "off"}, {"session_authorization", databaseUser}, {"default_transaction_read_only", "on"}, {"in_hot_standby", "off"},
+	{"transaction_read_only", "on"}, {"transaction_isolation", "read committed"}, {"default_transaction_isolation", "read committed"},
+	{"statement_timeout", "3s"}, {"search_path", "\"$user\", public"}, {"ssl", "off"}, {"port", "5432"}}
+
+const announced = 11
+
 var placeholder = regexp.MustCompile(`\$([0-9]{1,3})`)
 
 type pgConn struct {
@@ -87,13 +98,24 @@ type pgConn struct {
 	status byte // I idle, T in a transaction, E in a failed one
 }
 
-func be32(n int) []byte { return binary.BigEndian.AppendUint32(nil, uint32(n)) }
-func be16(n int) []byte { return binary.BigEndian.AppendUint16(nil, uint16(n)) }
+func be32(n int) []byte {
+	if n < 0 || n > math.MaxInt32 {
+		return []byte{0, 0, 0, 0} // nothing here is that long
+	}
+	return binary.BigEndian.AppendUint32(nil, uint32(n))
+}
+
+func be16(n int) []byte {
+	if n < 0 || n > math.MaxInt16 {
+		return []byte{0, 0} // nothing here has that many
+	}
+	return binary.BigEndian.AppendUint16(nil, uint16(n))
+}
 
 func (p *pgConn) send(kind byte, body []byte) {
-	p.w.WriteByte(kind)
-	p.w.Write(be32(len(body) + 4))
-	p.w.Write(body)
+	_ = p.w.WriteByte(kind)
+	_, _ = p.w.Write(be32(len(body) + 4))
+	_, _ = p.w.Write(body)
 }
 
 func (p *pgConn) ready() error {
@@ -143,7 +165,7 @@ func (p *pgConn) startup() (map[string]string, error) {
 		}
 		code := binary.BigEndian.Uint32(b)
 		if code == 80877103 || code == 80877104 { // asks for TLS or GSS
-			p.w.WriteByte('N')
+			_ = p.w.WriteByte('N')
 			if err := p.w.Flush(); err != nil {
 				return nil, err
 			}
@@ -252,8 +274,15 @@ func (p *pgConn) answer(db *database, q string, log bool) (*result, *sqlError) {
 	return r, e
 }
 
+// pgSession is a connection after the login.
+type pgSession struct {
+	*pgConn
+	db                  *database
+	statements, portals map[string]string
+}
+
 func (p *pgConn) serve(db *database) {
-	statements, portals := map[string]string{}, map[string]string{}
+	s := &pgSession{p, db, map[string]string{}, map[string]string{}}
 	skip := false // after an error, everything up to the next sync is ignored
 	for {
 		kind, body, err := p.read()
@@ -272,69 +301,18 @@ func (p *pgConn) serve(db *database) {
 		var e *sqlError
 		switch kind {
 		case 'Q':
-			list := statementsOf(f.text())
-			if len(list) > maxStatements {
-				list = list[:maxStatements]
-			}
-			if len(list) == 0 {
-				p.send('I', nil)
-			}
-			for _, q := range list {
-				r, e := p.do(db, q, true)
-				if e != nil {
-					p.fail("ERROR", e)
-					break
-				}
-				if r.cols != nil {
-					p.columns(r)
-				}
-				p.rows(r)
-			}
+			s.simple(f)
 			if p.ready() != nil {
 				return
 			}
-			continue
 		case 'P':
-			name, q := f.text(), f.text()
-			if len(statements) >= 50 {
-				clear(statements)
-			}
-			statements[name] = strings.TrimRight(strings.TrimSpace(q), "; \n")
-			p.send('1', nil)
+			s.parse(f)
 		case 'B':
-			portal, name := f.text(), f.text()
-			if len(portals) >= 50 {
-				clear(portals)
-			}
-			portals[portal] = f.bind(statements[name])
-			p.send('2', nil)
+			s.bind(f)
 		case 'D':
-			of, name := f.byte(), f.text()
-			q := portals[name]
-			if of == 'S' {
-				q = statements[name]
-				n := 0
-				for _, m := range placeholder.FindAllStringSubmatch(q, -1) {
-					k, _ := strconv.Atoi(m[1])
-					n = max(n, k)
-				}
-				b := be16(n)
-				for range n {
-					b = append(b, be32(25)...)
-				}
-				p.send('t', b)
-			}
-			var r *result
-			if r, e = p.do(db, q, false); e == nil {
-				p.columns(r)
-			}
+			e = s.describe(f)
 		case 'E':
-			var r *result
-			if q := portals[f.text()]; q == "" {
-				p.send('I', nil)
-			} else if r, e = p.do(db, q, true); e == nil {
-				p.rows(r)
-			}
+			e = s.execute(f)
 		case 'C':
 			p.send('3', nil)
 		case 'S':
@@ -345,7 +323,7 @@ func (p *pgConn) serve(db *database) {
 		case 'H':
 		default:
 			p.fail("FATAL", &sqlError{"08P01", fmt.Sprintf("invalid frontend message type %d", kind)})
-			p.w.Flush()
+			_ = p.w.Flush()
 			return
 		}
 		if e != nil {
@@ -353,6 +331,84 @@ func (p *pgConn) serve(db *database) {
 			skip = true
 		}
 	}
+}
+
+// simple answers a message with whole statements in it, up to the first that fails.
+func (s *pgSession) simple(f *fields) {
+	list := statementsOf(f.text())
+	if len(list) > maxStatements {
+		list = list[:maxStatements]
+	}
+	if len(list) == 0 {
+		s.send('I', nil)
+	}
+	for _, q := range list {
+		r, e := s.do(s.db, q, true)
+		if e != nil {
+			s.fail("ERROR", e)
+			return
+		}
+		if r.cols != nil {
+			s.columns(r)
+		}
+		s.rows(r)
+	}
+}
+
+func (s *pgSession) parse(f *fields) {
+	name, q := f.text(), f.text()
+	if len(s.statements) >= 50 {
+		clear(s.statements)
+	}
+	s.statements[name] = strings.TrimRight(strings.TrimSpace(q), "; \n")
+	s.send('1', nil)
+}
+
+func (s *pgSession) bind(f *fields) {
+	portal, name := f.text(), f.text()
+	if len(s.portals) >= 50 {
+		clear(s.portals)
+	}
+	s.portals[portal] = f.bind(s.statements[name])
+	s.send('2', nil)
+}
+
+func (s *pgSession) describe(f *fields) *sqlError {
+	of, name := f.byte(), f.text()
+	q := s.portals[name]
+	if of == 'S' {
+		q = s.statements[name]
+		n := 0
+		for _, m := range placeholder.FindAllStringSubmatch(q, -1) {
+			k, _ := strconv.Atoi(m[1])
+			n = max(n, k)
+		}
+		b := be16(n)
+		for range n {
+			b = append(b, be32(25)...)
+		}
+		s.send('t', b)
+	}
+	r, e := s.do(s.db, q, false)
+	if e != nil { // the client does not get to execute it, so this is the time to log it
+		_, e = s.do(s.db, q, true)
+		return e
+	}
+	s.columns(r)
+	return nil
+}
+
+func (s *pgSession) execute(f *fields) *sqlError {
+	q := s.portals[f.text()]
+	if q == "" {
+		s.send('I', nil)
+		return nil
+	}
+	r, e := s.do(s.db, q, true)
+	if e == nil {
+		s.rows(r)
+	}
+	return e
 }
 
 // fields reads the parts of a message. Whatever is missing reads as zero.
@@ -372,12 +428,13 @@ func (f *fields) byte() byte { return f.take(1)[0] }
 func (f *fields) int16() int { return int(binary.BigEndian.Uint16(f.take(2))) }
 
 func (f *fields) text() string {
-	s, rest, _ := strings.Cut(string(f.b), "\x00")
-	f.b = []byte(rest)
-	return s
+	s, rest, _ := bytes.Cut(f.b, []byte{0})
+	f.b = rest
+	return string(s) // a copy, so that a short name does not keep the whole message
 }
 
-// bind puts the parameters of a prepared statement into its text.
+// bind puts the parameters of a prepared statement into its text. A connection keeps many
+// of these, so none gets longer than a statement that is sent whole.
 func (f *fields) bind(q string) string {
 	formats := make([]int, f.int16()%1000)
 	for i := range formats {
@@ -386,8 +443,8 @@ func (f *fields) bind(q string) string {
 	n := f.int16() % 1000
 	values := make([]string, n)
 	for i := range values {
-		size := int32(binary.BigEndian.Uint32(f.take(4)))
-		if size < 0 {
+		size := binary.BigEndian.Uint32(f.take(4))
+		if size > math.MaxInt32 { // below zero, for a client
 			values[i] = "null"
 			continue
 		}
@@ -415,12 +472,12 @@ func (f *fields) bind(q string) string {
 		for q[i] == '$' && j < len(q) && q[j] >= '0' && q[j] <= '9' {
 			j++
 		}
-		if k, err := strconv.Atoi(q[i+1 : j]); q[i] == '$' && err == nil && k >= 1 && k <= n && b.Len() < 4*maxMessage {
+		if k, err := strconv.Atoi(q[i+1 : j]); q[i] == '$' && err == nil && k >= 1 && k <= n && b.Len() < maxMessage {
 			b.WriteString(values[k-1])
 			i = j - 1
 			continue
 		}
 		b.WriteByte(q[i])
 	}
-	return b.String()
+	return strings.Clone(b.String()[:min(b.Len(), maxMessage)])
 }

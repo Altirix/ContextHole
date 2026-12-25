@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // HASSH is defined with it
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
@@ -83,7 +83,7 @@ func (w *webConn) Read(b []byte) (int, error) {
 	n, err := w.Conn.Read(b)
 	if bad := (tls.RecordHeaderError{}); errors.As(err, &bad) && bad.Conn != nil && httpStart(bad.RecordHeader[:]) {
 		const page = "<html>\r\n<head><title>400 The plain HTTP request was sent to HTTPS port</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<center>The plain HTTP request was sent to HTTPS port</center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
-		fmt.Fprintf(bad.Conn, "HTTP/1.1 400 Bad Request\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), page)
+		_, _ = fmt.Fprintf(bad.Conn, "HTTP/1.1 400 Bad Request\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), page)
 		return n, io.EOF
 	}
 	w.mu.Lock()
@@ -100,28 +100,45 @@ func httpStart(b []byte) bool {
 }
 
 // names takes the header names of the request that begins with line, in the order and the
-// spelling they came in. It returns nothing if they are not all there.
-func (w *webConn) names(line string) []string {
+// spelling they came in. It returns nothing if they are not all there. A body can hold the
+// same line, with other headers than the server read.
+func (w *webConn) names(line string, read http.Header) []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	at := bytes.LastIndex(w.last, []byte(line))
-	if at < 0 {
-		return nil
-	}
-	head, rest, whole := bytes.Cut(w.last[at:], []byte("\r\n\r\n"))
-	if !whole {
-		if head, rest, whole = bytes.Cut(w.last[at:], []byte("\n\n")); !whole {
+	at := len(w.last)
+	for range 5 { // a body full of such lines is not worth more work
+		if at = bytes.LastIndex(w.last[:at], []byte(line)); at < 0 {
 			return nil
 		}
+		names, rest := namesAt(w.last[at:], line)
+		if names != nil && !slices.ContainsFunc(names, func(n string) bool { return !wasRead(n, read) }) {
+			w.last = slices.Clone(rest) // of the next request, some may be here already
+			return names
+		}
 	}
-	names := []string{}
+	return nil
+}
+
+// wasRead reports whether the server read a header of that name. It keeps some elsewhere.
+func wasRead(name string, read http.Header) bool {
+	key := http.CanonicalHeaderKey(strings.TrimSpace(name))
+	return read[key] != nil || key == "Host" || key == "Transfer-Encoding" || key == "Trailer"
+}
+
+func namesAt(b []byte, line string) (names []string, rest []byte) {
+	head, rest, whole := bytes.Cut(b, []byte("\r\n\r\n"))
+	if !whole {
+		if head, rest, whole = bytes.Cut(b, []byte("\n\n")); !whole {
+			return nil, nil
+		}
+	}
+	names = []string{}
 	for l := range bytes.Lines(head) {
 		if name, _, ok := bytes.Cut(l, []byte(":")); ok && !bytes.HasPrefix(l, []byte(line)) {
 			names = append(names, string(name))
 		}
 	}
-	w.last = slices.Clone(rest) // of the next request, some may be here already
-	return names
+	return names, rest
 }
 
 type wireKey struct{}
@@ -179,7 +196,7 @@ func holds(re *regexp.Regexp, words []string, s string) bool {
 func headersOf(r *http.Request, w *webConn) []string {
 	var names []string
 	if w != nil {
-		names = w.names(r.Method + " " + r.RequestURI + " HTTP/")
+		names = w.names(r.Method+" "+r.RequestURI+" HTTP/", r.Header)
 	}
 	if names == nil {
 		names = []string{"Host"}
@@ -337,6 +354,6 @@ func hassh(head []byte) string {
 		}
 		lists, head = append(lists, string(head[:n])), head[n:]
 	}
-	h := md5.Sum([]byte(strings.Join([]string{lists[0], lists[2], lists[4], lists[6]}, ";")))
+	h := md5.Sum([]byte(strings.Join([]string{lists[0], lists[2], lists[4], lists[6]}, ";"))) //nolint:gosec // that is how HASSH is defined
 	return hex.EncodeToString(h[:])
 }

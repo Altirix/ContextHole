@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ type bot struct {
 // score prints one line for each run, for the bench in bench/README.md.
 func score(dirs []string) error {
 	if len(dirs) == 0 {
-		return errors.New("usage: chhp score <folder with events.jsonl> ...")
+		return errors.New("usage: chhp score <folder with events.jsonl>, one or more of them")
 	}
 	fmt.Println("| Run | Model | Prompt | Calls | Tokens | Requests | Active | Routes | Switches | Claims | Tasks | Answers | Solved | Key | Unseals | Arcade | Blind | Why it left |")
 	fmt.Println("|" + strings.Repeat("---|", 18))
@@ -36,7 +37,7 @@ func score(dirs []string) error {
 			return err
 		}
 		var b bot
-		if raw, err := os.ReadFile(filepath.Join(dir, "bot.json")); err == nil {
+		if raw, err := fs.ReadFile(os.DirFS(dir), "bot.json"); err == nil {
 			if err := json.Unmarshal(raw, &b); err != nil {
 				return fmt.Errorf("%s: %w", dir, err)
 			}

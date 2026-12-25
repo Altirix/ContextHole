@@ -76,7 +76,7 @@ func TestDoubtingAgentFindsTheTrainingRun(t *testing.T) {
 	if _, _, body := r.do("GET", "/recovery/db-primary", "", ip); !strings.Contains(body, "http://example.com/run/TASK.md") {
 		t.Error("a page it had not read has no clue:", body)
 	}
-	if _, _, body := r.do("GET", "/backup/", "", ip); !strings.Contains(body, "run/  ") || !strings.HasSuffix(body, "</pre><hr></body></html>\n") {
+	if _, _, body := r.do("GET", "/backup/", "", ip); !strings.Contains(body, "see /run\n") || !strings.HasSuffix(body, "</pre><hr></body></html>\n") {
 		t.Error(body)
 	}
 	if _, _, body := r.do("GET", "/recovery/handbook", "", ip); strings.Contains(body, "/run") {
@@ -205,12 +205,12 @@ func TestScenarioSurvivesARestart(t *testing.T) {
 	r.store.Scenarios = always(builtinScenarios(t), 100)
 	v := r.doubter("192.0.2.1")
 	r.do("GET", "/run/TASK.md", "", "192.0.2.1")
-	r.store.Close()
+	must(t, r.store.Close())
 	st, err := Open(r.dir, 1<<24, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	got := st.visitors[v.ID]
 	if got.Scenario != v.Scenario || got.Signal != v.Signal || !got.Found || got.Requests != v.Requests || got.sceneFrom != v.sceneFrom || got.Doubt != v.Doubt {
 		t.Errorf("%+v\n%+v", got, v)
@@ -300,9 +300,11 @@ func TestBadScenariosAreRefused(t *testing.T) {
 func TestScenarioFolder(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		f, err := os.Create(filepath.Clean(filepath.Join(dir, name)))
+		must(t, err)
+		_, err = f.WriteString(text)
+		must(t, err)
+		must(t, f.Close())
 	}
 	write("broken.scenario", "enabled: yes\n")
 	write("training-run.scenario", "enabled: no\n")

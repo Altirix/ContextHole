@@ -20,12 +20,19 @@ services:
       CH_SSH_ADDR: ${CH_SSH_ADDR:-}
       CH_TELNET_ADDR: ${CH_TELNET_ADDR:-}
       CH_POSTGRES_ADDR: ${CH_POSTGRES_ADDR:-}
+      # Paths inside the container, so the files need a volume too.
+      CH_TLS_CERT: ${CH_TLS_CERT:-}
+      CH_TLS_KEY: ${CH_TLS_KEY:-}
+      CH_MAX_DELAY: ${CH_MAX_DELAY:-4s}
+      CH_MAX_LOG_MB: ${CH_MAX_LOG_MB:-1024}
       CH_KEEP_DAYS: ${CH_KEEP_DAYS:-90}
       GOMEMLIMIT: 400MiB
       CH_CANARY_AWS: ${CH_CANARY_AWS:-}
+      CH_CANARY_AWS_FILE: ${CH_CANARY_AWS_FILE:+/run/secrets/canary}
       CH_SCENARIOS: ${CH_SCENARIOS:-}
       CH_SCENARIOS_ON: ${CH_SCENARIOS_ON:-}
       CH_TRUSTED_PROXIES: ${CH_TRUSTED_PROXIES:-}
+    secrets: [canary]
     volumes:
       - data:/data
       # docker-firewall.sh makes this folder when its rules are in place, and it is gone after
@@ -60,9 +67,12 @@ services:
       CH_PANEL_DATA: /panel
       GOMEMLIMIT: 400MiB
       CH_DASH_TOKEN: ${CH_DASH_TOKEN:-}
+      CH_DASH_TOKEN_FILE: ${CH_DASH_TOKEN_FILE:+/run/secrets/token}
       CH_WEBHOOK_URL: ${CH_WEBHOOK_URL:-}
+      CH_WEBHOOK_URL_FILE: ${CH_WEBHOOK_URL_FILE:+/run/secrets/webhook}
       CH_WEBHOOK_FORMAT: ${CH_WEBHOOK_FORMAT:-json}
       CH_ALERTS: ${CH_ALERTS:-}
+    secrets: [token, webhook]
     volumes:
       - data:/data:ro
       - panel:/panel
@@ -96,3 +106,12 @@ networks:
 volumes:
   data:
   panel:
+# The files that the _FILE settings name. Docker wants a file for each, so without the setting
+# it gets one that is always there, and nothing reads it.
+secrets:
+  canary:
+    file: ${CH_CANARY_AWS_FILE:-./docker-compose.yml}
+  token:
+    file: ${CH_DASH_TOKEN_FILE:-./docker-compose.yml}
+  webhook:
+    file: ${CH_WEBHOOK_URL_FILE:-./docker-compose.yml}

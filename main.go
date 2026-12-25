@@ -81,9 +81,9 @@ func secret(name string) (string, error) {
 	if file == "" {
 		return os.Getenv(name), nil
 	}
-	b, err := os.ReadFile(file)
+	b, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
 	if err != nil {
-		return "", fmt.Errorf("%s_FILE: %w", name, err)
+		return "", fmt.Errorf("%s_FILE, in %s: %w", name, filepath.Dir(file), err)
 	}
 	v := strings.TrimSpace(string(b))
 	if v == "" {
@@ -115,10 +115,10 @@ func run(sides ...func(*listeners) error) error {
 	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, s := range l.servers {
-		s.Shutdown(end)
+		_ = s.Shutdown(end) // what is still open after that is cut off
 	}
 	for _, c := range l.closers {
-		c.Close()
+		shut(c)
 	}
 	return err
 }
@@ -153,10 +153,10 @@ func startPanel(l *listeners) error {
 	if format != "json" && format != "slack" && format != "discord" {
 		return errors.New("CH_WEBHOOK_FORMAT must be json, slack or discord")
 	}
-	kinds := list("CH_ALERTS", "agent,canary,lure,trap")
+	kinds := listOrNone("CH_ALERTS", "agent,canary,lure,trap")
 	for _, k := range kinds {
 		if !slices.Contains(trap.AlertKinds, k) {
-			return fmt.Errorf("CH_ALERTS: %q is not one of %s", k, strings.Join(trap.AlertKinds, ", "))
+			return fmt.Errorf("CH_ALERTS: %q is not one of %s, or none on its own", k, strings.Join(trap.AlertKinds, ", "))
 		}
 	}
 	webhook, err := secret("CH_WEBHOOK_URL")
@@ -235,7 +235,7 @@ func startTrap(l *listeners) error {
 	web.ConnContext = trap.KeepWire
 	web.ErrorLog = log.New(io.Discard, "", 0) // or every broken TLS handshake would be a line in the journal
 	l.servers = append(l.servers, web)
-	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, nil)) }); err != nil {
+	if err := l.open("web", listOrNone("CH_TRAP_ADDR", ":8080"), limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, nil)) }); err != nil {
 		return err
 	}
 	if secure := list("CH_TLS_ADDR", ""); len(secure) > 0 {
@@ -306,6 +306,15 @@ func list(name, fallback string) []string {
 	return strings.Fields(strings.ReplaceAll(env(name, fallback), ",", " "))
 }
 
+// listOrNone is list for a setting with a fallback, which "none" switches off. An empty one is
+// the same as none at all, because Compose passes on what is not set.
+func listOrNone(name, fallback string) []string {
+	if os.Getenv(name) == "none" {
+		return nil
+	}
+	return list(name, fallback)
+}
+
 func newServer(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
@@ -324,7 +333,7 @@ func dashToken() (string, error) {
 		return t, nil
 	}
 	file := filepath.Join(panelDir(), "dashboard-token")
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(filepath.Clean(file))
 	if err == nil && len(strings.TrimSpace(string(b))) >= 16 {
 		return strings.TrimSpace(string(b)), nil
 	}
@@ -375,7 +384,7 @@ func lure(args []string) error {
 	name := f.String("name", "", "where this lure will be planted, for example web-01")
 	kind := f.String("kind", "aws", "what it offers: "+strings.Join(trap.PrizeIDs(), ", "))
 	url := f.String("url", os.Getenv("CH_PUBLIC_URL"), "address of the trap as seen from that place")
-	f.Parse(args)
+	_ = f.Parse(args)
 	if !strings.HasPrefix(*url, "http://") && !strings.HasPrefix(*url, "https://") {
 		return errors.New("set -url or CH_PUBLIC_URL to the trap's http(s) address")
 	}
@@ -392,18 +401,24 @@ func health(args []string) error {
 	if len(args) == 0 || args[0] != "panel" {
 		return trap.CheckPulse(dataDir(), time.Now())
 	}
-	_, port, ok := strings.Cut(env("CH_DASH_ADDR", "127.0.0.1:9090"), ":")
-	if !ok {
-		return errors.New("CH_DASH_ADDR has no port")
+	host, port, err := net.SplitHostPort(env("CH_DASH_ADDR", "127.0.0.1:9090"))
+	if err != nil {
+		return fmt.Errorf("CH_DASH_ADDR: %w", err)
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || err == nil && ip.IsUnspecified() {
+		host = "127.0.0.1" // it listens on every address
 	}
 	c := http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")
+	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return nil
 }
+
+// shut closes what was only read. An error has nothing left to tell.
+func shut(c io.Closer) { _ = c.Close() }

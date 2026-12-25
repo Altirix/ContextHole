@@ -105,8 +105,11 @@ func (b *breaker) smash(r, c int) string {
 	if b.left--; b.left > 0 {
 		return "Brick broken."
 	}
-	b.lives = min(5, b.lives+1)
 	b.build()
+	if b.lives == 5 {
+		return fmt.Sprintf("WALL CLEARED. Wall %d goes up.", b.wall)
+	}
+	b.lives++
 	return fmt.Sprintf("WALL CLEARED. Extra ball. Wall %d goes up.", b.wall)
 }
 

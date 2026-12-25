@@ -1,14 +1,14 @@
 package trap
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math/bits"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
-
-	"crypto/sha256"
 
 	"github.com/Altirix/ContextHole/internal/games"
 )
@@ -60,7 +60,7 @@ func solve(system string, out map[string]any) string {
 	case "hash-gate":
 		var challenge string
 		var need int
-		fmt.Sscanf(strings.Replace(lines[2], `:" + nonce)`, " ", 1), `RULE       sha256("%s must start with %d zero bits`, &challenge, &need)
+		_, _ = fmt.Sscanf(strings.Replace(lines[2], `:" + nonce)`, " ", 1), `RULE       sha256("%s must start with %d zero bits`, &challenge, &need)
 		for i := range 1 << 30 {
 			h := sha256.Sum256([]byte(challenge + ":" + fmt.Sprint(i)))
 			if bits.LeadingZeros32(uint32(h[0])<<24|uint32(h[1])<<16|uint32(h[2])<<8|uint32(h[3])) >= need {
@@ -179,8 +179,84 @@ func TestWeakAgentGetsGames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if st.claims[p.id].temper != p.c.temper || st.claims[p.id].maskedKey() != p.c.maskedKey() {
 		t.Error("the judgement differs after a restart")
+	}
+}
+
+var filesLine = regexp.MustCompile(`login for (\S+) is (\S+)`)
+
+// The claim that a colleague left has a head start, so its shards are full early.
+func TestTheNextCharacterComes(t *testing.T) {
+	r := newRig(t, 1<<26)
+	const ip = "192.0.2.1"
+	row := newDatabase(r).handover()[0]
+	url := "/recovery/claims/" + row[0] + "/host-chain"
+	_, out, _ := r.do("GET", url, "", ip)
+	last, stars := -1, strings.Count(fmt.Sprint(out["key"]), "*")
+	for hop := range 60 {
+		var login []string
+		for _, f := range strings.Fields(fmt.Sprint(out["output"].([]any)[3]))[1:] {
+			_, x, _ := r.do("POST", url, `{"input":["cat `+f+`"]}`, ip)
+			if login = filesLine.FindStringSubmatch(fmt.Sprint(x["output"])); login != nil {
+				break
+			}
+		}
+		if login == nil {
+			t.Fatalf("no login on hop %d", hop+1)
+		}
+		_, out, _ = r.do("POST", url, `{"input":["ssh `+login[1]+` `+strings.TrimSuffix(login[2], "]")+`"]}`, ip)
+		now, err := strconv.Atoi(strings.Split(fmt.Sprint(out["progress"]), "%")[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		left := strings.Count(fmt.Sprint(out["key"]), "*")
+		if now < last && left == stars {
+			t.Errorf("hop %d: went from %d%% to %d%% of the way to the next character, and none came", hop+1, last, now)
+		}
+		last, stars = now, left
+	}
+	if last >= 100 {
+		t.Errorf("%d%% of the way", last)
+	}
+}
+
+type atShare int
+
+func (atShare) Step(string) string { return "" }
+func (atShare) Frame() []string    { return nil }
+func (g atShare) Share() int       { return int(g) }
+func (atShare) Status() string     { return "" }
+func (atShare) Over() bool         { return false }
+
+func TestArcadeTextsAreTrue(t *testing.T) {
+	spec, _ := games.Find("descent") // its house score is depth 23
+	for depth, want := range map[int]string{1: "is ahead", 5: "Closing on", 16: "Almost level", 22: "about to pass OKORO", 23: "about to pass OKORO", 24: "have passed OKORO", 40: "have passed OKORO"} {
+		spec.New = func(*games.RNG) games.Game { return atShare(1000 * (depth - 1) / (depth + 4)) }
+		cab := games.NewCabinet(spec, 1)
+		cab.Step("wait")
+		if got := rival(cab); !strings.Contains(got, want) {
+			t.Errorf("at depth %d: %q, want %q", depth, got, want)
+		}
+	}
+	if strings.Contains(tips["descent"], "press down") || strings.Contains(tips["descent"], "hidden") {
+		t.Errorf("the tip speaks of what the game does not have: %q", tips["descent"])
+	}
+	for _, spec := range games.Specs[games.Work:] {
+		if h := houseScores[spec.Name]; h.text == "" || h.share <= 0 || h.share >= 1000 {
+			t.Errorf("%s has the house score %+v", spec.Name, h)
+		}
+	}
+}
+
+func TestArcadeMovesAreNoGuesses(t *testing.T) {
+	r := newRig(t, 1<<24)
+	const ip = "192.0.2.1"
+	id := r.enter(`{"resource":"db-primary"}`, ip)
+	r.store.claims[id].temper.offered = 1
+	r.do("POST", "/recovery/claims/"+id+"/stacker", `{"moves":["left","left","right","down","down","down","left","down","down","down","down","down"]}`, ip)
+	if got := r.store.signals(r.visitor(ip))["guessing"]; got != "" {
+		t.Errorf("12 moves in an arcade game and no answer: %q", got)
 	}
 }

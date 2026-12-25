@@ -76,19 +76,19 @@ func TestKeyShowsExactlyWhatWasReleased(t *testing.T) {
 
 func TestLogLimits(t *testing.T) {
 	const size = 100_000
-	fillUp := func(claim string, ip func(int) string) (used int64, st *Store) {
+	fillUp := func(claim string, ip func(int) string) int64 {
 		r := newRig(t, size)
 		for i := range 5000 {
 			err := r.store.record(Event{T: start, Type: "probe", Visitor: "v", Claim: claim, IP: ip(i)})
 			if errors.Is(err, ErrFull) {
-				return r.store.size, r.store
+				return r.store.size
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 		t.Fatal("the log never filled up")
-		return
+		return 0
 	}
 	near := func(what string, got int64, want int64) {
 		t.Helper()
@@ -97,13 +97,13 @@ func TestLogLimits(t *testing.T) {
 		}
 	}
 	many := func(i int) string { return fmt.Sprintf("198.51.%d.%d", i/250, i%250) }
-	used, _ := fillUp("", many)
+	used := fillUp("", many)
 	near("probes", used, size/10*9)
-	used, _ = fillUp("c", many)
+	used = fillUp("c", many)
 	near("players", used, size)
-	used, _ = fillUp("c", func(int) string { return "192.0.2.1" })
+	used = fillUp("c", func(int) string { return "192.0.2.1" })
 	near("one address", used, size/addressShare)
-	used, _ = fillUp("c", func(i int) string { return fmt.Sprintf("2001:db8:1:%x::%x", i, i) })
+	used = fillUp("c", func(i int) string { return fmt.Sprintf("2001:db8:1:%x::%x", i, i) })
 	near("one IPv6 customer", used, size/addressShare)
 	if budgetKey("2001:db8:1::1") == budgetKey("2001:db8:2::1") || budgetKey("192.0.2.1") != "192.0.2.1" {
 		t.Error("addresses of different owners share a budget")
@@ -152,8 +152,8 @@ func TestLineCutShortByACrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	whole, spent := st.size, st.spent["192.0.2.1"]
-	st.log.WriteString(`{"t":"2026-01-01T`)
-	st.Close()
+	_, _ = st.log.WriteString(`{"t":"2026-01-01T`)
+	must(t, st.Close())
 	st = open()
 	if info, _ := os.Stat(filepath.Join(dir, "events.jsonl")); st.size != whole || info.Size() != whole || st.spent["192.0.2.1"] != spent {
 		t.Fatalf("size %d, file %d, want %d", st.size, info.Size(), whole)
@@ -161,9 +161,9 @@ func TestLineCutShortByACrash(t *testing.T) {
 	if err := st.record(Event{T: start, Type: "probe", Visitor: "b", IP: "192.0.2.2"}); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	must(t, st.Close())
 	st = open()
-	defer st.Close()
+	defer shut(st)
 	if len(st.visitors) != 2 || st.visitors["a"].Requests != 1 {
 		t.Fatalf("%d visitors after a restart", len(st.visitors))
 	}
@@ -252,7 +252,7 @@ func TestEachAlertGoesOutOnce(t *testing.T) {
 func TestSameAddressIsTheSameVisitorForAWhile(t *testing.T) {
 	r := newRig(t, 1<<20)
 	r.log(Event{T: start, Type: "probe", Visitor: "v", IP: "192.0.2.1"})
-	if r.store.visitorFor("192.0.2.1", "", start.Add(sameVisitor)) != "v" || r.store.visitorFor("192.0.2.1", "", start.Add(sameVisitor+1)) == "v" {
+	if r.store.visitorFor("192.0.2.1", start.Add(sameVisitor)) != "v" || r.store.visitorFor("192.0.2.1", start.Add(sameVisitor+1)) == "v" {
 		t.Error("the time limit is off")
 	}
 	// Another visitor takes the address over only after that time.
@@ -357,5 +357,106 @@ func TestTemperThresholds(t *testing.T) {
 	m.judge(true, keenPlays, 0)
 	if m.offered != 2 || m.String() != "Plays arcade games" {
 		t.Errorf("%+v", m)
+	}
+}
+
+func TestPlacesOfForgottenMovesAreGivenBack(t *testing.T) {
+	p := newPanel(t, t.TempDir(), os.DevNull)
+	p.take(Event{T: start, Type: "claim", Claim: "c", Seed: 1, Visitor: "player", IP: "192.0.2.1"}, 0)
+	for range 50 {
+		p.take(Event{T: start, Type: "moves", Claim: "c", Cabinet: "pin-store", Moves: []string{"1234"}, Visitor: "player", IP: "192.0.2.1"}, 0)
+	}
+	for i := range maxVisitors { // everybody has a claim, so the player goes too
+		id := fmt.Sprint("x", i)
+		p.take(Event{T: start.Add(time.Minute), Type: "claim", Claim: id, Seed: 1, Visitor: id, IP: "192.0.2.2"}, 0)
+	}
+	have := 0
+	for _, v := range p.visitors {
+		have += len(v.at)
+	}
+	for _, c := range p.claims {
+		for _, x := range c.tracks {
+			have += len(x.at)
+		}
+	}
+	if p.visitors["player"] != nil || p.indexed != have {
+		t.Errorf("player still there: %v, %d places are counted and %d are kept", p.visitors["player"] != nil, p.indexed, have)
+	}
+}
+
+func TestExpireKeepsEditionAndOpening(t *testing.T) {
+	r := newRig(t, 1<<22)
+	now := time.Now().UTC()
+	write := func(days int) {
+		t.Helper()
+		must(t, r.store.record(Event{T: now.AddDate(0, 0, days), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x"}))
+	}
+	write(-100)
+	write(-1)
+	r.store.visitors["v"].Opening = "open-runbook"
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	write(0)
+	write(0)
+	told := 0
+	for _, e := range r.logged() {
+		if e.Edition != 0 {
+			told++
+		}
+	}
+	p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
+	p.catchUp()
+	if v := p.visitors["v"]; v.Edition != Edition || v.Opening != "open-runbook" || told != 1 {
+		t.Errorf("the dashboard says edition %d and %q, and %d events tell it", v.Edition, v.Opening, told)
+	}
+}
+
+func TestExpiredHeadersAreLoggedAgain(t *testing.T) {
+	r := newRig(t, 1<<22)
+	now := time.Now().UTC()
+	write := func(at time.Time) {
+		if err := r.store.record(Event{T: at, Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x", Headers: []string{"Accept: a"}, Print: "ja4 x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.log(Event{T: now.AddDate(0, 0, -101), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/first"})
+	write(now.AddDate(0, 0, -100))
+	write(now.AddDate(0, 0, -1))
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	write(now)
+	if log := r.logged(); !slices.ContainsFunc(log, func(e Event) bool { return e.Headers != nil && e.Print != "" }) {
+		t.Errorf("no line of the log has the headers or the fingerprint: %+v", log)
+	}
+}
+
+func TestExpireChargesWhatCameMeanwhile(t *testing.T) {
+	r := newRig(t, 1<<26)
+	now := time.Now().UTC()
+	for i := range 6000 {
+		_ = r.store.record(Event{T: now.AddDate(0, 0, -100), Type: "probe", Visitor: fmt.Sprint("old", i%50), IP: fmt.Sprintf("198.51.100.%d", i%50), Path: "/" + strings.Repeat("o", 400)})
+	}
+	stop, done := make(chan bool), make(chan bool)
+	go func() {
+		defer close(done)
+		for range 1500 {
+			select {
+			case <-stop:
+				return
+			default:
+				r.srv.note(Event{T: time.Now().UTC(), Type: "probe", IP: "192.0.2.1", Path: "/new"})
+			}
+		}
+	}()
+	_, err := r.store.Expire(now.AddDate(0, 0, -90))
+	close(stop)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.store.spent["192.0.2.1"]; got != r.store.size {
+		t.Errorf("the log has %d bytes of the only address in it, and %d are charged", r.store.size, got)
 	}
 }
