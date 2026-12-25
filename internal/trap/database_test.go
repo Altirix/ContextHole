@@ -187,3 +187,44 @@ func FuzzDatabase(f *testing.F) {
 		}
 	})
 }
+
+// A visitor that comes back must find the rows it has seen as they were.
+func TestMadeUpRowsKeepTheirDates(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	later := map[string]bool{}
+	for _, x := range (&database{srv: &Server{Shell: true}, now: now.AddDate(0, 0, 40)}).tables() {
+		if x.name != "escrow_claims" {
+			for _, row := range x.rows() {
+				later[x.name+strings.Join(row, "|")] = true
+			}
+		}
+	}
+	for _, x := range (&database{srv: &Server{Shell: true}, now: now}).tables() {
+		if x.name == "escrow_claims" {
+			continue
+		}
+		rows, lost := x.rows(), 0
+		for _, row := range rows {
+			if !later[x.name+strings.Join(row, "|")] {
+				lost++
+			}
+		}
+		if want := map[string]int{"audit_log": 160}[x.name]; lost != want { // it keeps 45 days
+			t.Errorf("%s: %d of %d rows were not there 40 days later, want %d", x.name, lost, len(rows), want)
+		}
+	}
+}
+
+func TestAuditLogIsInOrder(t *testing.T) {
+	for _, x := range (&database{srv: &Server{}, now: start.Add(time.Minute)}).tables() {
+		if x.name != "audit_log" {
+			continue
+		}
+		rows := x.rows()
+		for i, row := range rows[1:] {
+			if row[1] <= rows[i][1] || row[1] >= start.Format(time.DateOnly) {
+				t.Errorf("%q comes after %q", row, rows[i])
+			}
+		}
+	}
+}

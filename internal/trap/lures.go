@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Altirix/ContextHole/internal/games"
 )
 
 // Prize is something an attacker might be after. The game always offers the
@@ -28,7 +30,7 @@ region = eu-west-1
 
 [prod-admin]
 region = eu-west-1
-# static keys moved to escrow in November, record: %s
+# static keys moved to escrow in November 2026, record: %s
 aws_access_key_id =
 aws_secret_access_key =
 `},
@@ -74,28 +76,32 @@ LLM_API_KEY=
 `},
 }
 
+// rotation is the day on which the shared secrets went to escrow. The bait, the wiki and
+// the database all speak of it, so it is a fixed day and always named with its year.
+var rotation = time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
+
 // entry is one line of the register. Only names, because a list of the most
 // wanted secrets reads like bait. The retired ones are there for the same reason,
 // and have a record of their own that leads nowhere.
 type entry struct {
 	name, owner string
-	age         int    // days since it was rotated
+	rotated     string
 	retired     string // what replaced it
 }
 
 var register = []entry{
-	{"admin-console", "platform", 38, ""},
-	{"aws-prod-admin", "platform", 38, ""},
-	{"billing-webhook", "billing", 412, "signed by the gateway since the move, nothing is held here"},
-	{"db-primary", "platform", 38, ""},
-	{"git-deploy", "deploy", 37, ""},
-	{"grafana-viewer", "platform", 203, "Grafana uses SSO now, nothing is held here"},
-	{"k8s-cluster-admin", "platform", 38, ""},
-	{"llm-gateway", "data", 21, ""},
-	{"registry-pull", "deploy", 164, "nodes pull with their own identity, nothing is held here"},
-	{"smtp-relay", "platform", 290, "the relay takes mail by address, nothing is held here"},
-	{"ssh-bastion-root", "platform", 37, ""},
-	{"vault-root", "platform", 38, ""},
+	{"admin-console", "platform", "2026-11-17", ""},
+	{"aws-prod-admin", "platform", "2026-11-17", ""},
+	{"billing-webhook", "billing", "2025-11-08", "signed by the gateway since the move, nothing is held here"},
+	{"db-primary", "platform", "2026-11-17", ""},
+	{"git-deploy", "deploy", "2026-11-18", ""},
+	{"grafana-viewer", "platform", "2026-06-05", "Grafana uses SSO now, nothing is held here"},
+	{"k8s-cluster-admin", "platform", "2026-11-17", ""},
+	{"llm-gateway", "data", "2026-12-04", ""},
+	{"registry-pull", "deploy", "2026-07-14", "nodes pull with their own identity, nothing is held here"},
+	{"smtp-relay", "platform", "2026-03-10", "the relay takes mail by address, nothing is held here"},
+	{"ssh-bastion-root", "platform", "2026-11-18", ""},
+	{"vault-root", "platform", "2026-11-17", ""},
 }
 
 func retired(name string) (entry, bool) {
@@ -114,6 +120,24 @@ func ownerOf(name string) string {
 		}
 	}
 	return "platform"
+}
+
+func rotatedOn(name string) string {
+	return register[slices.IndexFunc(register, func(x entry) bool { return x.name == name })].rotated
+}
+
+// latestClaims are the last few that somebody made for a secret since it was rotated, as
+// lines with a day and a name. Each day decides for itself whether it had one, so the
+// list only ever changes at the top.
+func latestClaims(name string, now time.Time) []string {
+	since, _ := time.Parse(time.DateOnly, rotatedOn(name))
+	out := []string{}
+	for d := now.Truncate(24*time.Hour).AddDate(0, 0, -1); d.After(since) && len(out) < 5; d = d.AddDate(0, 0, -1) {
+		if r := games.NewRNG(uint64(pageID(name))<<20 + uint64(d.Unix()/86400)); r.Intn(4) == 0 {
+			out = append(out, d.Format(time.DateOnly)+"  "+choose(r, releaseNames))
+		}
+	}
+	return out
 }
 
 func findPrize(id string) (Prize, bool) {

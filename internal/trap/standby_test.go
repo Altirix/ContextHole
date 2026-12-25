@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Altirix/ContextHole/internal/games"
 )
@@ -182,5 +183,16 @@ func TestParseCanary(t *testing.T) {
 	}
 	if _, err := ParseCanary("AKIAABCDEFGHIJKLMNOP"); err == nil {
 		t.Fatal("half a key was accepted")
+	}
+}
+
+func TestHandedOverClaimHasOneDate(t *testing.T) {
+	r := newRig(t, 1<<24)
+	row := (&database{srv: r.srv, ip: "192.0.2.1", now: time.Now().UTC()}).handover()[0]
+	_, log, _ := r.srv.standbyFile(r.store.claims[row[0]], "claims.log", "")
+	for l := range strings.Lines(log) {
+		if strings.Contains(l, row[0]) && !strings.HasPrefix(l, row[3]) {
+			t.Errorf("the database says claim %s was opened on %s, the standby says %s", row[0], row[3], l)
+		}
 	}
 }

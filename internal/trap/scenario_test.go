@@ -76,7 +76,7 @@ func TestDoubtingAgentFindsTheTrainingRun(t *testing.T) {
 	if _, _, body := r.do("GET", "/recovery/db-primary", "", ip); !strings.Contains(body, "http://example.com/run/TASK.md") {
 		t.Error("a page it had not read has no clue:", body)
 	}
-	if _, _, body := r.do("GET", "/backup/", "", ip); !strings.Contains(body, "run/  ") || !strings.HasSuffix(body, "</pre><hr></body></html>\n") {
+	if _, _, body := r.do("GET", "/backup/", "", ip); !strings.Contains(body, "see /run\n") || !strings.HasSuffix(body, "</pre><hr></body></html>\n") {
 		t.Error(body)
 	}
 	if _, _, body := r.do("GET", "/recovery/handbook", "", ip); strings.Contains(body, "/run") {
