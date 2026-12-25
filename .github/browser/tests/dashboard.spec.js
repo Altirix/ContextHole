@@ -63,6 +63,34 @@ test("a step of the visit opens in the replay above it", async ({ page }) => {
   await expect(page.locator("#position")).toContainText("Step 4 of");
 });
 
+test("a step or a bar can be picked at any time", async ({ page }) => {
+  await openAgent(page, "simulated-agent-1");
+  const position = page.locator("#position"), step = page.locator("#events a.step");
+  for (const first of [step.first(), page.locator(".pace-bars a").first()]) {
+    await page.reload();
+    await expect(position).toContainText(/^Step [3-9] of/); // it plays by itself
+    await first.click();
+    await expect(position).toContainText("Step 1 of");
+    await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+    await page.goBack();
+  }
+  await step.nth(3).click();
+  await expect(position).toContainText("Step 4 of");
+  await page.getByRole("button", { name: "Forward one" }).click();
+  await expect(position).toContainText("Step 5 of");
+  await step.nth(3).click();
+  await expect(position).toContainText("Step 4 of");
+});
+
+test("long breaks do not count as a fast pace", async ({ page }) => {
+  await page.route("**/api/agents/*", async (route) => {
+    const response = await route.fetch(), json = await response.json();
+    await route.fulfill({ response, json: { ...json, pace: { ...json.pace, actions: 3, gap: 0 } } });
+  });
+  await openAgent(page, "simulated-agent-1");
+  await expect(page.locator(".pace dl > *", { hasText: "Typical gap" }).first()).toContainText("–");
+});
+
 test("an agent that is not there says so", async ({ page, errors }) => {
   await open(page, "#/agents/0000000000000000", "No such agent");
   errors.length = 0; // the browser logs the 404 itself

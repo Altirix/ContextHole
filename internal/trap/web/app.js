@@ -349,9 +349,9 @@ const pages = {
         Object.assign(steps, {key, rows});
       }
       fill($("events"), [steps.key, steps.rows.length], () => stepTable(id, d.steps));
-      if (whole && d.steps) await openReplay({url: `api/visit/${encodeURIComponent(id)}`, title: "visit", moves: d.steps - 1, start: Number(route.cabinet) || 0}, a.name);
+      if (whole && d.steps) await openReplay({url: `api/visit/${encodeURIComponent(id)}`, title: "visit", moves: d.steps - 1, start: route.cabinet}, a.name);
       const r = d.replays.find(r => `${r.claim}/${r.cabinet}` === current);
-      if (r) await openReplay({url: `api/replay/${encodeURIComponent(r.claim)}/${encodeURIComponent(r.cabinet)}`, title: r.cabinet, moves: r.moves, start: 0}, a.name);
+      if (r) await openReplay({url: `api/replay/${encodeURIComponent(r.claim)}/${encodeURIComponent(r.cabinet)}`, title: r.cabinet, moves: r.moves}, a.name);
     },
   },
 };
@@ -386,7 +386,7 @@ function paceSection(id, p) {
       facts([
         ["Average", p.per_minute ? `${p.per_minute.toFixed(p.per_minute < 10 ? 1 : 0)} actions a minute` : `${plural(p.actions, "action")} in ${span(p.seconds)}, too short for an average`],
         ["Busiest minute", plural(p.busiest, "action")],
-        ["Typical gap", p.actions > 1 ? secs(p.gap) : "–"],
+        ["Typical gap", p.gap ? secs(p.gap) : "–"],
         ["Pauses to think", p.pauses ? `${p.pauses.toLocaleString()}, typically ${secs(p.pause)}` : "None of 2 s or more"]]),
       el("p", {className: "sub", textContent: `Actions a minute, up to ${Math.round(top).toLocaleString()}`}),
       el("div", {className: "pace-bars"}, ...bars),
@@ -466,7 +466,7 @@ async function openReplay(r, name) {
   const url = r.url;
   if (rp?.url === url && rp.start !== r.start) {
     rp.start = r.start;
-    seek(r.start);
+    seek(Number(r.start) || 0);
   }
   if (rp?.url === url) {
     // More moves came in. Forget the unfinished page, and carry on if we were at the end.
@@ -478,7 +478,7 @@ async function openReplay(r, name) {
     return;
   }
   stopReplay();
-  const mine = rp = {url, pages: new Map(), start: r.start, pos: r.start, total: r.moves + 1, size: 300, playing: !r.start};
+  const mine = rp = {url, pages: new Map(), start: r.start, pos: Number(r.start) || 0, total: r.moves + 1, size: 300, playing: !r.start};
   await draw(mine);
   if (rp !== mine) return;
   $("window-title").textContent = `${name}@${r.title}`;
@@ -600,6 +600,10 @@ async function refresh() {
   timer = setTimeout(refresh, 3000);
 }
 
+// Picking the step that the address names already does not change it.
+addEventListener("click", e => {
+  if (e.target.closest("#events a.step, .pace-bars a")?.hash === location.hash && rp) seek(Number(rp.start) || 0);
+});
 addEventListener("hashchange", () => { readRoute(); render().catch(() => {}); });
 $("login").addEventListener("submit", async e => {
   e.preventDefault();
