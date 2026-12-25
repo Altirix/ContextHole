@@ -381,7 +381,10 @@ type item struct {
 }
 
 func (db *database) selectFrom(p *parser) (*result, *sqlError) {
-	p.is("distinct")
+	distinct := p.is("distinct")
+	if distinct && p.is("on") {
+		return nil, errTimeout
+	}
 	items, all, err := db.selectList(p)
 	if err != nil {
 		return nil, err
@@ -406,7 +409,10 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 	if err != nil {
 		return nil, err
 	}
-	limit, offset := p.limits()
+	limit, offset, err := p.limits()
+	if err != nil {
+		return nil, err
+	}
 	if p.i < len(p.t) {
 		return nil, errTimeout // joins, groups and the like
 	}
@@ -425,13 +431,35 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 		if len(items) > 1 || all {
 			return nil, errTimeout
 		}
-		return &result{cols: []string{items[0].name}, rows: [][]string{{strconv.Itoa(len(rows))}}, tag: "SELECT 1"}, nil
+		one := cut([][]string{{strconv.Itoa(len(rows))}}, limit, offset)
+		return &result{cols: []string{items[0].name}, rows: one, tag: fmt.Sprintf("SELECT %d", len(one))}, nil
 	}
-	rows = rows[min(max(offset, 0), len(rows)):]
+	if !distinct {
+		return tab.pick(cut(rows, limit, offset), items, all)
+	}
+	r, err := tab.pick(rows, items, all)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	r.rows = slices.DeleteFunc(r.rows, func(row []string) bool {
+		key := strings.Join(row, "\x00")
+		again := seen[key]
+		seen[key] = true
+		return again
+	})
+	r.rows = cut(r.rows, limit, offset)
+	r.tag = fmt.Sprintf("SELECT %d", len(r.rows))
+	return r, nil
+}
+
+// cut leaves the rows that limit and offset ask for. A limit below zero is none.
+func cut(rows [][]string, limit, offset int) [][]string {
+	rows = rows[min(offset, len(rows)):]
 	if limit >= 0 {
 		rows = rows[:min(limit, len(rows))]
 	}
-	return tab.pick(rows, items, all)
+	return rows
 }
 
 // selectList reads what to select. all is set if there is a * in it.
@@ -538,11 +566,23 @@ func (t *table) orderBy(p *parser, items []item, all bool) (orders ordering, err
 	}
 	for {
 		by := p.next()
-		if n, err := strconv.Atoi(by.text); err == nil && by.kind == number && n >= 1 && n <= len(t.cols) {
+		if p.is("(") || p.is(".") {
+			return nil, errTimeout
+		}
+		width := len(items)
+		if all {
+			width += len(t.cols)
+		}
+		if n, err := strconv.Atoi(by.text); err == nil && by.kind == number && n >= 1 && n <= min(width, len(t.cols)) {
 			by.text = t.cols[n-1]
 			if !all && n <= len(items) && items[n-1].col != "" {
 				by.text = items[n-1].col
 			}
+		} else if err == nil && by.kind == number {
+			return nil, &sqlError{"42P10", fmt.Sprintf("ORDER BY position %d is not in select list", n)}
+		}
+		if i := slices.IndexFunc(items, func(it item) bool { return it.name == by.text && it.col != "" }); i >= 0 {
+			by.text = items[i].col // the name that the query gave it
 		}
 		i, err := t.column(by.text)
 		if err != nil {
@@ -559,18 +599,35 @@ func (t *table) orderBy(p *parser, items []item, all bool) (orders ordering, err
 	}
 }
 
-// limits reads limit and offset, in either order. A limit below zero is none.
-func (p *parser) limits() (limit, offset int) {
+// limits reads limit and offset, in either order. Without a limit it is -1.
+func (p *parser) limits() (limit, offset int, _ *sqlError) {
 	limit = -1
 	for range 2 {
-		if p.is("limit") {
-			limit, _ = strconv.Atoi(p.next().text)
+		if p.is("limit") && !p.is("all") && !p.is("null") {
+			if limit = p.count(); limit < 0 {
+				return 0, 0, errTimeout
+			}
 		}
 		if p.is("offset") {
-			offset, _ = strconv.Atoi(p.next().text)
+			if offset = p.count(); offset < 0 {
+				return 0, 0, errTimeout
+			}
+			if !p.is("rows") {
+				p.is("row")
+			}
 		}
 	}
-	return limit, offset
+	return limit, offset, nil
+}
+
+// count reads a whole number, or gives -1.
+func (p *parser) count() int {
+	t := p.next()
+	n, err := strconv.Atoi(t.text)
+	if err != nil || t.kind != number {
+		return -1
+	}
+	return n
 }
 
 // pick makes the answer from the rows that were found. It adds up the size first, as a
@@ -771,6 +828,9 @@ func term(p *parser, column func(string) (int, *sqlError), depth int) (condition
 	}
 	if p.is(".") {
 		name = p.next()
+	}
+	if p.is("(") {
+		return nil, errTimeout // a function
 	}
 	col, err := column(name.text)
 	if err != nil {

@@ -33,7 +33,7 @@
 "ssh:cat < /nope; cat < /etc/hostname; echo lost > /nope/x"
   [{text:ssh:cat op:false} {text:< op:true} {text:/nope op:false} {text:; op:true} {text:cat op:false} {text:< op:true} {text:/etc/hostname op:false} {text:; op:true} {text:echo op:false} {text:lost op:false} {text:> op:true} {text:/nope/x op:false}] <nil>
 "cat <<< hello; cat <<<hello <<< again; cat << EOF"
-  [{text:cat op:false} {text:<<< op:true} {text:hello op:false} {text:; op:true} {text:cat op:false} {text:<<< op:true} {text:hello op:false} {text:<<< op:true} {text:again op:false} {text:; op:true} {text:cat op:false} {text:<< op:true} {text:EOF op:false}] <nil>
+  [{text:cat op:false} {text:<<< op:true} {text:hello op:false} {text:; op:true} {text:cat op:false} {text:<<< op:true} {text:hello op:false} {text:<<< op:true} {text:again op:false} {text:; op:true} {text:cat op:false} {text:<< op:true} {text: op:false}] <nil>
 "false && echo no || echo yes; true || echo no && echo both; false; echo $?; ls /nope; echo $? $$ $USER $PWD ${USER} $SHELL"
   [{text:false op:false} {text:&& op:true} {text:echo op:false} {text:no op:false} {text:|| op:true} {text:echo op:false} {text:yes op:false} {text:; op:true} {text:true op:false} {text:|| op:true} {text:echo op:false} {text:no op:false} {text:&& op:true} {text:echo op:false} {text:both op:false} {text:; op:true} {text:false op:false} {text:; op:true} {text:echo op:false} {text:$? op:false} {text:; op:true} {text:ls op:false} {text:/nope op:false} {text:; op:true} {text:echo op:false} {text:$? op:false} {text:$$ op:false} {text:$USER op:false} {text:$PWD op:false} {text:${USER} op:false} {text:$SHELL op:false}] <nil>
 "echo a;;echo b;| cat;&& ls"

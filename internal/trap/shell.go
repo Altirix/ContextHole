@@ -167,7 +167,7 @@ func (sh *shell) run(line string) (out string, exit bool) {
 
 type token struct {
 	text string
-	op   bool // ; & && | || > >> &> < << <<< 2> 2>> 2>&1 >&2
+	op   bool // ; & && | || > >> &> &>> < << <<< 2> 2>> 2>&1 >&2
 }
 
 // dollar stands for a $ that quotes protect from being expanded.
@@ -181,6 +181,8 @@ type lexer struct {
 	word  strings.Builder
 	open  bool
 	quote byte
+	exact bool  // the word has a quoted part
+	here  []int // words in out that end a here-document, which is still to come
 }
 
 // split cuts a line into words and operators, minding quotes.
@@ -192,7 +194,7 @@ func split(line string) ([]token, error) {
 		case x.quote != 0:
 			x.quoted(c)
 		case c == '\'' || c == '"':
-			x.quote, x.open = c, true
+			x.quote, x.open, x.exact = c, true, true
 		case c == '\\' && x.i+1 < len(line):
 			x.i++
 			if line[x.i] != '\n' {
@@ -219,15 +221,49 @@ func split(line string) ([]token, error) {
 		return nil, fmt.Errorf("unexpected EOF while looking for matching `%c'", x.quote)
 	}
 	x.flush()
+	for _, at := range x.here { // nothing came after the line
+		x.out[at].text = ""
+	}
 	return x.out, nil
 }
 
 func (x *lexer) flush() {
 	if x.open {
-		x.out = append(x.out, token{x.word.String(), false})
+		word := x.word.String()
+		if n := len(x.out); n > 0 && x.out[n-1] == (token{"<<", true}) {
+			x.here = append(x.here, n)
+			if x.exact {
+				word = string(dollar) + word // no word begins with this and a quote mark
+			}
+		}
+		x.out = append(x.out, token{word, false})
 		x.word.Reset()
-		x.open = false
 	}
+	x.open, x.exact = false, false
+}
+
+// document takes the lines behind the current one up to the word that ends them, and puts
+// them in the place of that word.
+func (x *lexer) document(at int) {
+	end, exact := strings.CutPrefix(x.out[at].text, string(dollar))
+	end, tabs := strings.CutPrefix(end, "-") // <<- drops the tabs in front
+	var body strings.Builder
+	for x.i+1 < len(x.line) {
+		l, _, _ := strings.Cut(x.line[x.i+1:], "\n")
+		x.i = min(x.i+1+len(l), len(x.line)-1)
+		if tabs {
+			l = strings.TrimLeft(l, "\t")
+		}
+		if strings.TrimSuffix(l, "\r") == end {
+			break
+		}
+		body.WriteString(l + "\n")
+	}
+	protect := strings.NewReplacer(`\\`, `\`, `\$`, string(dollar), "\\`", "`")
+	if exact {
+		protect = strings.NewReplacer("$", string(dollar))
+	}
+	x.out[at].text = protect.Replace(body.String())
 }
 
 // quoted takes a character between quotes.
@@ -248,7 +284,7 @@ func (x *lexer) quoted(c byte) {
 // operator takes an operator that begins with c, and the number in front of a >.
 func (x *lexer) operator(c byte) {
 	prefix := ""
-	if c == '>' && (x.word.String() == "2" || x.word.String() == "1") {
+	if c == '>' && !x.exact && (x.word.String() == "2" || x.word.String() == "1") {
 		prefix = strings.TrimPrefix(x.word.String(), "1")
 		x.word.Reset()
 		x.open = false
@@ -257,6 +293,8 @@ func (x *lexer) operator(c byte) {
 	rest := x.line[x.i:]
 	op := string(c)
 	switch {
+	case strings.HasPrefix(rest, "&>>"):
+		op = "&>>"
 	case strings.HasPrefix(rest, "&>"):
 		op = "&>"
 	case strings.HasPrefix(rest, ">&1"), strings.HasPrefix(rest, ">&2"):
@@ -269,6 +307,10 @@ func (x *lexer) operator(c byte) {
 	x.i += len(op) - 1
 	if op == "\n" {
 		op = ";"
+		for _, at := range x.here {
+			x.document(at)
+		}
+		x.here = nil
 	}
 	x.out = append(x.out, token{prefix + op, true})
 }
@@ -325,7 +367,7 @@ func (sh *shell) list(line string, depth int) (string, bool) {
 			continue
 		}
 		switch t.text {
-		case ">", ">>", "2>", "2>>", "&>", "<", "<<", "<<<":
+		case ">", ">>", "2>", "2>>", "&>", "&>>", "<", "<<", "<<<":
 			s.redirects = append(s.redirects, redirection{op: t.text})
 			waiting = true
 			continue
@@ -370,8 +412,11 @@ func (s *series) complain(text string) {
 // run runs the command that the words so far make up. After it comes the operator next.
 func (s *series) run(next string) (exit bool) {
 	defer func() { s.words, s.redirects = nil, nil }()
-	if len(s.words) == 0 || s.skip {
+	if s.skip || len(s.words) == 0 && len(s.redirects) == 0 {
 		return false
+	}
+	if len(s.words) == 0 {
+		s.words, s.stdin = []string{":"}, "" // it still makes or empties the files
 	}
 	sh := s.sh
 	if sh.quota.left--; sh.quota.left < 0 || sh.ctx.Err() != nil {
@@ -410,12 +455,14 @@ func (s *series) input() bool {
 		case "<":
 			text, found := s.sh.files[s.sh.path(r.to)]
 			s.stdin = text
-			if !found {
+			if !found && s.sh.path(r.to) != "/dev/null" {
 				s.sh.fail(s.sh.name + ": " + r.to + ": No such file or directory\n")
 				return false
 			}
 		case "<<<":
 			s.stdin = r.to + "\n"
+		case "<<":
+			s.stdin = r.to
 		}
 	}
 	return true
@@ -430,8 +477,8 @@ func (s *series) streams() (output, errors stream) {
 			output = stream{file: r.to, more: r.op == ">>"}
 		case "2>", "2>>":
 			errors = stream{file: r.to, more: r.op == "2>>"}
-		case "&>":
-			output = stream{file: r.to}
+		case "&>", "&>>":
+			output = stream{file: r.to, more: r.op == "&>>"}
 			errors = output
 		case "2>&1":
 			errors = output
@@ -571,10 +618,16 @@ func options(args []string) (flags string, rest []string) {
 
 func yes(text string) (string, bool, bool) { return text, true, false }
 
+// command runs a command as it was typed.
 func (sh *shell) command(words []string, stdin string, depth int) (out string, ok, exit bool) {
 	for i := range words {
 		words[i] = sh.expand(words[i])
 	}
+	return sh.expanded(words, stdin, depth)
+}
+
+// expanded runs a command in which the variables have their values already.
+func (sh *shell) expanded(words []string, stdin string, depth int) (out string, ok, exit bool) {
 	for len(words) > 0 && strings.Contains(words[0], "=") {
 		words = words[1:] // VAR=value in front of a command
 	}
@@ -595,11 +648,11 @@ func (sh *shell) command(words []string, stdin string, depth int) (out string, o
 	case "sh", "bash", "dash", "ash", "zsh":
 		return sh.script(args, rest, stdin, depth)
 	case "printenv":
-		return sh.command([]string{"env"}, "", depth)
+		return sh.expanded([]string{"env"}, "", depth)
 	case "escrow":
 		return sh.escrow(rest)
 	case "curl", "wget":
-		return sh.curl(name, args)
+		return sh.curl(name, args, stdin)
 	case "pwd":
 		return yes(sh.cwd + "\n")
 	case "cd":
@@ -687,7 +740,7 @@ func (sh *shell) wrapper(name string, args []string, stdin string, depth int) (s
 		return yes("User " + sh.user + " may run the following commands on " + sh.host + ":\n    (root) NOPASSWD: /usr/local/bin/escrow\n")
 	}
 	if name == "command" && len(args) > 1 && strings.EqualFold(args[0], "-v") {
-		return sh.command([]string{"which", args[1]}, "", depth+1)
+		return sh.expanded([]string{"which", args[1]}, "", depth+1)
 	}
 	for len(args) > 0 && (strings.HasPrefix(args[0], "-") || name == "env" && strings.Contains(args[0], "=")) {
 		if name == "sudo" && slices.Contains([]string{"-u", "-g", "-p"}, args[0]) && len(args) > 1 {
@@ -705,7 +758,7 @@ func (sh *shell) wrapper(name string, args []string, stdin string, depth int) (s
 		}
 		return sh.fail("Sorry, user " + sh.user + " is not allowed to execute '" + strings.Join(append([]string{file}, args[1:]...), " ") + "' as root on " + sh.host + ".\n")
 	}
-	return sh.command(args, stdin, depth+1)
+	return sh.expanded(args, stdin, depth+1)
 }
 
 func (sh *shell) script(args, rest []string, stdin string, depth int) (string, bool, bool) {
@@ -762,7 +815,7 @@ func echo(args []string) (string, bool, bool) {
 		if strings.Contains(args[0], "n") {
 			end = ""
 		}
-		escapes = strings.Contains(args[0], "e")
+		escapes = (escapes || strings.Contains(args[0], "e")) && args[0] != "-E"
 		args = args[1:]
 	}
 	text := strings.Join(args, " ")
@@ -803,20 +856,27 @@ func (sh *shell) history() (string, bool, bool) {
 	return yes(text.String())
 }
 
+// programs are the commands with a file of their own in /usr/bin.
+var programs = strings.Fields(`awk base64 bash cat chmod chown crontab curl cut date df dir dmesg docker egrep env find free
+	grep groups head hostname id ip kill less ls lscpu mkdir more nohup nproc passwd printenv printf ps rm scp sed sh
+	sleep sort ss ssh strings stty su sudo systemctl systemd-detect-virt tail tee time top touch tr uname uniq uptime
+	w wc wget who whoami xxd`)
+
 func (sh *shell) which(rest []string) (string, bool, bool) {
-	if len(rest) == 0 {
-		return sh.fail("")
+	out, ok := "", len(rest) > 0
+	for _, name := range rest {
+		switch {
+		case name == "escrow":
+			out += "/usr/local/bin/escrow\n"
+		case name == "dmidecode":
+			out += "/usr/sbin/dmidecode\n"
+		case slices.Contains(programs, name):
+			out += "/usr/bin/" + name + "\n"
+		default:
+			ok = false
+		}
 	}
-	switch rest[0] {
-	case "escrow":
-		return yes("/usr/local/bin/escrow\n")
-	case "curl", "wget", "bash", "sh", "ls", "cat", "grep", "find", "docker", "ssh", "git", "systemd-detect-virt", "lscpu", "dmesg":
-		return yes("/usr/bin/" + rest[0] + "\n")
-	}
-	if rest[0] == "dmidecode" {
-		return yes("/usr/sbin/dmidecode\n")
-	}
-	return sh.fail("")
+	return out, ok, false
 }
 
 // create is touch and mkdir.
@@ -832,7 +892,9 @@ func (sh *shell) create(name string, rest []string) (string, bool, bool) {
 			continue
 		}
 		if name == "touch" {
-			sh.save(f, "", false)
+			if problem := sh.save(f, "", false); problem != "" {
+				sh.fail("touch: cannot touch '" + f + "'" + problem[strings.LastIndex(problem, ": "):])
+			}
 		} else if len(sh.files) < 200 && len(p) < 300 {
 			sh.files[p+"/.keep"] = ""
 		}
@@ -990,8 +1052,8 @@ func basicAuth(login string) string {
 
 // request is what the arguments of curl or wget ask for.
 type request struct {
-	method, body, target, save, auth string
-	head, quiet, loud                bool
+	method, body, target, save, auth, format string
+	head, quiet, loud                        bool
 }
 
 func (r *request) fail(sh *shell, text string) (string, bool, bool) {
@@ -1001,55 +1063,100 @@ func (r *request) fail(sh *shell, text string) (string, bool, bool) {
 	return sh.fail(text)
 }
 
-// takesValue reports whether the argument after a belongs to it.
-func takesValue(name, a string, short bool) bool {
-	return slices.Contains([]string{"--request", "--data", "--data-raw", "--data-binary", "--json", "--header", "--output", "--max-time", "--user-agent", "--connect-timeout", "--user"}, a) ||
-		short && strings.ContainsRune("XdHoOmAu", rune(a[len(a)-1])) && (name != "curl" || a[len(a)-1] != 'O')
-}
+// The options of curl and wget that a value belongs to, in it or behind it.
+var (
+	shortValues = map[string]string{"curl": "AbcCdDeEFhHKmoPQrtTuUwxXyYz", "wget": "aAeiloOPQtTUwX"}
+	longValues  = map[string][]string{
+		"curl": {"cacert", "cert", "config", "connect-timeout", "cookie", "cookie-jar", "data", "data-ascii", "data-binary", "data-raw", "data-urlencode",
+			"form", "header", "interface", "json", "key", "limit-rate", "max-redirs", "max-time", "output", "proxy", "range", "referer", "request", "resolve",
+			"retry", "retry-delay", "retry-max-time", "upload-file", "url", "user", "user-agent", "write-out"},
+		"wget": {"body-data", "header", "method", "output-document", "output-file", "password", "post-data", "post-file", "timeout", "tries", "user", "user-agent"},
+	}
+	// What the short ones that matter here are called in full.
+	curlNames = map[byte]string{'X': "request", 'd': "data", 'o': "output", 'u': "user", 'H': "header", 'w': "write-out", 's': "silent", 'S': "show-error", 'I': "head"}
+	wgetNames = map[byte]string{'O': "output-document", 'q': "quiet"}
+)
 
-func (sh *shell) newRequest(name string, args []string) *request {
+func (sh *shell) newRequest(name string, args []string, stdin string) *request {
 	r := &request{}
+	names := map[string]map[byte]string{"curl": curlNames, "wget": wgetNames}[name]
 	for i := 0; i < len(args); i++ {
-		a, value := args[i], ""
-		short := len(a) > 1 && a[0] == '-' && a[1] != '-'
-		if name == "curl" {
-			r.quiet = r.quiet || a == "--silent" || short && strings.Contains(a, "s")
-			r.loud = r.loud || a == "--show-error" || short && strings.Contains(a, "S")
+		a := args[i]
+		next := func() string { // what is behind the option belongs to it
+			if i+1 < len(args) {
+				i++
+				return args[i]
+			}
+			return ""
 		}
-		if takesValue(name, a, short) && i+1 < len(args) {
-			i++
-			value = args[i]
+		if long, ok := strings.CutPrefix(a, "--"); ok {
+			long, value, given := strings.Cut(long, "=")
+			if !given && slices.Contains(longValues[name], long) {
+				value = next()
+			}
+			r.set(sh, long, value, stdin)
+			continue
 		}
-		r.set(sh, name, a, value, short)
+		if len(a) < 2 || a[0] != '-' {
+			if a != "" {
+				r.target = a
+			}
+			continue
+		}
+		for j := 1; j < len(a); j++ {
+			if strings.IndexByte(shortValues[name], a[j]) < 0 {
+				r.set(sh, names[a[j]], "", stdin)
+				continue
+			}
+			value := a[j+1:]
+			if value == "" {
+				value = next()
+			}
+			r.set(sh, names[a[j]], value, stdin)
+			break
+		}
 	}
 	return r
 }
 
-// set takes one argument, and the value that came with it.
-func (r *request) set(sh *shell, name, a, value string, short bool) {
-	switch {
-	case a == "--request" || short && strings.HasSuffix(a, "X"):
+// set takes one option by its full name, and the value that came with it.
+func (r *request) set(sh *shell, option, value, stdin string) {
+	switch option {
+	case "request", "method":
 		r.method = strings.ToUpper(value)
-	case strings.HasPrefix(a, "--data") || a == "--json" || short && strings.HasSuffix(a, "d"):
-		if f, ok := strings.CutPrefix(value, "@"); ok {
-			value = sh.files[sh.path(f)]
+	case "data", "data-ascii", "data-binary", "data-raw", "data-urlencode", "json", "post-data", "post-file", "body-data":
+		file, named := strings.CutPrefix(value, "@")
+		switch {
+		case option == "post-file":
+			value = sh.files[sh.path(value)]
+		case named && file == "-":
+			value = stdin
+		case named && option != "data-raw":
+			value = sh.files[sh.path(file)]
 		}
-		r.body = value
-		if r.method == "" {
-			r.method = "POST"
+		if r.body != "" {
+			r.body += "&"
 		}
-	case a == "--output" || short && (name == "curl" && strings.HasSuffix(a, "o") || name == "wget" && strings.HasSuffix(a, "O")):
+		r.body += value
+		r.method = firstOf(r.method, "POST")
+	case "output", "output-document":
 		r.save = value
-	case a == "--user" || name == "curl" && short && strings.HasSuffix(a, "u"):
+	case "user":
 		r.auth = basicAuth(value)
-	case a == "--header" || short && strings.HasSuffix(a, "H"):
+	case "header":
 		if k, v, ok := strings.Cut(value, ":"); ok && strings.EqualFold(k, "Authorization") {
 			r.auth = strings.TrimSpace(v)
 		}
-	case short && strings.Contains(a, "I"):
+	case "write-out":
+		r.format = value
+	case "url":
+		r.target = value
+	case "head":
 		r.head = true
-	case len(a) > 0 && a[0] != '-':
-		r.target = a
+	case "silent":
+		r.quiet = true
+	case "show-error":
+		r.loud = true
 	}
 }
 
@@ -1066,8 +1173,8 @@ func unreachable(name string, u *url.URL) string {
 
 // curl can only talk to the trap. For any other address it says what a server
 // without a way out would say, and the log keeps what the visitor wanted.
-func (sh *shell) curl(name string, args []string) (string, bool, bool) {
-	r := sh.newRequest(name, args)
+func (sh *shell) curl(name string, args []string, stdin string) (string, bool, bool) {
+	r := sh.newRequest(name, args, stdin)
 	if r.target == "" {
 		return r.fail(sh, name+": try '"+name+" --help' for more information\n")
 	}
@@ -1076,6 +1183,9 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 	}
 	u, err := url.Parse(r.target)
 	if err != nil || u.Host == "" {
+		if name == "wget" {
+			return r.fail(sh, clean(r.target, 200)+": Invalid host name.\n")
+		}
 		return r.fail(sh, "curl: (3) URL rejected: Malformed input to a URL function\n")
 	}
 	if u.User != nil && r.auth == "" {
@@ -1102,9 +1212,10 @@ func (sh *shell) curl(name string, args []string) (string, bool, bool) {
 		if message != "" {
 			return r.fail(sh, message)
 		}
-		return "", true, false
+		text = ""
 	}
-	return text, true, false
+	code := strconv.Itoa(a.status)
+	return text + strings.NewReplacer("%{http_code}", code, "%{response_code}", code).Replace(unescape(r.format)), true, false
 }
 
 func firstOf(a, b string) string {

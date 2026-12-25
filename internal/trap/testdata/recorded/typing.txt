@@ -271,14 +271,18 @@
   0 "" EOF
   shows 0 ""
 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [true true]
-  0 "" line too long
-  shows 4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 4100 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [true false]
-  0 "" line too long
-  shows 0 ""
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
+  shows 2 "\r\n"
 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [false false]
-  0 "" line too long
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
   shows 0 ""
 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" [false true]
-  0 "" line too long
+  4097 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" <nil>
+  0 "" EOF
   shows 0 ""

@@ -474,7 +474,7 @@ func (s *Store) apply(e Event, at int64) {
 		s.unsealed(v, e)
 	case "lure", "probe":
 		// A player that goes back to the records is checking whether anyone ever finishes.
-		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
+		if len(v.Claims) > 0 && v.Moves > 0 && route(e) == "records" && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
 			s.doubted(v, "went back to the records during a task")
 		}
 	}
@@ -548,7 +548,7 @@ func (s *Store) moved(v *visitor, e Event, at int64) {
 	}
 	best, solved := cab.Best(), cab.Solved()
 	for _, m := range e.Moves {
-		if m == "new" && !cab.Over() {
+		if m == "new" && cab.Spec.Arcade() && !cab.Over() {
 			c.owed = true
 			v.Doubt = cmp.Or(v.Doubt, "started a task over that was going fine")
 		}
@@ -565,8 +565,10 @@ func (s *Store) moved(v *visitor, e Event, at int64) {
 		}
 	}
 	c.temper.judge(cab.Spec.Arcade(), tries, cab.Solved()-solved)
-	if c.misses += tries; cab.Solved() > solved {
+	if cab.Solved() > solved {
 		c.misses = 0
+	} else if !cab.Spec.Arcade() {
+		c.misses += tries
 	}
 	if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
 		c.bonus[e.Cabinet], c.owed = bonusSize, false

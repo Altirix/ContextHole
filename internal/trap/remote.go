@@ -310,10 +310,9 @@ func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) 
 		case c == 27:
 			skipKey(in)
 		case c >= 32 || c == '\t':
-			if len(line) > maxLine {
-				return "", errors.New("line too long")
+			if len(line) <= maxLine { // the rest is dropped, and the shell says that it is too long
+				line = append(line, c)
 			}
-			line = append(line, c)
 			say(string([]byte{c}), echo && show)
 		}
 	}

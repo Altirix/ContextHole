@@ -329,3 +329,61 @@ func TestWikiRecordsKnowNothingOfTheFuture(t *testing.T) {
 		t.Errorf("an access page was edited on %s, before the rotation it speaks of", edited[:10])
 	}
 }
+
+func TestWikiSearchByNameOfASecret(t *testing.T) {
+	w := &wikiView{srv: &Server{}, now: wikiDay}
+	for _, p := range prizes {
+		for _, q := range []string{p.Resource, p.ID + " password"} { // the second is the link in the standby notes
+			found, _ := w.results(q, 0)
+			right := 0
+			for _, x := range found {
+				if serviceOf(x.svc).prize.ID == p.ID {
+					right++
+				}
+			}
+			if right < len(found) || len(found) == 0 {
+				t.Errorf("%q: %d of %d pages are about a service that uses %s", q, right, len(found), p.Resource)
+			}
+		}
+	}
+}
+
+func TestWikiSearchRepeatsNothing(t *testing.T) {
+	w := &wikiView{srv: &Server{}, now: wikiDay}
+	seen, from, again := map[wikiPage]bool{}, 0, 0
+	for range 10 {
+		found, next := w.results("password login", from)
+		for _, p := range found {
+			if seen[p] {
+				again++
+			}
+			seen[p] = true
+		}
+		if from = next; next == 0 {
+			break
+		}
+	}
+	if again > 0 {
+		t.Errorf("%d results came twice in 10 pages", again)
+	}
+}
+
+func TestWikiSearchListsEveryHandover(t *testing.T) {
+	w := &wikiView{srv: &Server{}, now: wikiDay}
+	team := wikiTeams[0]
+	seen, from := map[wikiPage]bool{}, 0
+	for {
+		found, next := w.results(team+" handover runbook", from)
+		for _, p := range found {
+			seen[p] = true
+		}
+		if from = next; next == 0 || len(seen) > 100 {
+			break
+		}
+	}
+	for _, p := range w.handovers(0, 5) {
+		if !seen[p] {
+			t.Errorf("the search leaves out %s", p.link())
+		}
+	}
+}

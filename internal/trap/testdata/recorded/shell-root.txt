@@ -86,6 +86,7 @@ c
 $ ">/tmp/empty; ls -l /tmp" in /root
 -rw-r--r-- 1 root     root         53 Nov 21 09:12 both
 -rw-r--r-- 1 root     root        106 Nov 21 09:12 e
+-rw-r--r-- 1 root     root          0 Nov 21 09:12 empty
 -rw-r--r-- 1 root     root          4 Nov 21 09:12 f
 -rw-r--r-- 1 root     root         53 Nov 21 09:12 o
 -rw-r--r-- 1 root     root          2 Nov 21 09:12 one
@@ -200,6 +201,7 @@ drwxr-xr-x 1 root     root       4096 Nov 21 09:12 bin
 ls: cannot access '/nope': No such file or directory
 both
 e
+empty
 f
 o
 one
@@ -231,17 +233,8 @@ root:x:0:0:root:/root:/bin/bash
 daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
 10.20.0.40 bastion.internal
 deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
-head: cannot open '3' for reading: No such file or directory
-127.0.0.1 localhost
-10.20.0.11 web-01
-10.20.0.20 db-primary.internal
-head: cannot open '/nope' for reading: No such file or directory
-head: cannot open 'x' for reading: No such file or directory
-127.0.0.1 localhost
-10.20.0.11 web-01
-10.20.0.20 db-primary.internal
-10.20.0.31 escrow.internal
-10.20.0.40 bastion.internal
+127head: cannot open '/nope' for reading: No such file or directory
+head: invalid number of lines: 'x'
 [1 1 false ""]
 $ "grep; grep root /etc/passwd; grep -n o /etc/passwd /etc/hosts; grep -c o /etc/passwd /etc/hosts; grep -l root /etc/passwd /etc/hosts; grep -q root /etc/passwd; echo $?; grep -q nobody /etc/passwd; echo $?" in /root/.ssh
 Usage: grep [OPTION]... PATTERNS [FILE]...
@@ -374,7 +367,7 @@ web-01
 Usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]
 awk: line 1: syntax error at or near BEGIN{x}
 awk: /nope: No such file or directory
-
+ca
 
 [0 1 false ""]
 $ "cut -d: -f1,3-4 /etc/passwd; cut -d : -f 6- /etc/passwd; cut -f1 /etc/hosts; cut -d: /etc/passwd; cut -d: -f0 /etc/passwd; cut -d: -f-2 /etc/passwd; cut -d: -fx /etc/passwd; printf 'a\tb\tc\n' | cut -f2,3" in /root/.ssh
@@ -462,6 +455,7 @@ a
 b
 both
 e
+empty
 f
 o
 one
@@ -754,6 +748,7 @@ b
 both
 d
 e
+empty
 f
 new
 o
@@ -772,6 +767,7 @@ a
 b
 both
 e
+empty
 f
 o
 one

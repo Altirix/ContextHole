@@ -180,25 +180,21 @@ type Follower struct {
 // has seen, so that a restart does not repeat an alert, and what happened in between
 // still raises one. Alerts that waited to be posted when it stopped are only in the journal.
 func Follow(dir, mark string, alert func(kind, text string, e Event)) *Follower {
-	f := &Follower{dir: dir, mark: filepath.Clean(mark), alert: alert, first: time.Now(), since: time.Now()}
+	now := time.Now()
+	f := &Follower{dir: dir, mark: filepath.Clean(mark), alert: alert, first: now, since: now}
 	b, err := os.ReadFile(f.mark)
 	if err == nil {
 		if t, err := time.Parse(time.RFC3339Nano, string(bytes.TrimSpace(b))); err == nil && t.Before(f.since.Add(pulseLate)) {
 			f.since = t
 		}
 	} else if errors.Is(err, fs.ErrNotExist) { // or the next start would not know that this one was here
-		if err := remember(f.mark, f.since); err != nil {
+		if err := os.WriteFile(filepath.Clean(mark), []byte(now.Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
 			slog.Error("could not write down what was seen", "err", err)
 		}
 	}
 	f.saved, f.lost = f.since, f.since
 	f.Store = f.empty()
 	return f
-}
-
-// remember writes down that everything until then was seen.
-func remember(mark string, t time.Time) error {
-	return os.WriteFile(filepath.Clean(mark), []byte(t.Format(time.RFC3339Nano)+"\n"), 0o600)
 }
 
 func (f *Follower) empty() *Store {
@@ -323,7 +319,7 @@ func (f *Follower) read(now time.Time, most int64) error {
 		return nil
 	}
 	f.saved = latest
-	return remember(f.mark, latest)
+	return os.WriteFile(f.mark, []byte(latest.Format(time.RFC3339Nano)+"\n"), 0o600)
 }
 
 // eventTypes are the events that the trap writes.

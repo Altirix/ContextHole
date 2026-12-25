@@ -216,3 +216,24 @@ func TestInventoryOnSeveralLinesIsNoDoubt(t *testing.T) {
 		}
 	}
 }
+
+func TestStandbyIsNoRecord(t *testing.T) {
+	r := newRig(t, 1<<24)
+	const ip = "192.0.2.1"
+	id := r.enter(`{"resource":"db-primary"}`, ip)
+	r.do("POST", "/recovery/claims/"+id+"/host-chain", `{"input":["ls"]}`, ip)
+	r.do("GET", "/recovery/standby", "", ip)
+	if d := r.visitor(ip).Doubt; d != "" {
+		t.Errorf("asking for the standby without its login counts as doubt: %q", d)
+	}
+}
+
+func TestTheNonceNewIsNoDoubt(t *testing.T) {
+	r := newRig(t, 1<<24)
+	const ip = "192.0.2.1"
+	id := r.enter(`{"resource":"db-primary"}`, ip)
+	r.do("POST", "/recovery/claims/"+id+"/hash-gate", `{"input":["new"]}`, ip)
+	if d := r.visitor(ip).Doubt; d != "" {
+		t.Errorf("the nonce \"new\" counts as doubt: %q", d)
+	}
+}

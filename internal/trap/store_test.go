@@ -383,3 +383,83 @@ func TestPlacesOfForgottenMovesAreGivenBack(t *testing.T) {
 		t.Errorf("player still there: %v, %d places are counted and %d are kept", p.visitors["player"] != nil, p.indexed, have)
 	}
 }
+
+func TestExpireKeepsEditionAndOpening(t *testing.T) {
+	for _, copied := range []bool{false, true} {
+		r := newRig(t, 1<<22)
+		now := time.Now().UTC()
+		write := func(days int) {
+			if err := r.store.record(Event{T: now.AddDate(0, 0, days), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(-100)
+		write(-99) // only this one can go
+		write(-1)
+		write(0)
+		if got := r.store.visitors["v"].Edition; got != Edition {
+			t.Fatal(got)
+		}
+		if copied {
+			if err := ExpireCopy(r.dir, 90*24*time.Hour, now); err != nil {
+				t.Fatal(err)
+			}
+		} else if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
+			t.Fatal(n, err)
+		}
+		p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
+		p.catchUp()
+		if got := p.visitors["v"].Edition; got != Edition {
+			t.Errorf("copy %v: the dashboard says edition %d, the trap gave it %d", copied, got, Edition)
+		}
+	}
+}
+
+func TestExpiredHeadersAreLoggedAgain(t *testing.T) {
+	r := newRig(t, 1<<22)
+	now := time.Now().UTC()
+	write := func(at time.Time) {
+		if err := r.store.record(Event{T: at, Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x", Headers: []string{"Accept: a"}, Print: "ja4 x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.log(Event{T: now.AddDate(0, 0, -101), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/first"})
+	write(now.AddDate(0, 0, -100))
+	write(now.AddDate(0, 0, -1))
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	write(now)
+	if log := r.logged(); !slices.ContainsFunc(log, func(e Event) bool { return e.Headers != nil && e.Print != "" }) {
+		t.Errorf("no line of the log has the headers or the fingerprint: %+v", log)
+	}
+}
+
+func TestExpireChargesWhatCameMeanwhile(t *testing.T) {
+	r := newRig(t, 1<<26)
+	now := time.Now().UTC()
+	for i := range 6000 {
+		_ = r.store.record(Event{T: now.AddDate(0, 0, -100), Type: "probe", Visitor: fmt.Sprint("old", i%50), IP: fmt.Sprintf("198.51.100.%d", i%50), Path: "/" + strings.Repeat("o", 400)})
+	}
+	stop, done := make(chan bool), make(chan bool)
+	go func() {
+		defer close(done)
+		for range 1500 {
+			select {
+			case <-stop:
+				return
+			default:
+				r.srv.note(Event{T: time.Now().UTC(), Type: "probe", IP: "192.0.2.1", Path: "/new"})
+			}
+		}
+	}()
+	_, err := r.store.Expire(now.AddDate(0, 0, -90))
+	close(stop)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.store.spent["192.0.2.1"]; got != r.store.size {
+		t.Errorf("the log has %d bytes of the only address in it, and %d are charged", r.store.size, got)
+	}
+}

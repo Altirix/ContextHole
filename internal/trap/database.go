@@ -390,10 +390,12 @@ func (s *pgSession) describe(f *fields) *sqlError {
 		s.send('t', b)
 	}
 	r, e := s.do(s.db, q, false)
-	if e == nil {
-		s.columns(r)
+	if e != nil { // the client does not get to execute it, so this is the time to log it
+		_, e = s.do(s.db, q, true)
+		return e
 	}
-	return e
+	s.columns(r)
+	return nil
 }
 
 func (s *pgSession) execute(f *fields) *sqlError {

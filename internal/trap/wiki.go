@@ -550,7 +550,7 @@ func (q *wikiQuery) add(word string) {
 	case wikiWords[one] != nil:
 		q.kinds = append(q.kinds, wikiWords[one]...)
 	case wikiSecrets[word] != "":
-		q.prize = wikiSecrets[word]
+		q.prize = cmp.Or(q.prize, wikiSecrets[word])
 	default:
 		return
 	}
@@ -572,7 +572,12 @@ func (q *wikiQuery) services() (fits []int) {
 
 // order is the kinds of page to list for each service.
 func (q *wikiQuery) order() []wikiKind {
-	kinds := q.kinds
+	kinds := []wikiKind{}
+	for _, k := range q.kinds { // two words may ask for the same
+		if !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
+	}
 	if len(kinds) == 0 {
 		kinds = []wikiKind{wikiService, wikiAccess, wikiIncident, wikiRunbook, wikiChange}
 		if q.prize != "" {
@@ -590,6 +595,11 @@ func (q *wikiQuery) order() []wikiKind {
 func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	words := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
 	ask := wikiQuery{host: -1}
+	for _, p := range prizes { // its full name first, or each word of it would ask for something else
+		if name := strings.Join(words, "-"); name == p.Resource {
+			ask.prize, ask.known, words = p.ID, true, nil
+		}
+	}
 	for _, word := range words[:min(len(words), 12)] {
 		if p, ok := w.ticket(word); ok {
 			if start > 0 {
@@ -609,8 +619,8 @@ func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	// One round has a page of each kind for each service. Later rounds go back in time.
 	size := len(fits) * len(kinds)
 	for i := start; i < start+20*wikiFound; i++ {
-		p, ok, end := w.result(wikiPage{kinds[i%len(kinds)], fits[i/len(kinds)%len(fits)], 0}, i, i/size, ask.host)
-		if end {
+		p, ok, end := w.result(wikiPage{kinds[i%len(kinds)], fits[i/len(kinds)%len(fits)], 0}, i/len(kinds), i/size, ask.host)
+		if end && len(kinds) == 1 { // the other kinds may go on
 			return out, 0
 		}
 		if !ok {
@@ -626,7 +636,7 @@ func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	return out, 0
 }
 
-// result picks the page at place i of a list, for the kind and the service in p. There may
+// result picks the page for place i of a list of one kind, for the kind and the service in p. There may
 // be none in this round, and at the end there are none in later rounds either.
 func (w *wikiView) result(p wikiPage, i, round, host int) (_ wikiPage, ok, end bool) {
 	switch p.kind {

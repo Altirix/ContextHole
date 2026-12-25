@@ -46,12 +46,11 @@
     ["1003"]
 > "select distinct plan from customers limit 5"
   [{kind:0 text:select} {kind:0 text:distinct} {kind:0 text:plan} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:5}] []
-  ["plan"] SELECT 5
-    ["team"]
+  ["plan"] SELECT 4
     ["team"]
     ["business"]
-    ["team"]
-    ["team"]
+    ["starter"]
+    ["enterprise"]
 > "select count(*) from customers"
   [{kind:0 text:select} {kind:0 text:count} {kind:3 text:(} {kind:3 text:*} {kind:3 text:)} {kind:0 text:from} {kind:0 text:customers}] []
   ["count"] SELECT 1
@@ -284,7 +283,7 @@
   42703 column "nope" does not exist
 > "select id from customers order by 99"
   [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:2 text:99}] []
-  42703 column "99" does not exist
+  42P10 ORDER BY position 99 is not in select list
 > "select id from customers order id"
   [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:id}] []
   57014 canceling statement due to statement timeout
@@ -298,7 +297,7 @@
   ["id"] SELECT 0
 > "select id from customers limit x"
   [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:0 text:x}] []
-  ["id"] SELECT 0
+  57014 canceling statement due to statement timeout
 > "select id from customers offset -5"
   [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:offset} {kind:3 text:-} {kind:2 text:5}] []
   57014 canceling statement due to statement timeout

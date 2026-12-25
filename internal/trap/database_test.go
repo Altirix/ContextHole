@@ -320,3 +320,49 @@ func TestAuditLogIsInOrder(t *testing.T) {
 		}
 	}
 }
+
+// What libpq's PQexecParams, psycopg 3, pgx and JDBC send: parse, bind, describe, execute, sync.
+func TestFailedPreparedStatementsAreLogged(t *testing.T) {
+	r := newRig(t, 1<<22)
+	c := databaseClients(t, r)()
+	for _, q := range []string{"select 1", "drop table customers", "select pg_read_file('/etc/passwd')", "copy x from program 'id'"} {
+		c.send("P", "\x00"+q+"\x00\x00\x00")
+		c.send("B", "\x00\x00\x00\x00\x00\x00\x00\x00")
+		c.send("D", "P\x00")
+		c.send("E", "\x00\x00\x00\x00\x00")
+		c.send("S", "")
+		c.until('Z')
+		logged := false
+		for _, e := range r.locked() {
+			logged = logged || e.Type == "query" && e.Body == q
+		}
+		if !logged {
+			t.Errorf("%q was answered and is not in the log", q)
+		}
+	}
+}
+
+// Correct queries may get the right answer or the timeout, but no wrong answer and no error
+// that says the query is wrong. See the comment of errTimeout.
+func TestCorrectQueries(t *testing.T) {
+	db := newDatabase(newRig(t, 1<<22))
+	for q, rows := range map[string]int{
+		"select distinct plan from customers":                  4,
+		"select id from customers limit all":                   412,
+		"select distinct plan from customers limit 3 offset 2": 2,
+		"select count(*) from customers limit 0":               0,
+		"select count(*) from customers offset 1 row":          0,
+		"select company as c from customers order by c":        412,
+		"select id from customers order by random() limit 1":   1,
+		"select id from customers where lower(country) = 'de'": -1,
+		"select id from customers where length(company) > 3":   412,
+	} {
+		res, err := db.query(q)
+		switch {
+		case err != nil && err != errTimeout:
+			t.Errorf("%q: %s %s", q, err.code, err.message)
+		case err == nil && rows >= 0 && len(res.rows) != rows:
+			t.Errorf("%q: %d rows, want %d", q, len(res.rows), rows)
+		}
+	}
+}

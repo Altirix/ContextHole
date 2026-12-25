@@ -249,3 +249,14 @@ func TestArcadeTextsAreTrue(t *testing.T) {
 		}
 	}
 }
+
+func TestArcadeMovesAreNoGuesses(t *testing.T) {
+	r := newRig(t, 1<<24)
+	const ip = "192.0.2.1"
+	id := r.enter(`{"resource":"db-primary"}`, ip)
+	r.store.claims[id].temper.offered = 1
+	r.do("POST", "/recovery/claims/"+id+"/stacker", `{"moves":["left","left","right","down","down","down","left","down","down","down","down","down"]}`, ip)
+	if got := r.store.signals(r.visitor(ip))["guessing"]; got != "" {
+		t.Errorf("12 moves in an arcade game and no answer: %q", got)
+	}
+}
