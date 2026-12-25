@@ -62,7 +62,7 @@ func settings(t *testing.T, set map[string]string) {
 }
 
 // started runs one side until the end of the test.
-func started(t *testing.T, side func(*listeners) error) (*listeners, error) {
+func started(t *testing.T, side func(*listeners) error) error {
 	t.Helper()
 	l := &listeners{failed: make(chan error, 9)}
 	err := side(l)
@@ -74,7 +74,7 @@ func started(t *testing.T, side func(*listeners) error) (*listeners, error) {
 			_ = c.Close()
 		}
 	})
-	return l, err
+	return err
 }
 
 func TestSecretsComeFromTheSettingOrAFile(t *testing.T) {
@@ -167,7 +167,7 @@ func TestBadSettingsStopTheStart(t *testing.T) {
 			settings(t, map[string]string{"CH_DATA": dir, "CH_PANEL_DATA": dir, "CH_TRAP_ADDR": "none", "CH_DASH_ADDR": "127.0.0.1:0",
 				"CH_PULL_ADDR": "192.0.2.1:22", "CH_PULL_KEY": "key"})
 			t.Setenv(c.name, c.value)
-			_, err := started(t, c.side)
+			err := started(t, c.side)
 			if err == nil {
 				t.Fatal("it starts")
 			}
@@ -181,11 +181,11 @@ func TestBadSettingsStopTheStart(t *testing.T) {
 // A trap may have only a shell, and must not open a port that nobody asked for.
 func TestATrapWithoutAWebSide(t *testing.T) {
 	settings(t, map[string]string{"CH_DATA": folder(t, "data"), "CH_TRAP_ADDR": "none", "CH_SSH_ADDR": "127.0.0.1:0"})
-	busy, err := net.Listen("tcp", ":8080") // the default, which would now fail
+	busy, err := net.Listen("tcp", "127.0.0.1:8080") // the default, which would now fail
 	if err == nil {
-		defer busy.Close()
+		defer func() { _ = busy.Close() }()
 	}
-	if _, err := started(t, startTrap); err != nil {
+	if err := started(t, startTrap); err != nil {
 		t.Fatal(err)
 	}
 	for tries := 0; ; tries++ {
@@ -213,7 +213,7 @@ func TestOnlyTheChosenAlertsArePosted(t *testing.T) {
 			write(t, filepath.Join(dir, "events.jsonl"), fmt.Sprintf(`{"t":%q,"type":"lure","visitor":"aa","ip":"192.0.2.1","placement":"web-01","prize":"db"}`+"\n",
 				now.Add(-time.Minute).Format(time.RFC3339Nano)))
 			settings(t, map[string]string{"CH_DATA": dir, "CH_PANEL_DATA": panel, "CH_ALERTS": c.alerts, "CH_WEBHOOK_URL": hook.URL, "CH_DASH_ADDR": "127.0.0.1:0"})
-			if _, err := started(t, startPanel); err != nil {
+			if err := started(t, startPanel); err != nil {
 				t.Fatal(err)
 			}
 			posted := false
@@ -237,11 +237,11 @@ func TestHealthAsksWhereTheDashboardListens(t *testing.T) {
 		}
 		w.WriteHeader(status)
 	}))
-	l, err := net.Listen("tcp", "0.0.0.0:0")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Listener.Close()
+	_ = s.Listener.Close()
 	s.Listener = l
 	s.Start()
 	defer s.Close()
@@ -274,7 +274,7 @@ func TestHealthAsksWhereTheDashboardListens(t *testing.T) {
 	}
 	own := &http.Server{Handler: http.NotFoundHandler(), ReadHeaderTimeout: time.Second}
 	go func() { _ = own.Serve(other) }()
-	defer own.Close()
+	defer func() { _ = own.Close() }()
 	t.Setenv("CH_DASH_ADDR", other.Addr().String())
 	if err := health(panel); err == nil || err.Error() != "status 404" {
 		t.Errorf("another server was asked: %v", err)

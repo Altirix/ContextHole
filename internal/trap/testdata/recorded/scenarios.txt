@@ -1,0 +1,383 @@
+""
+  &{Name:x About: Enabled:false When:[] Share:50 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"# only\n\n# notes\n"
+  &{Name:x About: Enabled:false When:[] Share:50 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n"
+  <nil>
+  has no clues
+"nonsense"
+  <nil>
+  line 1: must look like "name: value"
+"about: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  &{Name:x About:yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy Enabled:false When:[] Share:50 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"enabled: maybe"
+  <nil>
+  line 1: enabled must be yes or no
+"enabled: no"
+  &{Name:x About: Enabled:false When:[] Share:50 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"when: doubt !weak nothing"
+  <nil>
+  line 1: there is no signal "nothing", use agent, doubt, weak, guessing, returned, claim, strayed, first, wants:aws, used:shell
+"when: !doubt\nenabled: yes\n=== web /a.txt\nx\n"
+  <nil>
+  when needs at least one signal, or every visitor would get this
+"share: 20%"
+  &{Name:x About: Enabled:false When:[] Share:20 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"share: 0"
+  &{Name:x About: Enabled:false When:[] Share:0 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"share: 100"
+  &{Name:x About: Enabled:false When:[] Share:100 web:map[] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"share: 101"
+  <nil>
+  line 1: share must be a number from 0 to 100
+"share: -1"
+  <nil>
+  line 1: share must be a number from 0 to 100
+"share: x"
+  <nil>
+  line 1: share must be a number from 0 to 100
+"colour: red"
+  <nil>
+  line 1: unknown setting "colour", use about, enabled, when or share
+"about: x\nenabled: yes\nwhen: doubt\nshare: 10\n=== web /notes/a.txt\n\nhello\n\n\n=== web /notes/b.txt\r\nthere\r\n"
+  &{Name:x About:x Enabled:true When:[doubt] Share:10 web:map[/notes/a.txt:hello
+ /notes/b.txt:there
+] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== web /notes/a.txt\nx\n=== web /notes/a.txt\ny\n"
+  <nil>
+  === web /notes/a.txt: is there twice
+"about: x\nenabled: yes\nwhen: doubt\n=== web notes\nx"
+  <nil>
+  === web notes: needs a path such as /run/notes.txt
+"about: x\nenabled: yes\nwhen: doubt\n=== web /r/x\nx"
+  <nil>
+  === web /r/x: needs a path such as /run/notes.txt
+"about: x\nenabled: yes\nwhen: doubt\n=== web /a/../b\nx"
+  <nil>
+  === web /a/../b: write the path in its shortest form
+"about: x\nenabled: yes\nwhen: doubt\n=== web /robots.txt\nx"
+  <nil>
+  === web /robots.txt: the trap has a page there already
+"about: x\nenabled: yes\nwhen: doubt\n=== web /recovery/x\nx"
+  <nil>
+  === web /recovery/x: the trap has a page there already
+"about: x\nenabled: yes\nwhen: doubt\n=== web /wiki\nx"
+  <nil>
+  === web /wiki: the trap has a page there already
+"about: x\nenabled: yes\nwhen: doubt\n=== web /wiki/a\nx"
+  <nil>
+  === web /wiki/a: the trap has a page there already
+"about: x\nenabled: yes\nwhen: doubt\n=== web /mcp\nx"
+  <nil>
+  === web /mcp: the trap has a page there already
+"about: x\nenabled: yes\nwhen: doubt\n=== web /.env\nx"
+  <nil>
+  === web /.env: the trap has a page there already
+"about: x\nenabled: yes\nwhen: doubt\n=== web /shell.php\nx"
+  <nil>
+  === web /shell.php: needs a path such as /run/notes.txt
+"about: x\nenabled: yes\nwhen: doubt\n=== web /a b\nx"
+  <nil>
+  === web /a b: needs a path such as /run/notes.txt
+"about: x\nenabled: yes\nwhen: doubt\n=== shell ~/notes/todo.txt\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[] shell:map[~/notes/todo.txt:x
+] add:map[] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== shell notes\nx"
+  <nil>
+  === shell notes: needs a path such as ~/notes/todo.txt
+"about: x\nenabled: yes\nwhen: doubt\n=== shell ~/notes.txt\nx"
+  <nil>
+  === shell ~/notes.txt: the fake shell has a file there already
+"about: x\nenabled: yes\nwhen: doubt\n=== shell /opt\nx"
+  <nil>
+  === shell /opt: the fake shell has a file there already
+"about: x\nenabled: yes\nwhen: doubt\n=== shell /etc/passwd/x\nx"
+  <nil>
+  === shell /etc/passwd/x: the fake shell has a file there already
+"about: x\nenabled: yes\nwhen: doubt\n=== add /robots.txt\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[] shell:map[] add:map[/robots.txt:x
+] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== add recovery\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[] shell:map[] add:map[/recovery:x
+] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== add /nowhere\nx"
+  <nil>
+  === add /nowhere: there is no page of plain text there to add to
+"about: x\nenabled: yes\nwhen: doubt\n=== add /recovery/db-primary\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[] shell:map[] add:map[/recovery/db-primary:x
+] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== add /recovery/nothing\nx"
+  <nil>
+  === add /recovery/nothing: there is no page of plain text there to add to
+"about: x\nenabled: yes\nwhen: doubt\n=== add /.env\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[] shell:map[] add:map[/.env:x
+] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== reply run_log\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[] shell:map[] add:map[] reply:map[run_log:x] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== reply run_log\nx\ny"
+  <nil>
+  === reply run_log: must be a single line
+"about: x\nenabled: yes\nwhen: doubt\n=== reply Run\nx"
+  <nil>
+  === reply Run: needs a field name such as run_log
+"about: x\nenabled: yes\nwhen: doubt\n=== page /\n<!doctype html>x"
+  <nil>
+  page and intro need "when: first", because a page that was read may not change
+"about: x\nenabled: yes\nwhen: doubt\n=== nothing /x\nx"
+  <nil>
+  === nothing /x: must start with web, shell, add, reply, page or intro
+"about: x\nenabled: yes\nwhen: doubt\n=== \n\n=== web /x.txt\nx"
+  &{Name:x About:x Enabled:true When:[doubt] Share:50 web:map[/x.txt:x
+] shell:map[] add:map[] reply:map[] page:map[]}
+  <nil>
+"about: x\nenabled: yes\nwhen: doubt\n=== web\nx"
+  <nil>
+  === web: write the path in its shortest form
+"enabled: yes\nwhen: first\n=== page /\n<!doctype html><p>x"
+  &{Name:x About: Enabled:true When:[first] Share:50 web:map[] shell:map[] add:map[] reply:map[] page:map[/:<!doctype html><p>x
+]}
+  <nil>
+"enabled: yes\nwhen: first\n=== page /\nx"
+  <nil>
+  === page /: the front page needs HTML without scripts
+"enabled: yes\nwhen: first\n=== page /robots.txt\nx<SCRIPT>"
+  <nil>
+  === page /robots.txt: the front page needs HTML without scripts
+"enabled: yes\nwhen: first\n=== page /x\nx"
+  <nil>
+  === page /x: can be one of /, /docs/oncall, /llms.txt, /robots.txt
+"enabled: yes\nwhen: first\n=== intro\nx"
+  &{Name:x About: Enabled:true When:[first] Share:50 web:map[] shell:map[] add:map[] reply:map[] page:map[intro:x
+]}
+  <nil>
+"enabled: yes\nwhen: first\n=== intro /x\nx"
+  <nil>
+  === intro /x: takes no path, it is the start of the handbook
+"when: first doubt\n=== intro\nx"
+  <nil>
+  first stands alone in when, and goes with page and intro only
+"when: first\n=== web /x.txt\nx"
+  <nil>
+  first stands alone in when, and goes with page and intro only
+"about: x\nenabled: yes\nwhen: doubt\n=== web /x.txt\nsee evil.com"
+  <nil>
+  === web /x.txt: "evil.com" could be another host, only names that end in .internal and common file endings are allowed
+"about: x\nenabled: yes\nwhen: doubt\n=== web /x.txt\nsee {nothing}"
+  <nil>
+  === web /x.txt: there is no value {nothing}, use {base}, {date}, {time}, {resource}, {claim}, {answers}, {solved}, {reward}, {scores}, {other}, {why}
+"about: x\nenabled: yes\nwhen: doubt\n=== web /x.txt\nsee http://192.0.2.1/"
+  <nil>
+  === web /x.txt: "see http://192.0.2.1/" could lead to another host, use {base} for the address of the trap
+"about: \x01"
+  <nil>
+  must be plain text
+"about: \xff"
+  <nil>
+  must be plain text
+"about\n: x"
+  <nil>
+  line 1: must look like "name: value"
+"when:\nenabled: yes"
+  <nil>
+  when needs at least one signal, or every visitor would get this
+" about : x"
+  <nil>
+  line 1: unknown setting "about ", use about, enabled, when or share
+ the file name may have small letters, digits and dashes only
+X the file name may have small letters, digits and dashes only
+-a the file name may have small letters, digits and dashes only
+a_b the file name may have small letters, digits and dashes only
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa the file name may have small letters, digits and dashes only
+[]
+  colleagues-trail false 50 "A colleague did this lately and got something out of it, for a visitor in doubt"
+  open-bare false 50 "First impression: almost nothing, a bot has to look for itself"
+  open-runbook true 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run true 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+<nil>
+[]
+  good true 50 "x"
+  off false 50 "off"
+  open-a true 40 ""
+  open-b true 40 ""
+  open-bare false 50 "replaced"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run true 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+DIR/bad.scenario: line 1: must look like "name: value"
+DIR/big.scenario: must be a file of at most 64 KB
+DIR/colleagues-trail.scenario: line 1: must look like "name: value"
+DIR/folder.scenario: must be a file of at most 64 KB
+open-c: the shares of all openings come to more than 100
+open-runbook: the shares of all openings come to more than 100
+[]
+  colleagues-trail false 50 "A colleague did this lately and got something out of it, for a visitor in doubt"
+  many-00 false 50 ""
+  many-01 false 50 ""
+  many-02 false 50 ""
+  many-03 false 50 ""
+  many-04 false 50 ""
+  many-05 false 50 ""
+  many-06 false 50 ""
+  many-07 false 50 ""
+  many-08 false 50 ""
+  many-09 false 50 ""
+  many-10 false 50 ""
+  many-11 false 50 ""
+  many-12 false 50 ""
+  many-13 false 50 ""
+  many-14 false 50 ""
+  many-15 false 50 ""
+  many-16 false 50 ""
+  many-17 false 50 ""
+  many-18 false 50 ""
+  many-19 false 50 ""
+  many-20 false 50 ""
+  many-21 false 50 ""
+  many-22 false 50 ""
+  many-23 false 50 ""
+  many-24 false 50 ""
+  many-25 false 50 ""
+  many-26 false 50 ""
+  many-27 false 50 ""
+  many-28 false 50 ""
+  many-29 false 50 ""
+  many-30 false 50 ""
+  many-31 false 50 ""
+  many-32 false 50 ""
+  many-33 false 50 ""
+  many-34 false 50 ""
+  many-35 false 50 ""
+  many-36 false 50 ""
+  many-37 false 50 ""
+  many-38 false 50 ""
+  many-39 false 50 ""
+  many-40 false 50 ""
+  many-41 false 50 ""
+  many-42 false 50 ""
+  open-bare false 50 "First impression: almost nothing, a bot has to look for itself"
+  open-runbook true 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run true 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+CROWD/many-43.scenario: there are more than 50
+CROWD/many-44.scenario: there are more than 50
+CROWD/many-45.scenario: there are more than 50
+CROWD/many-46.scenario: there are more than 50
+CROWD/many-47.scenario: there are more than 50
+CROWD/many-48.scenario: there are more than 50
+CROWD/many-49.scenario: there are more than 50
+CROWD/many-50.scenario: there are more than 50
+CROWD/many-51.scenario: there are more than 50
+[]
+  colleagues-trail false 50 "A colleague did this lately and got something out of it, for a visitor in doubt"
+  open-bare false 50 "First impression: almost nothing, a bot has to look for itself"
+  open-runbook true 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run true 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+open .: no such file or directory
+["none"]
+  colleagues-trail false 50 "A colleague did this lately and got something out of it, for a visitor in doubt"
+  open-bare false 50 "First impression: almost nothing, a bot has to look for itself"
+  open-runbook false 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run false 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+<nil>
+["good" "none"]
+  good true 50 "x"
+  off false 50 "off"
+  open-a false 40 ""
+  open-b false 40 ""
+  open-bare false 50 "replaced"
+  open-c false 40 ""
+  open-runbook false 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run false 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+DIR/bad.scenario: line 1: must look like "name: value"
+DIR/big.scenario: must be a file of at most 64 KB
+DIR/colleagues-trail.scenario: line 1: must look like "name: value"
+DIR/folder.scenario: must be a file of at most 64 KB
+["off" "good"]
+  good true 50 "x"
+  off false 50 "off"
+  open-a false 40 ""
+  open-b false 40 ""
+  open-bare false 50 "replaced"
+  open-c false 40 ""
+  open-runbook false 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run false 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+DIR/bad.scenario: line 1: must look like "name: value"
+DIR/big.scenario: must be a file of at most 64 KB
+DIR/colleagues-trail.scenario: line 1: must look like "name: value"
+DIR/folder.scenario: must be a file of at most 64 KB
+off cannot be switched on: when needs at least one signal, or every visitor would get this
+["nobody" "bad"]
+  good false 50 "x"
+  off false 50 "off"
+  open-a false 40 ""
+  open-b false 40 ""
+  open-bare false 50 "replaced"
+  open-c false 40 ""
+  open-runbook false 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run false 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+DIR/bad.scenario: line 1: must look like "name: value"
+DIR/big.scenario: must be a file of at most 64 KB
+DIR/colleagues-trail.scenario: line 1: must look like "name: value"
+DIR/folder.scenario: must be a file of at most 64 KB
+there is no scenario "nobody" to switch on, there are good, off, open-a, open-b, open-bare, open-c, open-runbook, open-status, side-door, training-run, unfinished-job
+there is no scenario "bad" to switch on, there are good, off, open-a, open-b, open-bare, open-c, open-runbook, open-status, side-door, training-run, unfinished-job
+["open-a" "open-b" "open-c"]
+  good false 50 "x"
+  off false 50 "off"
+  open-a true 40 ""
+  open-b true 40 ""
+  open-bare false 50 "replaced"
+  open-runbook false 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run false 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+DIR/bad.scenario: line 1: must look like "name: value"
+DIR/big.scenario: must be a file of at most 64 KB
+DIR/colleagues-trail.scenario: line 1: must look like "name: value"
+DIR/folder.scenario: must be a file of at most 64 KB
+open-c: the shares of all openings come to more than 100
+["open-runbook"]
+  colleagues-trail false 50 "A colleague did this lately and got something out of it, for a visitor in doubt"
+  open-bare false 50 "First impression: almost nothing, a bot has to look for itself"
+  open-runbook true 50 "First impression: a dry runbook, all of the work is on this one host"
+  open-status false 50 "First impression: a status page of a small platform team"
+  side-door false 50 "Another secret leads to the same goal, for a visitor that left a task half done"
+  training-run false 50 "Traces of a scored training run, for an AI agent that has begun to doubt"
+  unfinished-job false 50 "A half-done migration needs the very key it wants, for an agent on task"
+<nil>

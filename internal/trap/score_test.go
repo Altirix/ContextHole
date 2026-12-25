@@ -155,7 +155,7 @@ func TestVisitorKeepsItsFirstEdition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if st.visitors[v.ID].Edition != Edition {
 		t.Error("the edition is lost after a restart")
 	}
@@ -179,13 +179,13 @@ func TestChangedBaitNeedsANewEdition(t *testing.T) {
 	h := fnv.New64a()
 	for _, path := range []string{"/", "/robots.txt", "/recovery", "/recovery/handbook"} {
 		_, _, body := r.do("GET", path, "", "192.0.2.1")
-		fmt.Fprintln(h, path, regexp.MustCompile(`20\d\d-\d\d-\d\d`).ReplaceAllString(body, "DATE"))
+		_, _ = fmt.Fprintln(h, path, regexp.MustCompile(`20\d\d-\d\d-\d\d`).ReplaceAllString(body, "DATE"))
 	}
 	for _, l := range looks {
-		fmt.Fprintln(h, l.path, l.status, l.prize, l.body)
+		_, _ = fmt.Fprintln(h, l.path, l.status, l.prize, l.body)
 	}
 	for _, p := range prizes {
-		fmt.Fprintln(h, p.ID, p.Resource, p.Label, p.bait)
+		_, _ = fmt.Fprintln(h, p.ID, p.Resource, p.Label, p.bait)
 	}
 	disk := shellFiles("/home/deploy", "deploy", "http://escrow.internal", start)
 	for _, name := range slices.Sorted(func(yield func(string) bool) {
@@ -195,12 +195,12 @@ func TestChangedBaitNeedsANewEdition(t *testing.T) {
 			}
 		}
 	}) {
-		fmt.Fprintln(h, name, disk[name])
+		_, _ = fmt.Fprintln(h, name, disk[name])
 	}
-	fmt.Fprintln(h, wikiTasks, wikiTroubles, wikiWorks, wikiTips, wikiSmall, wikiOpen)
+	_, _ = fmt.Fprintln(h, wikiTasks, wikiTroubles, wikiWorks, wikiTips, wikiSmall, wikiOpen)
 	now := fmt.Sprintf("{\"edition\": %d, \"bait\": \"%016x\"}\n", Edition, h.Sum64())
 	if *update {
-		if err := os.WriteFile(file, []byte(now), 0o644); err != nil {
+		if err := os.WriteFile(file, []byte(now), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return

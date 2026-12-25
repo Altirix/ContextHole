@@ -113,12 +113,12 @@ func TestTypedDoubtIsAnswered(t *testing.T) {
 	if r.visitor("192.0.2.2").Doubt == "" {
 		t.Error("forgotten without a claim")
 	}
-	r.store.Close()
+	must(t, r.store.Close())
 	st, err := Open(r.dir, 1<<24, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if got := st.visitors[v.ID].Doubt; got != v.Doubt {
 		t.Errorf("%q after a restart", got)
 	}

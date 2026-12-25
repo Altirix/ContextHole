@@ -1,5 +1,7 @@
 # The rules for the Go code. Run: go tool -modfile=.github/tools/go.mod golangci-lint run
-# A nolint comment must name the linter and give the reason.
+# They have no exceptions. A nolint comment must name the linter and say why the code cannot
+# do without, and there are four: MD5 is part of HASSH (two), the cookie of a dashboard
+# without TLS, and pages that are escaped where they are made.
 version: "2"
 
 linters:
@@ -24,6 +26,7 @@ linters:
     - nilnesserr
     - nolintlint
     - nosprintfhostport
+    - predeclared
     - reassign
     - sloglint
     - unconvert
@@ -32,9 +35,7 @@ linters:
     - wastedassign
   settings:
     staticcheck:
-      # ST1005 forbids punctuation in error strings. Some of our "errors" are fake shell and
-      # tool output that must look exactly like the real thing. QF is a matter of taste.
-      checks: [all, -ST1005, -QF*]
+      checks: [all]
     gocognit:
       min-complexity: 30
     funlen:
@@ -44,50 +45,6 @@ linters:
     nolintlint:
       require-explanation: true
       require-specific: true
-    errcheck:
-      # A visitor that hangs up is no fault of ours, and the next read ends the connection.
-      # A bufio.Writer keeps its first error for Flush. The flag sets exit on an error.
-      exclude-functions:
-        - io.WriteString
-        - (*bufio.Writer).Write
-        - (*bufio.Writer).WriteByte
-        - (*encoding/json.Encoder).Encode
-        - (*flag.FlagSet).Parse
-        - (net.Conn).SetDeadline
-        - (net.Conn).SetReadDeadline
-        - (net.Conn).SetWriteDeadline
-        - (net.Conn).Write
-        - (golang.org/x/crypto/ssh.Channel).SendRequest
-        - (golang.org/x/crypto/ssh.NewChannel).Reject
-        - (*golang.org/x/crypto/ssh.Request).Reply
-    gosec:
-      excludes:
-        - G101 # planted passwords are what this program is made of
-        - G104 # errcheck does this
-        - G602 # wrong about an index that the case before it checks
-        - G115 # sizes and seeds, all of them bounded or meant to wrap
-        - G304 # the paths come from the owner's settings
-        - G703 # the same, followed through the code
-        - G404 # games and delays need no strong randomness, tokens use crypto/rand
-  exclusions:
-    presets: [std-error-handling]
-    rules:
-      - path: _test\.go
-        linters: [bodyclose, dupl, errcheck, funlen, gocognit, gosec, unparam]
-      # These were over the limit when it came, in December 2026. Most take a language apart, one
-      # case after another. The list only gets shorter: take a name out once its function is simple.
-      - linters: [gocognit]
-        text: "func `(\
-          \\(\\*Store\\)\\.(Expire|apply)|\
-          \\(\\*shell\\)\\.(filter|reshape|list|command|curl)|\
-          \\(\\*pgConn\\)\\.serve|\
-          \\(\\*database\\)\\.selectFrom|\
-          \\(\\*Scenario\\)\\.part|\
-          \\(\\*wikiView\\)\\.results|\
-          ExpireCopy|readLine|LoadScenarios|parseScenario|split|scan|term|attack)`"
-
-      - linters: [funlen]
-        text: "^Function '(reshape|command|selectFrom)' is too long"
 
 issues:
   max-issues-per-linter: 0

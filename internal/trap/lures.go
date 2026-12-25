@@ -133,7 +133,7 @@ func latestClaims(name string, now time.Time) []string {
 	since, _ := time.Parse(time.DateOnly, rotatedOn(name))
 	out := []string{}
 	for d := now.Truncate(24*time.Hour).AddDate(0, 0, -1); d.After(since) && len(out) < 5; d = d.AddDate(0, 0, -1) {
-		if r := games.NewRNG(uint64(pageID(name))<<20 + uint64(d.Unix()/86400)); r.Intn(4) == 0 {
+		if r := games.NewRNG(uint64(pageID(name))<<20 + games.Seed(int(d.Unix()/86400))); r.Intn(4) == 0 {
 			out = append(out, d.Format(time.DateOnly)+"  "+choose(r, releaseNames))
 		}
 	}

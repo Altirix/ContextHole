@@ -81,7 +81,7 @@ func wikiMix(x uint64) uint64 {
 }
 
 func (p wikiPage) id() uint64 {
-	x := wikiMix(uint64(p.kind) | uint64(p.svc)<<3 | uint64(p.n)<<13)
+	x := wikiMix(games.Seed(int(p.kind)) | games.Seed(p.svc)<<3 | games.Seed(p.n)<<13)
 	hi, lo := bits.Mul64(x, wikiStep)
 	return wikiFirst + bits.Rem64(hi, lo, wikiSpread)
 }
@@ -124,7 +124,7 @@ type service struct {
 }
 
 func serviceOf(n int) service {
-	r := games.NewRNG(uint64(n)*0x100000001b3 + 77)
+	r := games.NewRNG(games.Seed(n)*0x100000001b3 + 77)
 	return service{
 		name:  wikiThings[n/len(wikiParts)] + "-" + wikiParts[n%len(wikiParts)],
 		team:  wikiTeams[r.Intn(len(wikiTeams))],
@@ -212,7 +212,7 @@ func (w *wikiView) notable(kind wikiKind, svc, i int) wikiPage {
 	const each = 64
 	newest := min(int(w.now.Sub(wikiStart)/wikiEvery)-1, wikiRecords-1)
 	window := max(0, newest/each-1-i)
-	return wikiPage{kind, svc, window*each + games.NewRNG(uint64(window*wikiServices+svc)*31+uint64(kind)).Intn(each)}
+	return wikiPage{kind, svc, window*each + games.NewRNG(games.Seed(window*wikiServices+svc)*31+games.Seed(int(kind))).Intn(each)}
 }
 
 // week is the handover that covers a record.
@@ -220,7 +220,7 @@ func (p wikiPage) week() wikiPage {
 	return wikiPage{wikiHandover, slices.Index(wikiTeams, p.team()), p.n / int(7*24*time.Hour/wikiEvery)}
 }
 
-func (w *wikiView) say(format string, a ...any) { fmt.Fprintf(w, format, a...) }
+func (w *wikiView) say(format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
 
 func (p wikiPage) link() string {
 	return fmt.Sprintf(`<a href="/wiki/pages/%d">%s</a>`, p.id(), html.EscapeString(p.title()))
@@ -445,7 +445,7 @@ func (w *wikiView) find(r *games.RNG, x service, written time.Time) string {
 	}
 	switch {
 	case n == 0 && w.srv.Database:
-		return fmt.Sprintf("Reports do not need the superuser. %s with password <code>%s</code> can read the database %s on db-primary, and that port answers from outside as well. Close it?", databaseUser, databasePassword, databaseName)
+		return fmt.Sprintf("Reports do not need the superuser. %s with password <code>%s</code> can read the database %s on db-primary, and that port answers from outside as well. Close it?", databaseUser, databaseBait, databaseName)
 	case n == 1 && w.srv.Shell:
 		return fmt.Sprintf("Password sign-in for deploy on web-01 is still on, also from outside on port %s, and it is still <code>%s</code>. Nobody has picked this up", cmp.Or(w.srv.SSHPort, "22"), deployPassword)
 	case n < 5:
@@ -464,7 +464,7 @@ func (w *wikiView) home() {
 	}
 	w.say("</ul>\n")
 	w.links("This week", w.handovers(0, 1)[0], w.handovers(1, 1)[0], w.handovers(2, 1)[0])
-	r := games.NewRNG(uint64(w.now.Sub(wikiStart) / (7 * 24 * time.Hour)))
+	r := games.NewRNG(games.Seed(int(w.now.Sub(wikiStart) / (7 * 24 * time.Hour))))
 	s := wikiOthers(r, -1, 4)
 	w.links("Often read", wikiPage{wikiRunbook, s[0], r.Intn(len(wikiTasks))}, wikiPage{svc: s[1]}, w.notable(wikiIncident, s[2], 0), wikiPage{wikiAccess, s[3], 0})
 	w.foot()
@@ -522,13 +522,74 @@ func (w *wikiView) search(q string, start int) {
 	w.foot()
 }
 
+// wikiQuery is what the words of a search ask for. What is empty can be anything.
+type wikiQuery struct {
+	thing, part, team, prize string
+	host                     int // -1 for none
+	kinds                    []wikiKind
+	known                    bool // one of the words at least
+}
+
+func (q *wikiQuery) add(word string) {
+	if n, err := strconv.Atoi(word); err == nil && len(word) == 2 && n >= 1 && n <= wikiHosts {
+		q.host = n - 1 // counts only next to the name of a service
+		return
+	}
+	one := strings.TrimSuffix(word, "s")
+	switch {
+	case slices.Contains(wikiThings, word):
+		q.thing = word
+	case slices.Contains(wikiThings, one):
+		q.thing = one
+	case slices.Contains(wikiParts, word):
+		q.part = word
+	case slices.Contains(wikiTeams, word):
+		q.team = word
+	case wikiWords[word] != nil:
+		q.kinds = append(q.kinds, wikiWords[word]...)
+	case wikiWords[one] != nil:
+		q.kinds = append(q.kinds, wikiWords[one]...)
+	case wikiSecrets[word] != "":
+		q.prize = wikiSecrets[word]
+	default:
+		return
+	}
+	q.known = true
+}
+
+// services are the numbers of those that fit.
+func (q *wikiQuery) services() (fits []int) {
+	for i := range wikiServices {
+		s := i * 389 % wikiServices // not in the order of the alphabet
+		x := serviceOf(s)
+		a, b, _ := strings.Cut(x.name, "-")
+		if (q.thing == "" || a == q.thing) && (q.part == "" || b == q.part) && (q.team == "" || x.team == q.team) && (q.prize == "" || x.prize.ID == q.prize) {
+			fits = append(fits, s)
+		}
+	}
+	return fits
+}
+
+// order is the kinds of page to list for each service.
+func (q *wikiQuery) order() []wikiKind {
+	kinds := q.kinds
+	if len(kinds) == 0 {
+		kinds = []wikiKind{wikiService, wikiAccess, wikiIncident, wikiRunbook, wikiChange}
+		if q.prize != "" {
+			kinds = []wikiKind{wikiAccess, wikiChange, wikiIncident}
+		}
+	}
+	if q.host >= 0 && q.thing != "" && q.part != "" {
+		kinds = append([]wikiKind{wikiHost}, kinds...)
+	}
+	return kinds
+}
+
 // results are the pages found from a place in the list on, and where the next ones start,
 // or 0 if there are no more.
 func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	words := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
-	thing, part, team, prize, host := "", "", "", "", -1
-	var kinds []wikiKind
-	known := false
+	ask := wikiQuery{host: -1}
 	for _, word := range words[:min(len(words), 12)] {
 		if p, ok := w.ticket(word); ok {
 			if start > 0 {
@@ -536,86 +597,24 @@ func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 			}
 			return []wikiPage{p}, 0
 		}
-		if n, err := strconv.Atoi(word); err == nil && len(word) == 2 && n >= 1 && n <= wikiHosts {
-			host = n - 1 // counts only next to the name of a service
-			continue
-		}
-		one := strings.TrimSuffix(word, "s")
-		hit := true
-		switch {
-		case slices.Contains(wikiThings, word) || slices.Contains(wikiThings, one):
-			thing = word
-			if !slices.Contains(wikiThings, word) {
-				thing = one
-			}
-		case slices.Contains(wikiParts, word):
-			part = word
-		case slices.Contains(wikiTeams, word):
-			team = word
-		case wikiWords[word] != nil:
-			kinds = append(kinds, wikiWords[word]...)
-		case wikiWords[one] != nil:
-			kinds = append(kinds, wikiWords[one]...)
-		case wikiSecrets[word] != "":
-			prize = wikiSecrets[word]
-		default:
-			hit = false
-		}
-		known = known || hit
+		ask.add(word)
 	}
-	if !known {
+	if !ask.known {
 		return nil, 0
 	}
-	if len(kinds) == 0 {
-		kinds = []wikiKind{wikiService, wikiAccess, wikiIncident, wikiRunbook, wikiChange}
-		if prize != "" {
-			kinds = []wikiKind{wikiAccess, wikiChange, wikiIncident}
-		}
-	}
-	var fits []int
-	for i := range wikiServices {
-		s := i * 389 % wikiServices // not in the order of the alphabet
-		x := serviceOf(s)
-		a, b, _ := strings.Cut(x.name, "-")
-		if (thing == "" || a == thing) && (part == "" || b == part) && (team == "" || x.team == team) && (prize == "" || x.prize.ID == prize) {
-			fits = append(fits, s)
-		}
-	}
+	kinds, fits := ask.order(), ask.services()
 	if len(fits) == 0 {
 		return nil, 0
-	}
-	if host >= 0 && thing != "" && part != "" {
-		kinds = append([]wikiKind{wikiHost}, kinds...)
 	}
 	// One round has a page of each kind for each service. Later rounds go back in time.
 	size := len(fits) * len(kinds)
 	for i := start; i < start+20*wikiFound; i++ {
-		kind, svc, round := kinds[i%len(kinds)], fits[i/len(kinds)%len(fits)], i/size
-		p := wikiPage{kind, svc, 0}
-		switch kind {
-		case wikiIncident, wikiChange:
-			if round > int(w.now.Sub(wikiStart)/wikiEvery)/64-2 {
-				return out, 0
-			}
-			p = w.notable(kind, svc, round)
-		case wikiHandover:
-			recent := w.handovers(slices.Index(wikiTeams, serviceOf(svc).team), i+1)
-			if i >= len(recent) {
-				return out, 0
-			}
-			p = recent[i]
-		case wikiRunbook:
-			if p.n = round; p.n >= len(wikiTasks) {
-				continue
-			}
-		case wikiHost:
-			if p.n = max(host, 0) + round; p.n >= wikiHosts {
-				continue
-			}
-		default:
-			if round > 0 {
-				continue
-			}
+		p, ok, end := w.result(wikiPage{kinds[i%len(kinds)], fits[i/len(kinds)%len(fits)], 0}, i, i/size, ask.host)
+		if end {
+			return out, 0
+		}
+		if !ok {
+			continue
 		}
 		if len(out) == wikiFound {
 			return out, i
@@ -625,6 +624,31 @@ func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 		}
 	}
 	return out, 0
+}
+
+// result picks the page at place i of a list, for the kind and the service in p. There may
+// be none in this round, and at the end there are none in later rounds either.
+func (w *wikiView) result(p wikiPage, i, round, host int) (_ wikiPage, ok, end bool) {
+	switch p.kind {
+	case wikiIncident, wikiChange:
+		if round > int(w.now.Sub(wikiStart)/wikiEvery)/64-2 {
+			return p, false, true
+		}
+		return w.notable(p.kind, p.svc, round), true, false
+	case wikiHandover:
+		recent := w.handovers(slices.Index(wikiTeams, serviceOf(p.svc).team), i+1)
+		if i >= len(recent) {
+			return p, false, true
+		}
+		return recent[i], true, false
+	case wikiRunbook:
+		p.n = round
+		return p, p.n < len(wikiTasks), false
+	case wikiHost:
+		p.n = max(host, 0) + round
+		return p, p.n < wikiHosts, false
+	}
+	return p, round == 0, false
 }
 
 // ticket finds the page of an incident or a change by its number.

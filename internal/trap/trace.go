@@ -18,7 +18,7 @@ import (
 
 func hash32(s string) uint32 {
 	h := fnv.New32a()
-	h.Write([]byte(s))
+	_, _ = h.Write([]byte(s))
 	return h.Sum32()
 }
 
@@ -54,7 +54,7 @@ func (s *Store) met(v *visitor, e Event, at int64) {
 	}
 	if s.follows && e.Type == "login" && len(e.Body) >= rarePassword && len(v.words) < maxListed && !knownPassword(e.Body) {
 		h := fnv.New64a()
-		h.Write([]byte(e.Body))
+		_, _ = h.Write([]byte(e.Body))
 		if n := h.Sum64(); !slices.Contains(v.words, n) {
 			v.words = append(v.words, n)
 		}
@@ -69,7 +69,7 @@ const (
 
 // knownPassword reports whether the bait or a list of weak ones has it.
 func knownPassword(p string) bool {
-	return p == databasePassword || slices.ContainsFunc(weak, func(w string) bool { _, known, _ := strings.Cut(w, ":"); return known == p })
+	return p == databaseBait || slices.ContainsFunc(weak, func(w string) bool { _, known, _ := strings.Cut(w, ":"); return known == p })
 }
 
 type alikeRow struct {

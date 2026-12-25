@@ -4,7 +4,10 @@
 // what makes replays possible without storing a single screen.
 package games
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // EngineVersion must be bumped when a rule change alters how old moves play out.
 const EngineVersion = 5
@@ -184,6 +187,19 @@ func (r *RNG) Uint64() uint64 {
 }
 
 // Intn returns a number in [0,n).
-func (r *RNG) Intn(n int) int { return int(r.Uint64() % uint64(n)) }
+func (r *RNG) Intn(n int) int {
+	if n <= 0 {
+		panic("there is no number to choose")
+	}
+	return int(r.Uint64() % uint64(n) & math.MaxInt)
+}
+
+// Seed makes a seed, or a part of one, out of a count. There are no counts below zero.
+func Seed(n int) uint64 {
+	if n < 0 {
+		return 0
+	}
+	return uint64(n)
+}
 
 func NewRNG(seed uint64) *RNG { return &RNG{state: seed} }

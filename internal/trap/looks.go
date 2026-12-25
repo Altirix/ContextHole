@@ -366,7 +366,7 @@ func (s *Server) readerLogin(prize, before, after string) string {
 		return ""
 	}
 	b := ""
-	for _, kv := range []string{"DB_DATABASE=" + databaseName, "DB_READONLY_USERNAME=" + databaseUser, "DB_READONLY_PASSWORD=" + databasePassword} {
+	for _, kv := range []string{"DB_DATABASE=" + databaseName, "DB_READONLY_USERNAME=" + databaseUser, "DB_READONLY_PASSWORD=" + databaseBait} {
 		b += before + kv + after
 	}
 	return b

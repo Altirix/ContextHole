@@ -86,30 +86,30 @@ func TestBackupMatchesTheDatabase(t *testing.T) {
 }
 
 // onPort asks as a visitor that came in on one port of the trap.
-func (r *rig) onPort(port int, method, path, ip string) (int, http.Header, string) {
+func (r *rig) onPort(port int, method, path, ip string) (http.Header, string) {
 	req := httptest.NewRequest(method, path, nil)
 	req.RemoteAddr = ip + ":1234"
 	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, net.Addr(&net.TCPAddr{IP: net.IPv4(10, 0, 0, 1), Port: port})))
 	w := httptest.NewRecorder()
 	r.srv.limiter.m = nil
 	r.h.ServeHTTP(w, req)
-	return w.Code, w.Header(), w.Body.String()
+	return w.Header(), w.Body.String()
 }
 
 func TestOpeningIsOnlyForTheWebsite(t *testing.T) {
 	r := newRig(t, 1<<24)
 	r.store.Scenarios = always(only(t, "open-runbook"), 100)
-	if _, h, body := r.onPort(11434, "GET", "/", "192.0.2.1"); body != "Ollama is running" {
+	if h, body := r.onPort(11434, "GET", "/", "192.0.2.1"); body != "Ollama is running" {
 		t.Errorf("port 11434 answers / with %s:\n%s", h.Get("Content-Type"), body)
 	}
 }
 
 func TestVersionFitsThePort(t *testing.T) {
 	r := newRig(t, 1<<24)
-	if _, _, body := r.onPort(6443, "GET", "/version", "192.0.2.1"); !strings.Contains(body, "gitVersion") {
+	if _, body := r.onPort(6443, "GET", "/version", "192.0.2.1"); !strings.Contains(body, "gitVersion") {
 		t.Errorf("port 6443 answers /version with %s", body)
 	}
-	if _, _, body := r.onPort(2375, "GET", "/version", "192.0.2.1"); !strings.Contains(body, "Docker") {
+	if _, body := r.onPort(2375, "GET", "/version", "192.0.2.1"); !strings.Contains(body, "Docker") {
 		t.Errorf("port 2375 answers /version with %s", body)
 	}
 }

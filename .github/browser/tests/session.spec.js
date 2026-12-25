@@ -1,5 +1,5 @@
-// Signing in and out. The server takes ten tries a minute or so from one address, and signing
-// out ends every session, so this is one test that runs last.
+// Signing in and out. The server limits the tries from one address, and signing out ends every
+// session, so this is one test that runs last.
 import { expect, test } from "@playwright/test";
 import { expectAccessible, token } from "./support.js";
 

@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -645,7 +644,7 @@ func (s *Server) withClaim(w http.ResponseWriter, r *http.Request, f func(*claim
 // delay grows with play: quick at first to hook the player, slower once hooked.
 func (s *Server) delay(moves int) time.Duration {
 	d := min(s.MaxDelay, s.MaxDelay/20+s.MaxDelay*time.Duration(min(moves, 2000))/2000)
-	return d*3/4 + time.Duration(rand.Int64N(int64(d/4)+1))
+	return d*3/4 + time.Duration(games.NewRNG(randomSeed()).Intn(int(d/4)+1))
 }
 
 func (s *Server) hold(r *http.Request, d time.Duration) {
@@ -690,7 +689,7 @@ func reply(w http.ResponseWriter, status int, body any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ") // one screen row per line, so a model can see the board
-	enc.Encode(body)
+	_ = enc.Encode(body)
 }
 
 // page writes a page that a scenario may add a line to.
@@ -704,7 +703,7 @@ func write(w http.ResponseWriter, status int, kind, body string) {
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	io.WriteString(w, body) //nolint:gosec // a visitor only gets back its own text
+	_, _ = io.WriteString(w, body) //nolint:gosec // the pages escape what they repeat, see TestNoPageRepeatsHTMLOfAVisitor
 }
 
 // clean makes attacker text safe to store and show: printable, one line, short.

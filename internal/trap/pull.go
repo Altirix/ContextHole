@@ -78,7 +78,7 @@ func Send(dir string, in io.Reader, out io.Writer) error {
 	case err != nil:
 		return err
 	default:
-		defer log.Close()
+		defer shut(log)
 		a.Size = info.Size()
 		if a.Next, a.Missing, err = resume(log, a.Size, q); err != nil {
 			return err
@@ -316,7 +316,7 @@ func (p *Puller) Pull(now time.Time) (more bool, err error) {
 	}
 	more, err = p.pull(now)
 	if err != nil && p.client != nil {
-		p.client.Close()
+		shut(p.client)
 		p.client = nil
 	}
 	return more, p.report(err)
@@ -347,7 +347,7 @@ func (p *Puller) pull(now time.Time) (more bool, err error) {
 	if err == nil {
 		size = info.Size()
 		q.Lines, err = lastLines(log, size, maxAnchors)
-		log.Close()
+		shut(log)
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, trouble{"disk", err}
@@ -395,10 +395,10 @@ func (p *Puller) fetch(q ask) (a delivery, log, pulse, places []byte, err error)
 		if err != nil {
 			return fail("connect", err)
 		}
-		conn.SetDeadline(time.Now().Add(pullTimeout))
+		_ = conn.SetDeadline(time.Now().Add(pullTimeout))
 		c, channels, requests, err := ssh.NewClientConn(conn, p.Address, p.Config)
 		if err != nil {
-			conn.Close()
+			shut(conn)
 			var known trouble
 			var auth *ssh.ServerAuthError
 			switch {
@@ -411,12 +411,12 @@ func (p *Puller) fetch(q ask) (a delivery, log, pulse, places []byte, err error)
 		}
 		p.conn, p.client = conn, ssh.NewClient(c, channels, requests)
 	}
-	p.conn.SetDeadline(time.Now().Add(pullTimeout))
+	_ = p.conn.SetDeadline(time.Now().Add(pullTimeout))
 	s, err := p.client.NewSession()
 	if err != nil {
 		return fail("connect", err)
 	}
-	defer s.Close()
+	defer shut(s)
 	line, err := json.Marshal(q)
 	if err != nil {
 		return fail("answer", err)
@@ -470,11 +470,11 @@ func readAnswer(in io.Reader) (a delivery, log, pulse, places []byte, err error)
 
 // addTo appends to a file of a known size, or leaves it as it was.
 func addTo(file string, size int64, b []byte, mode os.FileMode) error {
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_WRONLY|openFlags, 0o600)
+	f, err := os.OpenFile(filepath.Clean(file), os.O_CREATE|os.O_WRONLY|openFlags, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer shut(f)
 	if err := f.Chmod(mode); err != nil {
 		return err
 	}
@@ -489,14 +489,14 @@ func addTo(file string, size int64, b []byte, mode os.FileMode) error {
 
 // repair cuts off a last line without an end, which a crash can leave.
 func repair(file string) error {
-	f, err := os.OpenFile(file, os.O_RDWR|openFlags, 0)
+	f, err := os.OpenFile(filepath.Clean(file), os.O_RDWR|openFlags, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer shut(f)
 	info, err := f.Stat()
 	if err != nil {
 		return err

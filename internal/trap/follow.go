@@ -68,7 +68,7 @@ func writeShared(dir, file string, b []byte) error {
 // openShared opens a file of the trap for reading. A link or a pipe in its place could
 // make the dashboard read something else, or wait forever.
 func openShared(file string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(file, os.O_RDONLY|openFlags, 0)
+	f, err := os.OpenFile(filepath.Clean(file), os.O_RDONLY|openFlags, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -77,7 +77,7 @@ func openShared(file string) (*os.File, os.FileInfo, error) {
 		err = fmt.Errorf("%s is not a file", filepath.Base(file))
 	}
 	if err != nil {
-		f.Close()
+		shut(f)
 		return nil, nil, err
 	}
 	return f, info, nil
@@ -88,7 +88,7 @@ func readShared(file string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer shut(f)
 	b, err := io.ReadAll(io.LimitReader(f, maxShared+1))
 	if err == nil && len(b) > maxShared {
 		err = fmt.Errorf("%s is too large", filepath.Base(file))
@@ -180,14 +180,14 @@ type Follower struct {
 // has seen, so that a restart does not repeat an alert, and what happened in between
 // still raises one. Alerts that waited to be posted when it stopped are only in the journal.
 func Follow(dir, mark string, alert func(kind, text string, e Event)) *Follower {
-	f := &Follower{dir: dir, mark: mark, alert: alert, first: time.Now(), since: time.Now()}
-	b, err := os.ReadFile(mark)
+	f := &Follower{dir: dir, mark: filepath.Clean(mark), alert: alert, first: time.Now(), since: time.Now()}
+	b, err := os.ReadFile(f.mark)
 	if err == nil {
 		if t, err := time.Parse(time.RFC3339Nano, string(bytes.TrimSpace(b))); err == nil && t.Before(f.since.Add(pulseLate)) {
 			f.since = t
 		}
 	} else if errors.Is(err, fs.ErrNotExist) { // or the next start would not know that this one was here
-		if err := f.remember(f.since); err != nil {
+		if err := remember(f.mark, f.since); err != nil {
 			slog.Error("could not write down what was seen", "err", err)
 		}
 	}
@@ -197,8 +197,8 @@ func Follow(dir, mark string, alert func(kind, text string, e Event)) *Follower 
 }
 
 // remember writes down that everything until then was seen.
-func (f *Follower) remember(t time.Time) error {
-	return os.WriteFile(f.mark, []byte(t.Format(time.RFC3339Nano)+"\n"), 0o600)
+func remember(mark string, t time.Time) error {
+	return os.WriteFile(filepath.Clean(mark), []byte(t.Format(time.RFC3339Nano)+"\n"), 0o600)
 }
 
 func (f *Follower) empty() *Store {
@@ -259,9 +259,9 @@ func (f *Follower) catchUp(now time.Time, end *int64) (more bool, err error) {
 	if f.log != nil {
 		old, err := f.log.Stat()
 		if err == nil && os.SameFile(old, info) && info.Size() >= f.size {
-			log.Close()
+			shut(log)
 		} else { // archived or cut: what is there now is the truth
-			f.log.Close()
+			shut(f.log)
 			f.reset()
 			f.log = log
 		}
@@ -323,7 +323,7 @@ func (f *Follower) read(now time.Time, most int64) error {
 		return nil
 	}
 	f.saved = latest
-	return f.remember(latest)
+	return remember(f.mark, latest)
 }
 
 // eventTypes are the events that the trap writes.

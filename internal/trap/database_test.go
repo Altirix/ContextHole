@@ -84,7 +84,7 @@ func TestHandedOverClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if st.claims[c.ID].maskedKey() != c.maskedKey() {
 		t.Error("the key differs after a restart")
 	}
@@ -96,7 +96,7 @@ func TestDatabaseLoginIsOnlyOfferedWhenItWorks(t *testing.T) {
 		r.srv.Database = on
 		for _, path := range []string{"/.env", "/containers/abc/json"} {
 			code, _, body := r.do("GET", path, "", "192.0.2.1")
-			if code != 200 || strings.Contains(body, databasePassword) != on {
+			if code != 200 || strings.Contains(body, databaseBait) != on {
 				t.Errorf("%v %s: %d %s", on, path, code, body)
 			}
 			if path != "/.env" && !strings.Contains(body, `"Config"`) {
@@ -113,7 +113,9 @@ type pgClient struct {
 }
 
 func (c *pgClient) send(kind, body string) {
-	c.Write(append(append([]byte(kind), be32(len(body)+4)...), body...))
+	c.t.Helper()
+	_, err := c.Write(append(append([]byte(kind), be32(len(body)+4)...), body...))
+	must(c.t, err)
 }
 
 func (c *pgClient) until(end byte) (all string) {
@@ -124,7 +126,8 @@ func (c *pgClient) until(end byte) (all string) {
 			c.t.Fatalf("%v after %.300q", err, all)
 		}
 		b := make([]byte, binary.BigEndian.Uint32(h[1:])-4)
-		io.ReadFull(c, b)
+		_, err := io.ReadFull(c, b)
+		must(c.t, err)
 		all += string(h[:1]) + string(b)
 		if h[0] == end {
 			return all
@@ -138,24 +141,24 @@ func databaseClients(t testing.TB, r *rig) func() *pgClient {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
-	go r.srv.ServeDatabase(l)
+	t.Cleanup(func() { shut(l) })
+	go func() { _ = r.srv.ServeDatabase(l) }()
 	return func() *pgClient {
 		conn, err := net.Dial("tcp", l.Addr().String())
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { conn.Close() })
-		conn.SetDeadline(time.Now().Add(60 * time.Second))
+		t.Cleanup(func() { shut(conn) })
+		must(t, conn.SetDeadline(time.Now().Add(60*time.Second)))
 		c := &pgClient{t, conn}
 		c.send("", "\x04\xd2\x16\x2f")
 		var no [1]byte
-		if io.ReadFull(c, no[:]); no[0] != 'N' {
+		if _, err := io.ReadFull(c, no[:]); err != nil || no[0] != 'N' {
 			t.Fatalf("TLS: %q", no)
 		}
 		c.send("", "\x00\x03\x00\x00user\x00"+databaseUser+"\x00database\x00platform\x00\x00")
 		c.until('R')
-		c.send("p", databasePassword+"\x00")
+		c.send("p", databaseBait+"\x00")
 		c.until('Z')
 		return c
 	}
@@ -255,7 +258,7 @@ func FuzzDatabase(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	f.Cleanup(func() { st.Close() })
+	f.Cleanup(func() { shut(st) })
 	db := &database{srv: &Server{Store: st}, ip: "192.0.2.1", now: time.Now(), until: time.Now().Add(time.Hour)}
 	f.Add("select id,id from customers where company ~ '(.?){30}x' order by 4,6", []byte{})
 	f.Fuzz(func(t *testing.T, q string, b []byte) {

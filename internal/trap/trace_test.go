@@ -5,9 +5,8 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/ed25519"
-	"crypto/md5"
 	"crypto/tls"
-	"encoding/hex"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,8 +47,8 @@ func serveWeb(t *testing.T, r *rig, config *tls.Config) string {
 		t.Fatal(err)
 	}
 	web := &http.Server{Handler: r.h, ConnContext: KeepWire, ReadHeaderTimeout: 5 * time.Second}
-	go web.Serve(Web(l, config))
-	t.Cleanup(func() { web.Close() })
+	go func() { _ = web.Serve(Web(l, config)) }()
+	t.Cleanup(func() { shut(web) })
 	return l.Addr().String()
 }
 
@@ -66,16 +65,17 @@ func TestHeadersKeepTheirOrderAndLoseTheirSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer shut(c)
 	in := bufio.NewReader(c)
 	ask := func(raw string) {
 		t.Helper()
-		io.WriteString(c, raw)
+		_, _ = io.WriteString(c, raw)
 		resp, err := http.ReadResponse(in, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		io.Copy(io.Discard, resp.Body)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
 	}
 	const first = "GET /.env HTTP/1.1\r\nhost: trap.example\r\nX-Zeta: 1\r\nuser-agent: tool/1\r\nCookie: sid=hunter2\r\nAuthorization: Basic aHVudGVyMg==\r\nX-Api-Key: hunter2\r\n" +
 		"X-Odd: Bearer hunter2\r\nX-Url: https://me:hunter2@a.example/\r\nReferer: https://a.example/x?token=hunter2\r\nAccept: */*\r\n\r\n"
@@ -120,7 +120,7 @@ func TestHeadersOfTheTrapItselfAreNotLogged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	n := 0
 	for _, e := range r.locked() {
 		if len(e.Headers) > 0 {
@@ -139,7 +139,11 @@ func TestTLSClientIsRecognised(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := serveWeb(t, r, config)
-	c := http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	leaf, err := x509.ParseCertificate(config.Certificates[0].Certificate[0])
+	must(t, err)
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	c := http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "web-01"}}}
 	var body []byte
 	for range 2 {
 		resp, err := c.Get("https://" + addr + "/.env")
@@ -147,14 +151,14 @@ func TestTLSClientIsRecognised(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ = io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		c.CloseIdleConnections()
 	}
 	if !strings.Contains(string(body), "https://"+addr) {
 		t.Errorf("the bait does not know that it has TLS: %s", body)
 	}
 	log := r.locked()
-	if len(log) != 2 || !strings.HasPrefix(log[0].Print, "ja4 t13i") || log[1].Print != "" || len(log[0].Headers) == 0 {
+	if len(log) != 2 || !strings.HasPrefix(log[0].Print, "ja4 t13d") || log[1].Print != "" || len(log[0].Headers) == 0 {
 		t.Errorf("%+v", log)
 	}
 	// Plain HTTP on that port gets what nginx says.
@@ -165,6 +169,7 @@ func TestTLSClientIsRecognised(t *testing.T) {
 	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != 400 || !strings.Contains(string(b), "sent to HTTPS port") || resp.Header.Get("Server") != "nginx" {
 		t.Errorf("%d %s", resp.StatusCode, b)
 	}
+	_ = resp.Body.Close()
 }
 
 func TestSSHKeysAndClientAreLogged(t *testing.T) {
@@ -173,18 +178,19 @@ func TestSSHKeysAndClientAreLogged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	go r.srv.ServeSSH(l)
+	defer shut(l)
+	known := knownHost(t, r)
+	go func() { _ = r.srv.ServeSSH(l) }()
 	_, private, _ := ed25519.GenerateKey(nil)
 	signer, _ := ssh.NewSignerFromKey(private)
-	config := &ssh.ClientConfig{User: "deploy", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer), ssh.Password(deployPassword)}, HostKeyCallback: ssh.InsecureIgnoreHostKey()}
+	config := &ssh.ClientConfig{User: "deploy", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer), ssh.Password(deployPassword)}, HostKeyCallback: known}
 	config.KeyExchanges, config.Ciphers, config.MACs = []string{"ecdh-sha2-nistp256"}, []string{"aes128-ctr", "aes256-ctr"}, []string{"hmac-sha2-256"}
 	for range 2 {
 		c, err := ssh.Dial("tcp", l.Addr().String(), config)
 		if err != nil {
 			t.Fatal(err)
 		}
-		c.Close()
+		must(t, c.Close())
 	}
 	log := r.locked()
 	kinds := []string{}
@@ -197,8 +203,8 @@ func TestSSHKeysAndClientAreLogged(t *testing.T) {
 	if want := "ssh-ed25519 " + ssh.FingerprintSHA256(signer.PublicKey()); log[0].Body != want || log[0].Path != "deploy" || log[0].Port == 0 {
 		t.Errorf("%+v", log[0])
 	}
-	sum := md5.Sum([]byte("ecdh-sha2-nistp256,ext-info-c,kex-strict-c-v00@openssh.com;aes128-ctr,aes256-ctr;hmac-sha2-256;none"))
-	if want := "hassh " + hex.EncodeToString(sum[:]); log[0].Print != want {
+	// The MD5 of "ecdh-sha2-nistp256,ext-info-c,kex-strict-c-v00@openssh.com;aes128-ctr,aes256-ctr;hmac-sha2-256;none".
+	if want := "hassh f7d385eca0b0941257ec9f34506845af"; log[0].Print != want {
 		t.Errorf("%s, want %s", log[0].Print, want)
 	}
 	r.store.mu.Lock()
@@ -243,11 +249,12 @@ func TestLinks(t *testing.T) {
 func TestNetworks(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "list.tsv.gz")
 	write := func(text string) {
-		f, _ := os.Create(file)
+		f, err := os.Create(filepath.Clean(file))
+		must(t, err)
 		z := gzip.NewWriter(f)
-		io.WriteString(z, text)
-		z.Close()
-		f.Close()
+		_, _ = io.WriteString(z, text)
+		must(t, z.Close())
+		must(t, f.Close())
 	}
 	n := &Networks{File: file}
 	n.refresh() // none there yet
@@ -266,7 +273,7 @@ func TestNetworks(t *testing.T) {
 		}
 	}
 	write("nonsense\n")
-	os.Chtimes(file, start, start)
+	must(t, os.Chtimes(file, start, start))
 	n.refresh()
 	if n.find("192.0.2.1").AS != 64500 {
 		t.Error("a broken file threw the good list away")
@@ -285,8 +292,8 @@ func TestAlikeIsOnlyAHint(t *testing.T) {
 	sign("192.0.2.1", "Tr0ub4dor-and-3")
 	key("192.0.2.2")
 	sign("192.0.2.3", "Tr0ub4dor-and-3")
-	sign("192.0.2.4", databasePassword)
-	sign("192.0.2.5", databasePassword)
+	sign("192.0.2.4", databaseBait)
+	sign("192.0.2.5", databaseBait)
 	p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
 	p.catchUp()
 	at := func(ip string) *visitor { return p.visitors[p.byIP[ip]] }
@@ -350,7 +357,7 @@ func TestOldEventsAreDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer again.Close()
+	defer shut(again)
 	for name, s := range map[string]*Store{"trap": again, "panel": p.Store} {
 		if len(s.visitors) != 3 || s.claims["c2"] == nil || s.visitors["scanner"].Requests != 1 {
 			t.Errorf("%s: %+v", name, s.visitors)
@@ -363,7 +370,7 @@ func TestNothingIsLostWhileOldEventsAreDeleted(t *testing.T) {
 	r := newRig(t, 1<<26)
 	now := time.Now().UTC()
 	for i := range 3000 {
-		r.store.record(Event{T: now.AddDate(0, 0, -100), Type: "probe", Visitor: fmt.Sprint("old", i%50), IP: fmt.Sprintf("198.51.100.%d", i%50), Path: "/old"})
+		must(t, r.store.record(Event{T: now.AddDate(0, 0, -100), Type: "probe", Visitor: fmt.Sprint("old", i%50), IP: fmt.Sprintf("198.51.100.%d", i%50), Path: "/old"}))
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan int)
@@ -402,14 +409,17 @@ func TestBodyDoesNotHideTheHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer shut(c)
 	body := "0\r\n\r\nPOST /x HTTP/1.1\r\nX-Fake: 1\r\n\r\n"
-	fmt.Fprintf(c, "POST /x HTTP/1.1\r\nHost: trap.example\r\nX-Tool: scanner\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	_, err = fmt.Fprintf(c, "POST /x HTTP/1.1\r\nHost: trap.example\r\nX-Tool: scanner\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	must(t, err)
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, resp.Body)
+	defer shut(resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
+	must(t, err)
 	if got := r.locked()[0].Headers; !slices.Contains(got, "X-Tool: scanner") {
 		t.Errorf("logged headers: %q", got)
 	}

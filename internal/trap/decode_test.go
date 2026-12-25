@@ -73,7 +73,7 @@ func TestLongLinesOfTheLogAreRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer again.Close()
+	defer shut(again)
 	if len(again.visitors) != 3 || again.size != r.store.size {
 		t.Errorf("%d visitors, %d bytes of %d", len(again.visitors), again.size, r.store.size)
 	}
@@ -83,7 +83,7 @@ func TestLongLinesOfTheLogAreRead(t *testing.T) {
 func TestOldestEventIsKnown(t *testing.T) {
 	r := newRig(t, 1<<22)
 	for i, day := range []int{5, 3, 9} { // the clock was set back
-		r.store.record(Event{T: start.AddDate(0, 0, day), Type: "probe", Visitor: fmt.Sprint("v", i), IP: "192.0.2.1"})
+		must(t, r.store.record(Event{T: start.AddDate(0, 0, day), Type: "probe", Visitor: fmt.Sprint("v", i), IP: "192.0.2.1"}))
 	}
 	oldest := func(s *Store, day int) {
 		t.Helper()
@@ -97,7 +97,7 @@ func TestOldestEventIsKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldest(again, 3)
-	again.Close()
+	must(t, again.Close())
 	if n, err := r.store.Expire(start.AddDate(0, 0, 4)); n != 1 || err != nil {
 		t.Fatal(n, err)
 	}
