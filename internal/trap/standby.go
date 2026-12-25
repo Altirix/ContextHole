@@ -27,7 +27,7 @@ type Canary struct{ ID, Secret, Region string }
 
 var (
 	canaryID     = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z2-7]{16}\b`)
-	canarySecret = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+=])([A-Za-z0-9/+]{40})(?:$|[^A-Za-z0-9/+=])`)
+	canarySecret = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:$|[^A-Za-z0-9/+=])`)
 	canaryRegion = regexp.MustCompile(`region\s*=\s*([a-z0-9-]+)`)
 )
 

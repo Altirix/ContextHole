@@ -62,12 +62,14 @@ type quotaOfLine struct {
 
 type quotaKey struct{}
 
+// inside is the address of the trap as its own shell and database know it.
+func (s *Server) inside() string {
+	return firstOf(strings.TrimRight(s.PublicURL, "/"), "http://escrow.internal")
+}
+
 func (s *Server) newShell(ip, user string) *shell {
 	sh := &shell{srv: s, ctx: context.Background(), ip: ip, user: user, host: "web-01", name: "bash: line 1", start: time.Now(),
-		base: strings.TrimRight(s.PublicURL, "/")}
-	if sh.base == "" {
-		sh.base = "http://escrow.internal"
-	}
+		base: s.inside()}
 	sh.cwd = sh.home()
 	sh.files = shellFiles(sh.home(), user, sh.base, sh.start)
 	for name, text := range dmiFiles {
@@ -502,10 +504,19 @@ func (sh *shell) expand(w string) string {
 		"${ESCROW_URL}", sh.base+"/recovery", "$ESCROW_URL", sh.base+"/recovery", "$SHELL", "/bin/bash", "$?", strconv.Itoa(sh.status), "$$", "2214").Replace(w)
 }
 
+// longOptions are the short names of the long ones that change what a command says here.
+var longOptions = map[string]string{"all": "a", "almost-all": "A", "append": "a", "bytes": "c", "count": "c", "decode": "d",
+	"extended-regexp": "E", "files-with-matches": "l", "fixed-strings": "F", "force": "f", "ignore-case": "i", "invert-match": "v",
+	"kernel-release": "r", "line-number": "n", "lines": "l", "list": "l", "machine": "m", "no-filename": "h", "numeric-sort": "n",
+	"quiet": "q", "recursive": "r", "reverse": "r", "silent": "q", "unique": "u", "word-regexp": "w", "words": "w"}
+
 // options separates the flags of a command from its other arguments.
 func options(args []string) (flags string, rest []string) {
 	for _, a := range args {
 		if len(a) > 1 && a[0] == '-' {
+			if long, ok := strings.CutPrefix(a, "--"); ok {
+				a = "-" + longOptions[long]
+			}
 			if len(flags) < 100 {
 				flags += a[1:min(len(a), 100)]
 			}

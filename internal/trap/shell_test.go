@@ -150,6 +150,12 @@ func TestSSH(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	s, _ = c.NewSession()
+	var errs strings.Builder
+	s.Stderr = &errs
+	if err := s.Run("cat /etc/shadow"); err == nil || !strings.Contains(errs.String(), "Permission denied") {
+		t.Errorf("%v %q", err, errs.String())
+	}
+	s, _ = c.NewSession()
 	if err := s.RequestSubsystem("sftp"); err == nil {
 		t.Error("sftp was started")
 	}
@@ -163,14 +169,18 @@ func TestSSH(t *testing.T) {
 	if !bytes.Contains(b, []byte("deploy@web-01:/opt/app$ ")) || !bytes.Contains(b, []byte("docker-compose.yml")) {
 		t.Fatalf("%q", b)
 	}
-	kinds := map[string]int{}
+	kinds, refused := map[string]int{}, false
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	for _, e := range r.logged() {
 		kinds[e.Type]++
+		refused = refused || e.Type == "answer" && strings.Contains(e.Body, "Permission denied")
 	}
-	if kinds["login"] != 2 || kinds["shell"] != 4 {
+	if kinds["login"] != 2 || kinds["shell"] != 5 {
 		t.Errorf("logged %v", kinds)
+	}
+	if !refused {
+		t.Error("the error that a command only wrote to stderr is not in the log")
 	}
 }
 

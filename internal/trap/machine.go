@@ -122,10 +122,10 @@ func (sh *shell) dmidecode(args []string) (string, bool, bool) {
 
 func (sh *shell) detectVirt(args []string) (string, bool, bool) {
 	flags, _ := options(args)
-	quiet := strings.HasPrefix(flags, "q") || slices.Contains(args, "--quiet")
-	container := slices.Contains(args, "-c") || slices.Contains(args, "-qc") || slices.Contains(args, "--container")
+	quiet := strings.Contains(flags, "q")
+	container := strings.Contains(flags, "c") || slices.Contains(args, "--container")
 	switch {
-	case slices.Contains(args, "-r") || slices.Contains(args, "--chroot"):
+	case strings.Contains(flags, "r") || slices.Contains(args, "--chroot"):
 		return "", false, false
 	case container && quiet:
 		return "", false, false
