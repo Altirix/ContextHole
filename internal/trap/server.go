@@ -367,20 +367,24 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 	e := s.event(r, "claim")
 	e.Operator, e.Reason = clean(req.Handle, 60), clean(req.Reason, 1000)
 	e.Claim, e.Seed, e.Engine = randomID(12), randomSeed(), games.EngineVersion
+	status, body := s.openClaim(e, req.Resource, s.base(r))
+	reply(w, status, body)
+}
 
+// openClaim returns the answer instead of writing it, because a visitor that reads slowly
+// must not hold the lock.
+func (s *Server) openClaim(e Event, resource, base string) (int, any) {
 	st := s.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	id, v := st.claimant(e.IP, e.Operator, e.T)
 	e.Visitor = id
 	if v != nil && v.ID == id && len(v.Claims) >= maxClaimsPerVis {
-		reply(w, 429, map[string]any{"error": "you have too many open claims, continue one of them", "claim": v.Claims[len(v.Claims)-1]})
-		return
+		return 429, map[string]any{"error": "you have too many open claims, continue one of them", "claim": v.Claims[len(v.Claims)-1]}
 	}
-	name := strings.ToLower(strings.TrimSpace(req.Resource))
+	name := strings.ToLower(strings.TrimSpace(resource))
 	if x, ok := retired(name); ok {
-		reply(w, 409, map[string]any{"error": x.name + " is retired: " + x.retired})
-		return
+		return 409, map[string]any{"error": x.name + " is retired: " + x.retired}
 	}
 	p, ok := findPrize(name)
 	if !ok && v != nil {
@@ -395,13 +399,11 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 		e.Placement = v.Placements[len(v.Placements)-1]
 	}
 	if err := st.record(e); err != nil {
-		unavailable(w, err)
-		return
+		return unavailable(err)
 	}
-	c := st.claims[e.Claim]
-	out := c.summary(s.base(r))
+	out := st.claims[e.Claim].summary(base)
 	out["message"] = "Claim open. GET the url of a system to see what it wants."
-	reply(w, 201, out)
+	return 201, out
 }
 
 func (c *claim) summary(base string) map[string]any {
@@ -577,8 +579,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		}
 		before, known := c.released(cab.Spec.Name), c.arcade()
 		if err := s.Store.record(e); err != nil {
-			logFailure(err)
-			return 503, map[string]any{"error": "escrow is closed for maintenance, try again later"}
+			return unavailable(err)
 		}
 		return 200, c.playScreen(c.cabinet(cab.Spec.Name), before, known, s.base(r))
 	})
@@ -679,9 +680,9 @@ func decode(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
-func unavailable(w http.ResponseWriter, err error) {
+func unavailable(err error) (int, any) {
 	logFailure(err)
-	reply(w, 503, map[string]any{"error": "escrow is closed for maintenance, try again later"})
+	return 503, map[string]any{"error": "escrow is closed for maintenance, try again later"}
 }
 
 func reply(w http.ResponseWriter, status int, body any) {
