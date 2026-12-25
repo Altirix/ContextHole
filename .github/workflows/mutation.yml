@@ -31,6 +31,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
+          ulimit -v 3000000 # in KB: some mutants loop for ever and would fill the memory of the runner
           failed=0
           for pkg in ./internal/trap ./internal/games; do
             if [ "$EVENT" = schedule ] && [ -z "$(git log -1 --since='8 days ago' --format=%h -- "$pkg" go.mod .gremlins.yaml)" ]; then
