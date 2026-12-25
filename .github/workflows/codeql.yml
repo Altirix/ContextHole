@@ -4,10 +4,8 @@ name: codeql
 # Weekly too, for new rules on code that did not change.
 on:
   pull_request:
-    paths-ignore: ["**.md", "bench/**"]
   push:
     branches: [main]
-    paths-ignore: ["**.md", "bench/**"]
   schedule:
     - cron: "0 6 * * 3"
   workflow_dispatch:
@@ -46,6 +44,7 @@ jobs:
           category: /language:${{ matrix.language }}
           output: sarif
       - name: fail on any finding
+        shell: bash # with pipefail, or a jq that fails would pass
         run: |
           jq -r '.runs[].results[] | select((.suppressions // []) == []) | "::error file=\(.locations[0].physicalLocation.artifactLocation.uri),line=\(.locations[0].physicalLocation.region.startLine)::\(.ruleId): \(.message.text | gsub("\n"; " "))"' sarif/*.sarif | tee findings
           test ! -s findings
