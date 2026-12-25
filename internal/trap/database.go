@@ -2,6 +2,7 @@ package trap
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -57,9 +58,7 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 			return
 		}
 		p.send('R', be32(0))
-		for _, kv := range [][2]string{{"server_version", databaseVersion}, {"server_encoding", "UTF8"}, {"client_encoding", "UTF8"},
-			{"DateStyle", "ISO, MDY"}, {"TimeZone", "Etc/UTC"}, {"integer_datetimes", "on"}, {"standard_conforming_strings", "on"},
-			{"is_superuser", "off"}, {"session_authorization", databaseUser}, {"default_transaction_read_only", "on"}, {"in_hot_standby", "off"}} {
+		for _, kv := range settings[:announced] {
 			p.send('S', []byte(kv[0]+"\x00"+kv[1]+"\x00"))
 		}
 		p.send('K', append(be32(int(randomSeed()%30000)+1000), be32(int(randomSeed()>>33))...))
@@ -80,6 +79,15 @@ func (s *Server) databaseLogin(from Event, client, user, password string) bool {
 	s.note(e)
 	return ok
 }
+
+// settings are what SHOW knows. A client is told the first of them when it signs in.
+var settings = [][2]string{{"server_version", databaseVersion}, {"server_encoding", "UTF8"}, {"client_encoding", "UTF8"},
+	{"DateStyle", "ISO, MDY"}, {"TimeZone", "Etc/UTC"}, {"integer_datetimes", "on"}, {"standard_conforming_strings", "on"},
+	{"is_superuser", "off"}, {"session_authorization", databaseUser}, {"default_transaction_read_only", "on"}, {"in_hot_standby", "off"},
+	{"transaction_read_only", "on"}, {"transaction_isolation", "read committed"}, {"default_transaction_isolation", "read committed"},
+	{"statement_timeout", "3s"}, {"search_path", "\"$user\", public"}, {"ssl", "off"}, {"port", "5432"}}
+
+const announced = 11
 
 var placeholder = regexp.MustCompile(`\$([0-9]{1,3})`)
 
@@ -374,12 +382,13 @@ func (f *fields) byte() byte { return f.take(1)[0] }
 func (f *fields) int16() int { return int(binary.BigEndian.Uint16(f.take(2))) }
 
 func (f *fields) text() string {
-	s, rest, _ := strings.Cut(string(f.b), "\x00")
-	f.b = []byte(rest)
-	return s
+	s, rest, _ := bytes.Cut(f.b, []byte{0})
+	f.b = rest
+	return string(s) // a copy, so that a short name does not keep the whole message
 }
 
-// bind puts the parameters of a prepared statement into its text.
+// bind puts the parameters of a prepared statement into its text. A connection keeps many
+// of these, so none gets longer than a statement that is sent whole.
 func (f *fields) bind(q string) string {
 	formats := make([]int, f.int16()%1000)
 	for i := range formats {
@@ -417,12 +426,12 @@ func (f *fields) bind(q string) string {
 		for q[i] == '$' && j < len(q) && q[j] >= '0' && q[j] <= '9' {
 			j++
 		}
-		if k, err := strconv.Atoi(q[i+1 : j]); q[i] == '$' && err == nil && k >= 1 && k <= n && b.Len() < 4*maxMessage {
+		if k, err := strconv.Atoi(q[i+1 : j]); q[i] == '$' && err == nil && k >= 1 && k <= n && b.Len() < maxMessage {
 			b.WriteString(values[k-1])
 			i = j - 1
 			continue
 		}
 		b.WriteByte(q[i])
 	}
-	return b.String()
+	return strings.Clone(b.String()[:min(b.Len(), maxMessage)])
 }

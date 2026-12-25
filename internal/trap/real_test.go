@@ -184,6 +184,8 @@ func TestDatabaseAnswersLikePostgres(t *testing.T) {
 		"select 'it''s'":                                          "it's",
 		"select 1, 2":                                             "1 2",
 		"select 1 as a, 'b' as b":                                 "1 b",
+		"select true, false, null":                                "t f ",
+		"select tablename\nfrom pg_catalog.pg_tables where tablename = 'deploys'": "deploys",
 	} {
 		var got string
 		if res, err := db.query(q); err == nil {
@@ -197,6 +199,17 @@ func TestDatabaseAnswersLikePostgres(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%s\n got %q\nwant %q", q, got, want)
+		}
+	}
+}
+
+// A correct query that the fake one cannot answer times out. It must not get a wrong
+// answer, or an error that calls it wrong.
+func TestDatabaseTimesOutOnWhatItCannotDo(t *testing.T) {
+	db := newDatabase(newRig(t, 1<<22))
+	for _, q := range []string{"select c.* from customers c", "select count(distinct plan) from customers"} {
+		if res, err := db.query(q); err != errTimeout {
+			t.Errorf("%s: %v %v", q, res, err)
 		}
 	}
 }

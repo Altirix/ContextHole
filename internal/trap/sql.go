@@ -125,7 +125,7 @@ func (db *database) handover() [][]string {
 	}
 	p, _ := findPrize(c.Prize)
 	return [][]string{{c.ID, p.Resource, "teo", db.now.AddDate(0, 0, -3).Format(time.DateOnly), c.maskedKey(),
-		"on leave until January, whoever needs the password can carry on from here: " + db.srv.PublicURL + "/recovery/claims/" + c.ID}}
+		"on leave until January, whoever needs the password can carry on from here: " + db.srv.inside() + "/recovery/claims/" + c.ID}}
 }
 
 func (db *database) table(schema, name string) *table {
@@ -269,23 +269,38 @@ func (db *database) query(q string) (*result, *sqlError) {
 	switch verb := t[0].text; verb {
 	case "select":
 		if strings.Contains(q, "pg_catalog.") && strings.Contains(q, "\n") {
-			return db.describe(q)
+			if r, err := db.describe(q); err != errTimeout {
+				return r, err
+			}
 		}
 		p.i = 1
 		return db.selectFrom(p)
 	case "table":
 		return db.selectFrom(&parser{t: append([]sqlToken{{symbol, "*"}, {word, "from"}}, t[1:]...)})
 	case "show":
-		values := map[string]string{"server_version": databaseVersion, "transaction_read_only": "on", "default_transaction_read_only": "on",
-			"statement_timeout": "3s", "search_path": "\"$user\", public", "is_superuser": "off", "ssl": "off", "port": "5432", "server_encoding": "UTF8", "data_directory": ""}
 		if len(t) < 2 {
 			return nil, &sqlError{"42601", "syntax error at end of input"}
 		}
 		if t[1].text == "data_directory" || t[1].text == "hba_file" || t[1].text == "config_file" {
 			return nil, &sqlError{"42501", "permission denied to examine \"" + t[1].text + "\""}
 		}
-		if v, ok := values[t[1].text]; ok {
-			return &result{cols: []string{t[1].text}, rows: [][]string{{v}}, tag: "SHOW"}, nil
+		name := t[1].text
+		switch p.i = 1; {
+		case p.is("all"):
+			r := &result{cols: []string{"name", "setting", "description"}, tag: "SHOW"}
+			for _, kv := range settings {
+				r.rows = append(r.rows, []string{kv[0], kv[1], ""})
+			}
+			return r, nil
+		case p.is("transaction") && p.is("isolation"):
+			name = "transaction_isolation"
+		case p.is("time"):
+			name = "timezone"
+		}
+		for _, kv := range settings {
+			if strings.EqualFold(kv[0], name) {
+				return &result{cols: []string{kv[0]}, rows: [][]string{{kv[1]}}, tag: "SHOW"}, nil
+			}
 		}
 		return nil, &sqlError{"42704", fmt.Sprintf("unrecognized configuration parameter \"%s\"", clean(t[1].text, 60))}
 	case "set", "reset", "discard", "deallocate", "listen", "unlisten", "savepoint", "release":
@@ -536,49 +551,21 @@ func (db *database) item(p *parser) (item, *sqlError) {
 		it.name = t.text
 		value(databaseUser)
 	case t.text == "current_database" || t.text == "version" || p.peek().text == "(" || p.peek().text == "." && p.i+2 < len(p.t) && p.t[p.i+2].text == "(":
-		if p.is(".") {
-			t = p.next()
+		var err *sqlError
+		if it, err = db.function(p, t); err != nil {
+			return it, err
 		}
-		p.is("(")
-		arg := p.peek().text
-		for depth := 1; depth > 0 && p.i < len(p.t); {
-			switch p.next().text {
-			case "(":
-				depth++
-			case ")":
-				depth--
-			}
-		}
-		it.name = t.text
-		switch t.text {
-		case "version":
-			value("PostgreSQL " + databaseVersion + " on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit")
-		case "current_database", "current_catalog":
-			value(databaseName)
-		case "current_schema":
-			value("public")
-		case "now":
-			value(time.Now().UTC().Format("2006-01-02 15:04:05.000000+00"))
-		case "pg_is_in_recovery":
-			value("f")
-		case "inet_server_port":
-			value("5432")
-		case "count":
-			it.count = true
-		case "current_setting":
-			r, err := db.query("show " + arg)
-			if err != nil {
-				return it, err
-			}
-			value(r.rows[0][0])
-		case "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export", "pg_reload_conf", "dblink", "dblink_connect", "pg_ls_logdir", "pg_ls_waldir":
-			return it, &sqlError{"42501", "permission denied for function " + t.text}
-		default:
-			return it, errTimeout
-		}
+	case p.peek().text != "." && t.text == "null":
+		value("")
+	case p.peek().text != "." && (t.text == "true" || t.text == "false"):
+		it.name = "bool"
+		value(t.text[:1])
 	default:
 		if p.is(".") {
 			t = p.next()
+		}
+		if t.kind == symbol && t.text == "*" {
+			return it, errTimeout
 		}
 		if t.text == "" {
 			return it, &sqlError{"42601", "syntax error at end of input"}
@@ -592,6 +579,55 @@ func (db *database) item(p *parser) (item, *sqlError) {
 	}
 	if p.is("as") {
 		it.name = p.next().text
+	}
+	return it, nil
+}
+
+// function reads a call in the select list, of which t is the first word.
+func (db *database) function(p *parser, t sqlToken) (item, *sqlError) {
+	it := item{}
+	value := func(v string) { it.value = &v }
+	if p.is(".") {
+		t = p.next()
+	}
+	p.is("(")
+	arg := p.peek().text
+	for depth := 1; depth > 0 && p.i < len(p.t); {
+		switch p.next().text {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+	}
+	it.name = t.text
+	switch t.text {
+	case "version":
+		value("PostgreSQL " + databaseVersion + " on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit")
+	case "current_database", "current_catalog":
+		value(databaseName)
+	case "current_schema":
+		value("public")
+	case "now":
+		value(time.Now().UTC().Format("2006-01-02 15:04:05.000000+00"))
+	case "pg_is_in_recovery":
+		value("f")
+	case "inet_server_port":
+		value("5432")
+	case "count":
+		if it.count = arg != "distinct"; !it.count {
+			return it, errTimeout
+		}
+	case "current_setting":
+		r, err := db.query("show " + arg)
+		if err != nil {
+			return it, err
+		}
+		value(r.rows[0][0])
+	case "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export", "pg_reload_conf", "dblink", "dblink_connect", "pg_ls_logdir", "pg_ls_waldir":
+		return it, &sqlError{"42501", "permission denied for function " + t.text}
+	default:
+		return it, errTimeout
 	}
 	return it, nil
 }

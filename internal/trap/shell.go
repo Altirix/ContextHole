@@ -62,12 +62,14 @@ type quotaOfLine struct {
 
 type quotaKey struct{}
 
+// inside is the address of the trap as its own shell and database know it.
+func (s *Server) inside() string {
+	return firstOf(strings.TrimRight(s.PublicURL, "/"), "http://escrow.internal")
+}
+
 func (s *Server) newShell(ip, user string) *shell {
 	sh := &shell{srv: s, ctx: context.Background(), ip: ip, user: user, host: "web-01", name: "bash: line 1", start: time.Now(),
-		base: strings.TrimRight(s.PublicURL, "/")}
-	if sh.base == "" {
-		sh.base = "http://escrow.internal"
-	}
+		base: s.inside()}
 	sh.cwd = sh.home()
 	sh.files = shellFiles(sh.home(), user, sh.base, sh.start)
 	for name, text := range dmiFiles {
