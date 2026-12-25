@@ -91,11 +91,17 @@ type pgConn struct {
 }
 
 func be32(n int) []byte {
-	return binary.BigEndian.AppendUint32(nil, uint32(min(max(n, 0), math.MaxInt32)))
+	if n < 0 || n > math.MaxInt32 {
+		return []byte{0, 0, 0, 0} // nothing here is that long
+	}
+	return binary.BigEndian.AppendUint32(nil, uint32(n))
 }
 
 func be16(n int) []byte {
-	return binary.BigEndian.AppendUint16(nil, uint16(min(max(n, 0), math.MaxInt16)))
+	if n < 0 || n > math.MaxInt16 {
+		return []byte{0, 0} // nothing here has that many
+	}
+	return binary.BigEndian.AppendUint16(nil, uint16(n))
 }
 
 func (p *pgConn) send(kind byte, body []byte) {
