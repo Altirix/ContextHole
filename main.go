@@ -153,10 +153,10 @@ func startPanel(l *listeners) error {
 	if format != "json" && format != "slack" && format != "discord" {
 		return errors.New("CH_WEBHOOK_FORMAT must be json, slack or discord")
 	}
-	kinds := list("CH_ALERTS", "agent,canary,lure,trap")
+	kinds := listOrNone("CH_ALERTS", "agent,canary,lure,trap")
 	for _, k := range kinds {
 		if !slices.Contains(trap.AlertKinds, k) {
-			return fmt.Errorf("CH_ALERTS: %q is not one of %s", k, strings.Join(trap.AlertKinds, ", "))
+			return fmt.Errorf("CH_ALERTS: %q is not one of %s, or none on its own", k, strings.Join(trap.AlertKinds, ", "))
 		}
 	}
 	webhook, err := secret("CH_WEBHOOK_URL")
@@ -235,7 +235,7 @@ func startTrap(l *listeners) error {
 	web.ConnContext = trap.KeepWire
 	web.ErrorLog = log.New(io.Discard, "", 0) // or every broken TLS handshake would be a line in the journal
 	l.servers = append(l.servers, web)
-	if err := l.open("web", list("CH_TRAP_ADDR", ":8080"), limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, nil)) }); err != nil {
+	if err := l.open("web", listOrNone("CH_TRAP_ADDR", ":8080"), limits.Listen, func(l net.Listener) error { return web.Serve(trap.Web(l, nil)) }); err != nil {
 		return err
 	}
 	if secure := list("CH_TLS_ADDR", ""); len(secure) > 0 {
@@ -304,6 +304,15 @@ func startPull(l *listeners) error {
 // list reads a setting with one or more addresses, split by commas or spaces.
 func list(name, fallback string) []string {
 	return strings.Fields(strings.ReplaceAll(env(name, fallback), ",", " "))
+}
+
+// listOrNone is list for a setting with a fallback, which "none" switches off. An empty one is
+// the same as none at all, because Compose passes on what is not set.
+func listOrNone(name, fallback string) []string {
+	if os.Getenv(name) == "none" {
+		return nil
+	}
+	return list(name, fallback)
 }
 
 func newServer(h http.Handler) *http.Server {
@@ -392,12 +401,15 @@ func health(args []string) error {
 	if len(args) == 0 || args[0] != "panel" {
 		return trap.CheckPulse(dataDir(), time.Now())
 	}
-	_, port, ok := strings.Cut(env("CH_DASH_ADDR", "127.0.0.1:9090"), ":")
-	if !ok {
-		return errors.New("CH_DASH_ADDR has no port")
+	host, port, err := net.SplitHostPort(env("CH_DASH_ADDR", "127.0.0.1:9090"))
+	if err != nil {
+		return fmt.Errorf("CH_DASH_ADDR: %w", err)
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || err == nil && ip.IsUnspecified() {
+		host = "127.0.0.1" // it listens on every address
 	}
 	c := http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")
+	resp, err := c.Get("http://" + net.JoinHostPort(host, port) + "/healthz")
 	if err != nil {
 		return err
 	}
