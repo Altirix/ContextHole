@@ -11,7 +11,7 @@
         "aarch64-linux"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0.2.0"; # the release that this code is, or comes after
+      version = "0.3.0"; # the release that this code is, or comes after
     in
     {
       packages = forAllSystems (pkgs: rec {
