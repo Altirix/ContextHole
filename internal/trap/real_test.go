@@ -134,6 +134,13 @@ func TestShellAnswersLikeBash(t *testing.T) {
 		"curl -s http://nowhere.example/":                                "",
 		"curl -sS http://nowhere.example/":                               "curl: (6) Could not resolve host: nowhere.example\n",
 		"touch /tmp/new; ls /tmp/new":                                    "/tmp/new\n",
+
+		// Long options are no group of short ones.
+		"grep --color=never root: /etc/passwd":     "root:x:0:0:root:/root:/bin/bash\n",
+		"grep -r --include=*.env APP_ENV /opt/app": "/opt/app/.env:APP_ENV=production\n",
+		"cd /opt/app; ls --color=never":            "README.md\nbin\ndocker-compose.yml\n",
+		"echo YQ== | base64 --decode":              "a",
+		"echo A | grep --ignore-case --count a":    "1\n",
 	} {
 		r.srv.limiter.m = nil
 		if out, exit := r.srv.newShell("192.0.2.1", "deploy").run(line); out != want || exit {
