@@ -48,6 +48,10 @@ time, and only up to 512 characters. They may have 500 steps, and one line may k
 | Low | A scenario file could name some outside hosts, such as `get.example.sh` or a plain number | Refused |
 | Low | A scenario with a first impression filled in values on the usual pages too | Only in its own text |
 | Medium | Nothing stopped the service from connecting out if it were ever taken over | The NixOS service blocks it, and `docker-firewall.sh install` blocks it for Docker, also after a reboot. Until that has run, the Compose file only turns masquerading off, which cuts off the internet but not the Docker host itself |
+| High | One address could use up the memory through the fake database, with prepared queries that it never ran | They have a limit of 16 KB each, together with their values |
+| Medium | A visitor that did not read the answer to a new claim could hold up everybody else | No answer is written while others wait for it. A test checks this |
+| Medium | If the clock of a trap on another machine was a little ahead, old alerts went out again and events that came in during a restart raised none | Clocks may differ by a minute |
+| Low | Any website could sign the owner out of the dashboard | Only somebody who is signed in can |
 | Low | Paths such as `/a/../.env` were redirected and not logged | They are logged and answered |
 | Low | Every unknown lure address read a file again | Only when the file changed |
 | Low | The dashboard cookie could travel without TLS behind a TLS proxy | It is marked secure there |
