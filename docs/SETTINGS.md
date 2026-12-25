@@ -6,17 +6,17 @@ which are in [nix/module.nix](../nix/module.nix).
 | Variable | Default | Meaning |
 |---|---|---|
 | `CH_PUBLIC_URL` | from the request | Address of the trap that lures point to |
-| `CH_TRAP_ADDR` | `:8080` | Where the web side listens. Several addresses are split by commas |
+| `CH_TRAP_ADDR` | `:8080` | Where the web side listens. Several addresses are split by commas. `none` is for a trap without one |
 | `CH_TLS_ADDR` | none | Where the web side listens with TLS |
-| `CH_TLS_CERT`, `CH_TLS_KEY` | made up | Files with the certificate and its key |
+| `CH_TLS_CERT`, `CH_TLS_KEY` | made up | Files with the certificate and its key. With Docker these are paths in the container, so mount them |
 | `CH_SSH_ADDR`, `CH_TELNET_ADDR` | none | Where the fake shell listens |
 | `CH_POSTGRES_ADDR` | none | Where the fake database listens |
 | `CH_DASH_ADDR` | `127.0.0.1:9090` | Where the dashboard listens. The Docker image uses `0.0.0.0:9090` and compose publishes it on loopback only |
 | `CH_DASH_TOKEN` | made on first start | Dashboard sign-in, at least 16 characters |
 | `CH_WEBHOOK_URL` | none | Where alerts are posted |
-| `CH_ALERTS` | `agent,canary,lure,trap` | Which alerts are posted, see below |
+| `CH_ALERTS` | `agent,canary,lure,trap` | Which alerts are posted, see below. `none` posts nothing |
 | `CH_WEBHOOK_FORMAT` | `json` | `json`, `slack` or `discord` |
-| `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead |
+| `CH_DASH_TOKEN_FILE`, `CH_WEBHOOK_URL_FILE` | none | Files to read the token and the address from instead. With Docker, paths on the host to files that user 65533 can read |
 | `CH_CANARY_AWS`, `CH_CANARY_AWS_FILE` | none | A canary AWS key, see [LURES.md](LURES.md#the-canary-aws-key) |
 | `CH_SCENARIOS` | none | Folder with your own scenarios, see [SCENARIOS.md](SCENARIOS.md) |
 | `CH_SCENARIOS_ON` | what the files say | Names of the scenarios that are on, split by commas. All others are off. `none` switches all off |

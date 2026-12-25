@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -293,5 +294,40 @@ func TestComposePassesTheSettingsOn(t *testing.T) {
 		if !strings.Contains(string(compose), "\n      "+name+": ${"+name+":") {
 			t.Errorf("docker-compose.yml drops %s", name)
 		}
+	}
+}
+
+// Every page that a scenario points at must get past the web server in front.
+func TestTheNginxRuleSendsTheCluesOver(t *testing.T) {
+	guide, err := os.ReadFile("docs/LURES.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`location ~ (\S+) \{`).FindSubmatch(guide)
+	if m == nil {
+		t.Fatal("no rule in docs/LURES.md")
+	}
+	rule, pages := regexp.MustCompile(string(m[1])), 0
+	scenarios := os.DirFS("internal/trap/scenarios")
+	files, err := fs.Glob(scenarios, "*.scenario")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		text, err := fs.ReadFile(scenarios, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(text), "\nenabled: yes") {
+			continue
+		}
+		for _, p := range regexp.MustCompile(`(?m)^=== web (\S+)`).FindAllSubmatch(text, -1) {
+			if pages++; !rule.Match(p[1]) {
+				t.Errorf("%s: %s stays on the real web server", f, p[1])
+			}
+		}
+	}
+	if pages == 0 {
+		t.Error("no pages found")
 	}
 }
