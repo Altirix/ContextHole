@@ -74,7 +74,7 @@ Added after the reviews above, and checked since by a reviewer that did not writ
 - **IPv6 visitors on Docker** arrive with the address of the Docker network, so they count as one visitor. NixOS sees the real address.
 - **The dashboard cannot report its own failure.** systemd and Docker start it again, but if it stays down no alert is sent.
 - **Agents behind one address share its limits.** A greedy one makes searches and queries time out for the others. The tasks go on.
-- **The log knows who came by.** Addresses, tried passwords and SSH keys can be personal data. They are deleted after `CH_KEEP_DAYS`, except for visitors that keep coming back to a claim. Of any other visitor that still comes, the first event stays too, because it says what the visitor was shown.
+- **The log knows who came by.** Addresses, tried passwords and SSH keys can be personal data. They are deleted after `CH_KEEP_DAYS`, except for visitors that keep coming back to a claim.
 - **Many addresses together** can keep the core busy, and can still fill the log. Raise `CH_MAX_LOG_MB` or move the log away when the alert comes.
 - **An expert can tell.** The SSH and TLS handshakes are those of Go, not of OpenSSH and nginx, and the fake shell knows no loops or variables. The aim is to keep AI agents, not to fool a person for long.
 - **The log is hostile text.** If you give it to an AI model to summarise, that model reads what attackers wrote. Give it no tools.

@@ -166,6 +166,7 @@ type visitor struct {
 	Prints    []string // of its TLS and SSH clients
 	SSHKeys   []string // offered for signing in
 	sent      []uint32 // sets of headers that are logged
+	untold    bool     // the event with its edition was deleted, so the next one has it again
 	headersAt int64    // where the last of them is in the log, plus 1
 	words     []uint64 // passwords it tried, as hashes
 }
@@ -285,8 +286,10 @@ func (s *Store) Close() error { return s.log.Close() }
 
 // record logs and applies an event. The caller holds the lock.
 func (s *Store) record(e Event) error {
-	if s.visitors[e.Visitor] == nil {
+	if v := s.visitors[e.Visitor]; v == nil {
 		e.Edition, e.Opening = Edition, s.open(e)
+	} else if v.untold {
+		e.Edition, e.Opening = v.Edition, v.Opening
 	}
 	if sc := s.scene(s.visitors[e.Visitor]); sc != nil && e.Type != "scenario" && sc.finds(e) {
 		e.Scenario = sc.Name
@@ -320,6 +323,7 @@ func (s *Store) record(e Event) error {
 	s.size += int64(n)
 	s.dated(e.T)
 	s.take(e, at)
+	s.visitors[e.Visitor].untold = false
 	s.cast(s.visitors[e.Visitor], e)
 	return nil
 }
@@ -441,6 +445,9 @@ func (s *Store) apply(e Event, at int64) {
 		s.evict(e.Visitor)
 		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition, Opening: e.Opening}
 		s.visitors[e.Visitor] = v
+	}
+	if v.Edition == 0 { // its first event may be deleted, and then a later one tells this
+		v.Edition, v.Opening = e.Edition, e.Opening
 	}
 	if s.follows && s.indexed < maxIndexed {
 		s.indexed++

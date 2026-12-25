@@ -26,8 +26,7 @@ func (s *Store) KeepTidy(keep time.Duration) {
 
 // Expire deletes the events from before a day, and says how many. A visitor that has a
 // claim or a scenario keeps all of its events until its last one is that old, or its game
-// would be gone when it comes back. Of any other visitor that still comes, the first event
-// stays, which says what it was shown.
+// would be gone when it comes back.
 //
 // The lines that stay are not changed, because a copy of the log on another machine finds
 // its place by them. The new log is written next to the old one while visitors go on. Only what came in
@@ -38,12 +37,11 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 		s.mu.Unlock()
 		return 0, nil // so there is no need to read all of it
 	}
-	end, old, stay, seen := s.size, s.log, map[string]bool{}, map[string]bool{}
+	end, old, stay := s.size, s.log, map[string]bool{}
 	s.since = time.Time{}
 	for id, v := range s.visitors {
-		if !v.Last.Before(before) {
-			seen[id] = true
-			stay[id] = len(v.Claims) > 0 || v.Scenario != ""
+		if (len(v.Claims) > 0 || v.Scenario != "") && !v.Last.Before(before) {
+			stay[id] = true
 		}
 	}
 	s.mu.Unlock()
@@ -59,7 +57,7 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 			_ = os.Remove(tmp.Name())
 		}
 	}()
-	kept, err := shorten(tmp, io.NewSectionReader(old, 0, end), before, stay, seen)
+	kept, err := shorten(tmp, io.NewSectionReader(old, 0, end), before, stay)
 	if err != nil || kept.deleted == 0 {
 		return 0, err
 	}
@@ -95,7 +93,7 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	s.forget(before)
 	for id := range kept.gone {
 		if v := s.visitors[id]; v != nil { // what was only in those events is logged once more
-			v.sent, v.Prints, v.SSHKeys = nil, nil, nil
+			v.sent, v.Prints, v.SSHKeys, v.untold = nil, nil, nil, true
 		}
 	}
 	return kept.deleted, nil
@@ -129,9 +127,8 @@ type shortened struct {
 	gone    map[string]bool // visitors that lost events
 }
 
-// shorten writes the lines of a log that are not from before a day, or belong to a visitor in
-// stay. Of one in seen the line with its edition stays, because only that one has it.
-func shorten(to io.Writer, from io.Reader, before time.Time, stay, seen map[string]bool) (shortened, error) {
+// shorten writes the lines of a log that are not from before a day, or belong to a visitor  in stay.
+func shorten(to io.Writer, from io.Reader, before time.Time, stay map[string]bool) (shortened, error) {
 	kept := shortened{spent: map[string]int64{}, gone: map[string]bool{}}
 	w, r, d := bufio.NewWriterSize(to, 1<<20), bufio.NewReaderSize(from, 1<<20), decoder{}
 	began, unpaid := time.Now(), 0
@@ -152,7 +149,7 @@ func shorten(to io.Writer, from io.Reader, before time.Time, stay, seen map[stri
 		if err := d.event(line, &e); err != nil {
 			return kept, err
 		}
-		if e.T.Before(before) && !stay[e.Visitor] && (e.Edition == 0 || !seen[e.Visitor]) {
+		if e.T.Before(before) && !stay[e.Visitor] {
 			kept.gone[e.Visitor] = true
 			kept.deleted++
 			continue

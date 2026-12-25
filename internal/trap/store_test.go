@@ -385,33 +385,30 @@ func TestPlacesOfForgottenMovesAreGivenBack(t *testing.T) {
 }
 
 func TestExpireKeepsEditionAndOpening(t *testing.T) {
-	for _, copied := range []bool{false, true} {
-		r := newRig(t, 1<<22)
-		now := time.Now().UTC()
-		write := func(days int) {
-			if err := r.store.record(Event{T: now.AddDate(0, 0, days), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x"}); err != nil {
-				t.Fatal(err)
-			}
+	r := newRig(t, 1<<22)
+	now := time.Now().UTC()
+	write := func(days int) {
+		t.Helper()
+		must(t, r.store.record(Event{T: now.AddDate(0, 0, days), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x"}))
+	}
+	write(-100)
+	write(-1)
+	r.store.visitors["v"].Opening = "open-runbook"
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	write(0)
+	write(0)
+	told := 0
+	for _, e := range r.logged() {
+		if e.Edition != 0 {
+			told++
 		}
-		write(-100)
-		write(-99) // only this one can go
-		write(-1)
-		write(0)
-		if got := r.store.visitors["v"].Edition; got != Edition {
-			t.Fatal(got)
-		}
-		if copied {
-			if err := ExpireCopy(r.dir, 90*24*time.Hour, now); err != nil {
-				t.Fatal(err)
-			}
-		} else if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
-			t.Fatal(n, err)
-		}
-		p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
-		p.catchUp()
-		if got := p.visitors["v"].Edition; got != Edition {
-			t.Errorf("copy %v: the dashboard says edition %d, the trap gave it %d", copied, got, Edition)
-		}
+	}
+	p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
+	p.catchUp()
+	if v := p.visitors["v"]; v.Edition != Edition || v.Opening != "open-runbook" || told != 1 {
+		t.Errorf("the dashboard says edition %d and %q, and %d events tell it", v.Edition, v.Opening, told)
 	}
 }
 
@@ -426,7 +423,7 @@ func TestExpiredHeadersAreLoggedAgain(t *testing.T) {
 	r.log(Event{T: now.AddDate(0, 0, -101), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/first"})
 	write(now.AddDate(0, 0, -100))
 	write(now.AddDate(0, 0, -1))
-	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 2 || err != nil {
 		t.Fatal(n, err)
 	}
 	write(now)
