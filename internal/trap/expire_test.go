@@ -129,7 +129,7 @@ func TestExpireWaitsForAPlayerThatComesBack(t *testing.T) {
 
 func readFile(t *testing.T, file string) string {
 	t.Helper()
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(filepath.Clean(file))
 	if err != nil {
 		t.Fatal(err)
 	}

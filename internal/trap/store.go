@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -217,7 +218,7 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Join(filepath.Clean(dir), "events.jsonl"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -778,7 +779,7 @@ func (c *claim) maskedKey() string {
 // revealOffset is the place in a shard where its characters start to appear.
 // It is fixed for a claim but differs from shard to shard.
 func (c *claim) revealOffset(i int) int {
-	return int((c.Seed ^ (uint64(i)+1)*0x9e3779b97f4a7c15) % uint64(shardLen))
+	return int((c.Seed ^ (games.Seed(i)+1)*0x9e3779b97f4a7c15) % games.Seed(shardLen) & math.MaxInt)
 }
 
 var shardLen = keyLen / games.Work

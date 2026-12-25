@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"io"
 	"math/big"
 	"net"
 	"net/netip"
@@ -78,7 +79,7 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 		if key := ipKey(ip); l.limits.take(key, contains(l.limits.Proxies, ip)) {
 			return &limitedConn{Conn: c, done: func() { l.limits.give(key) }}, nil
 		}
-		c.Close()
+		shut(c)
 	}
 }
 
@@ -166,3 +167,6 @@ func selfSigned() (tls.Certificate, error) {
 	der, err := x509.CreateCertificate(rand.Reader, &t, &t, &key.PublicKey, key)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, err
 }
+
+// shut closes what was only read, or what is given up. An error has nothing left to tell.
+func shut(c io.Closer) { _ = c.Close() }

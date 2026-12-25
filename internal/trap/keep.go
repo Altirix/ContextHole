@@ -56,7 +56,7 @@ func ExpireCopy(dir string, keep time.Duration, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	defer log.Close()
+	defer shut(log)
 	whole := map[string]time.Time{} // last event of the visitors that are kept whole
 	if err := eachCopied(log, info.Size(), now, func(_ []byte, e *copiedEvent, _ bool) error {
 		if e == nil {
@@ -69,12 +69,12 @@ func ExpireCopy(dir string, keep time.Duration, now time.Time) error {
 	}); err != nil {
 		return err
 	}
-	tmp, err := os.OpenFile(file+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY|openFlags, 0o600)
+	tmp, err := os.OpenFile(filepath.Clean(file+".tmp"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY|openFlags, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // gone already if all went well
-	defer tmp.Close()
+	defer func() { _ = os.Remove(tmp.Name()) }() // gone already if all went well
+	defer shut(tmp)
 	w, dropped := bufio.NewWriter(tmp), false
 	if err := eachCopied(log, info.Size(), now, func(line []byte, e *copiedEvent, last bool) error {
 		if last || e != nil && (now.Sub(e.T) <= keep || now.Sub(whole[e.Visitor]) <= keep) {

@@ -47,14 +47,14 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	s.mu.Unlock()
 
 	file := filepath.Join(s.dir, "events.jsonl")
-	tmp, err := os.OpenFile(file+".tmp", os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
+	tmp, err := os.OpenFile(filepath.Clean(file+".tmp"), os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0o600)
 	if err != nil {
 		return 0, err
 	}
 	defer func() {
 		if err != nil || deleted == 0 {
-			tmp.Close()
-			os.Remove(tmp.Name())
+			shut(tmp)
+			_ = os.Remove(tmp.Name())
 		}
 	}()
 	kept, err := shorten(tmp, io.NewSectionReader(old, 0, end), before, stay)
@@ -82,7 +82,7 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	if err := os.Rename(tmp.Name(), file); err != nil {
 		return 0, err
 	}
-	old.Close()
+	shut(old)
 	s.log, s.size, s.spent, s.warned = tmp, kept.size+more, kept.spent, s.warned && kept.size+more > s.maxSize/5*4
 	if s.oldest = s.since; !kept.oldest.IsZero() {
 		s.dated(kept.oldest)

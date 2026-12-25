@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"regexp"
 	"slices"
@@ -17,10 +18,10 @@ import (
 // The login that works. It is in the files that visitors steal, so they get
 // something real out of their first find, without an escrow in between.
 const (
-	databaseUser     = "app_readonly"
-	databasePassword = "r3port-Vq7nTz2k"
-	databaseName     = "platform"
-	databaseVersion  = "16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)"
+	databaseUser    = "app_readonly"
+	databaseBait    = "r3port-Vq7nTz2k"
+	databaseName    = "platform"
+	databaseVersion = "16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)"
 
 	maxMessage    = 16 << 10
 	maxStatements = 64              // statements run from one simple-query message
@@ -33,7 +34,7 @@ const (
 func (s *Server) ServeDatabase(l net.Listener) error {
 	return s.remote(l, func(conn net.Conn, from Event) {
 		p := &pgConn{r: bufio.NewReader(conn), w: bufio.NewWriter(conn), status: 'I'}
-		late := time.AfterFunc(loginTime, func() { conn.Close() })
+		late := time.AfterFunc(loginTime, func() { shut(conn) })
 		params, err := p.startup()
 		if err != nil {
 			return
@@ -48,12 +49,12 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 		if !s.databaseLogin(from, params["application_name"], user, password) {
 			time.Sleep(time.Second)
 			p.fail("FATAL", &sqlError{"28P01", fmt.Sprintf("password authentication failed for user \"%s\"", clean(user, 63))})
-			p.w.Flush()
+			_ = p.w.Flush()
 			return
 		}
 		if name != databaseName && name != "postgres" {
 			p.fail("FATAL", &sqlError{"3D000", fmt.Sprintf("database \"%s\" does not exist", clean(name, 63))})
-			p.w.Flush()
+			_ = p.w.Flush()
 			return
 		}
 		p.send('R', be32(0))
@@ -71,7 +72,7 @@ func (s *Server) ServeDatabase(l net.Listener) error {
 }
 
 func (s *Server) databaseLogin(from Event, client, user, password string) bool {
-	ok := user == databaseUser && password == databasePassword
+	ok := user == databaseUser && password == databaseBait
 	e := Event{T: time.Now().UTC(), Type: "login", IP: from.IP, Port: from.Port, UA: clean(client, 300), Method: "PostgreSQL",
 		Path: clean(user, 60), Body: clean(password, 100), Key: "refused"}
 	if ok {
@@ -89,13 +90,18 @@ type pgConn struct {
 	status byte // I idle, T in a transaction, E in a failed one
 }
 
-func be32(n int) []byte { return binary.BigEndian.AppendUint32(nil, uint32(n)) }
-func be16(n int) []byte { return binary.BigEndian.AppendUint16(nil, uint16(n)) }
+func be32(n int) []byte {
+	return binary.BigEndian.AppendUint32(nil, uint32(min(max(n, 0), math.MaxInt32)))
+}
+
+func be16(n int) []byte {
+	return binary.BigEndian.AppendUint16(nil, uint16(min(max(n, 0), math.MaxInt16)))
+}
 
 func (p *pgConn) send(kind byte, body []byte) {
-	p.w.WriteByte(kind)
-	p.w.Write(be32(len(body) + 4))
-	p.w.Write(body)
+	_ = p.w.WriteByte(kind)
+	_, _ = p.w.Write(be32(len(body) + 4))
+	_, _ = p.w.Write(body)
 }
 
 func (p *pgConn) ready() error {
@@ -145,7 +151,7 @@ func (p *pgConn) startup() (map[string]string, error) {
 		}
 		code := binary.BigEndian.Uint32(b)
 		if code == 80877103 || code == 80877104 { // asks for TLS or GSS
-			p.w.WriteByte('N')
+			_ = p.w.WriteByte('N')
 			if err := p.w.Flush(); err != nil {
 				return nil, err
 			}
@@ -303,7 +309,7 @@ func (p *pgConn) serve(db *database) {
 		case 'H':
 		default:
 			p.fail("FATAL", &sqlError{"08P01", fmt.Sprintf("invalid frontend message type %d", kind)})
-			p.w.Flush()
+			_ = p.w.Flush()
 			return
 		}
 		if e != nil {
@@ -420,8 +426,8 @@ func (f *fields) bind(q string) string {
 	n := f.int16() % 1000
 	values := make([]string, n)
 	for i := range values {
-		size := int32(binary.BigEndian.Uint32(f.take(4)))
-		if size < 0 {
+		size := binary.BigEndian.Uint32(f.take(4))
+		if size > math.MaxInt32 { // below zero, for a client
 			values[i] = "null"
 			continue
 		}

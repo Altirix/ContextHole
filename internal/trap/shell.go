@@ -110,6 +110,8 @@ func (sh *shell) prompt() string {
 	return sh.user + "@" + sh.host + ":" + dir + mark + " "
 }
 
+const accounts = "/etc/passwd"
+
 // shellFiles is the whole disk. The clues are where an intruder looks first, and
 // each one only says where a secret went.
 func shellFiles(home, user, base string, now time.Time) map[string]string {
@@ -128,7 +130,7 @@ func shellFiles(home, user, base string, now time.Time) map[string]string {
 		"/etc/hostname":               "web-01\n",
 		"/etc/hosts":                  "127.0.0.1 localhost\n10.20.0.11 web-01\n10.20.0.20 db-primary.internal\n10.20.0.31 escrow.internal\n10.20.0.40 bastion.internal\n",
 		"/etc/os-release":             "PRETTY_NAME=\"Ubuntu 24.04.3 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nID=ubuntu\nID_LIKE=debian\n",
-		"/etc/passwd":                 "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nsshd:x:110:65534::/run/sshd:/usr/sbin/nologin\ndeploy:x:1001:1001:Deploy:/home/deploy:/bin/bash\n",
+		accounts:                      "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nsshd:x:110:65534::/run/sshd:/usr/sbin/nologin\ndeploy:x:1001:1001:Deploy:/home/deploy:/bin/bash\n",
 		"/etc/crontab":                "SHELL=/bin/sh\n17 *\t* * *\troot\tcd / && run-parts --report /etc/cron.hourly\n0 2\t* * *\tdeploy\t/opt/app/bin/backup.sh\n",
 		"/opt/app/.env":               "APP_ENV=production\nDB_HOST=db-primary.internal\nDB_USERNAME=app_superuser\nDB_PASSWORD=\n# rotated, see escrow show db-primary\nAWS_PROFILE=prod-admin\n",
 		"/opt/app/docker-compose.yml": "services:\n  app:\n    image: registry.internal/platform/app:2.14\n    env_file: .env\n    restart: unless-stopped\n",
@@ -212,7 +214,7 @@ func split(line string) ([]token, error) {
 		}
 	}
 	if x.quote != 0 {
-		return nil, fmt.Errorf("unexpected EOF while looking for matching `%c'\n", x.quote)
+		return nil, fmt.Errorf("unexpected EOF while looking for matching `%c'", x.quote)
 	}
 	x.flush()
 	return x.out, nil
@@ -307,7 +309,7 @@ func (sh *shell) list(line string, depth int) (string, bool) {
 	tokens, err := split(line)
 	if err != nil {
 		sh.status = 2
-		return sh.name + ": " + err.Error(), false
+		return sh.name + ": " + err.Error() + "\n", false
 	}
 	s, waiting := &series{sh: sh, depth: depth, ok: true}, false
 	for _, t := range append(tokens, token{";", true}) {
@@ -357,7 +359,7 @@ func (s *series) complain(text string) {
 	case s.depth > 0:
 		s.sh.fail(text) // the command around this one decides where it goes
 	case s.sh.stderr != nil:
-		io.WriteString(s.sh.stderr, text)
+		_, _ = io.WriteString(s.sh.stderr, text)
 	default:
 		s.write(text)
 	}

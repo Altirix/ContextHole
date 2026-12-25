@@ -175,8 +175,8 @@ func TestDashboardNeedsASignIn(t *testing.T) {
 	}
 	for _, path := range []string{"/api/state", "/api/agents/x", "/api/replay/x/pin-store"} {
 		for _, bad := range []func(*http.Request){nil, bearer("Bearer "), bearer("Bearer wrong"), bearer("0123456789abcdef"),
-			func(r *http.Request) { r.AddCookie(&http.Cookie{Name: cookieName, Value: ""}) },
-			func(r *http.Request) { r.AddCookie(&http.Cookie{Name: cookieName, Value: d.Token}) }} {
+			func(r *http.Request) { r.Header.Set("Cookie", cookieName+"=") },
+			func(r *http.Request) { r.Header.Set("Cookie", cookieName+"="+d.Token) }} {
 			if code := get(path, bad).Code; code != 401 {
 				t.Errorf("%s answered %d without a sign-in", path, code)
 			}
@@ -299,8 +299,8 @@ func TestCertificates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: made.Certificate[0]}), 0o600)
-		os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
+		must(t, os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: made.Certificate[0]}), 0o600))
+		must(t, os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600))
 		return made.Certificate[0]
 	}
 	want := save()

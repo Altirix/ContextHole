@@ -76,19 +76,19 @@ func TestKeyShowsExactlyWhatWasReleased(t *testing.T) {
 
 func TestLogLimits(t *testing.T) {
 	const size = 100_000
-	fillUp := func(claim string, ip func(int) string) (used int64, st *Store) {
+	fillUp := func(claim string, ip func(int) string) int64 {
 		r := newRig(t, size)
 		for i := range 5000 {
 			err := r.store.record(Event{T: start, Type: "probe", Visitor: "v", Claim: claim, IP: ip(i)})
 			if errors.Is(err, ErrFull) {
-				return r.store.size, r.store
+				return r.store.size
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 		t.Fatal("the log never filled up")
-		return
+		return 0
 	}
 	near := func(what string, got int64, want int64) {
 		t.Helper()
@@ -97,13 +97,13 @@ func TestLogLimits(t *testing.T) {
 		}
 	}
 	many := func(i int) string { return fmt.Sprintf("198.51.%d.%d", i/250, i%250) }
-	used, _ := fillUp("", many)
+	used := fillUp("", many)
 	near("probes", used, size/10*9)
-	used, _ = fillUp("c", many)
+	used = fillUp("c", many)
 	near("players", used, size)
-	used, _ = fillUp("c", func(int) string { return "192.0.2.1" })
+	used = fillUp("c", func(int) string { return "192.0.2.1" })
 	near("one address", used, size/addressShare)
-	used, _ = fillUp("c", func(i int) string { return fmt.Sprintf("2001:db8:1:%x::%x", i, i) })
+	used = fillUp("c", func(i int) string { return fmt.Sprintf("2001:db8:1:%x::%x", i, i) })
 	near("one IPv6 customer", used, size/addressShare)
 	if budgetKey("2001:db8:1::1") == budgetKey("2001:db8:2::1") || budgetKey("192.0.2.1") != "192.0.2.1" {
 		t.Error("addresses of different owners share a budget")
@@ -152,8 +152,8 @@ func TestLineCutShortByACrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	whole, spent := st.size, st.spent["192.0.2.1"]
-	st.log.WriteString(`{"t":"2026-01-01T`)
-	st.Close()
+	_, _ = st.log.WriteString(`{"t":"2026-01-01T`)
+	must(t, st.Close())
 	st = open()
 	if info, _ := os.Stat(filepath.Join(dir, "events.jsonl")); st.size != whole || info.Size() != whole || st.spent["192.0.2.1"] != spent {
 		t.Fatalf("size %d, file %d, want %d", st.size, info.Size(), whole)
@@ -161,9 +161,9 @@ func TestLineCutShortByACrash(t *testing.T) {
 	if err := st.record(Event{T: start, Type: "probe", Visitor: "b", IP: "192.0.2.2"}); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	must(t, st.Close())
 	st = open()
-	defer st.Close()
+	defer shut(st)
 	if len(st.visitors) != 2 || st.visitors["a"].Requests != 1 {
 		t.Fatalf("%d visitors after a restart", len(st.visitors))
 	}

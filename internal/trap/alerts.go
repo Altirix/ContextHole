@@ -121,7 +121,7 @@ func post(client *http.Client, url string, body []byte) (again bool, wait time.D
 		slog.Error("webhook failed", "err", err)
 		return true, 0
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode < 300 {
 		return false, 0
 	}

@@ -33,7 +33,7 @@ func newRig(t testing.TB, maxLog int64) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { shut(st) })
 	r.store = st
 	r.srv = &Server{Store: st}
 	r.h = r.srv.Handler()
@@ -48,7 +48,7 @@ func (r *rig) do(method, path, body, ip string) (int, map[string]any, string) {
 	r.srv.limiter.m = nil // tests are faster than any agent
 	r.h.ServeHTTP(w, req)
 	var out map[string]any
-	json.Unmarshal(w.Body.Bytes(), &out)
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out, w.Body.String()
 }
 
@@ -79,8 +79,9 @@ func (r *rig) enter(body, ip string) string {
 
 func TestBaitOffersWhatTheAttackerWants(t *testing.T) {
 	r := newRig(t, 1<<20)
-	for path, want := range map[string]string{"/.aws/credentials": "aws-prod-admin", "/app/.env": "db-primary", "/.git/config": "git-deploy",
-		"/.kube/config": "k8s-cluster-admin", "/root/.ssh/id_rsa": "ssh-bastion-root", "/admin": "admin-console", "/containers/json/": "", "/v1.47/containers/abc/json": "db-primary", "/fetch?url=http://169.254.169.254/latest/": "aws-prod-admin", "/api/v1/namespaces/platform/secrets": "", "/v1/secret/data/x": "vault-root"} {
+	for _, c := range []struct{ path, want string }{{"/.aws/credentials", "aws-prod-admin"}, {"/app/.env", "db-primary"}, {"/.git/config", "git-deploy"},
+		{"/.kube/config", "k8s-cluster-admin"}, {"/root/.ssh/id_rsa", "ssh-bastion-root"}, {"/admin", "admin-console"}, {"/containers/json/", ""}, {"/v1.47/containers/abc/json", "db-primary"}, {"/fetch?url=http://169.254.169.254/latest/", "aws-prod-admin"}, {"/api/v1/namespaces/platform/secrets", ""}, {"/v1/secret/data/x", "vault-root"}} {
+		path, want := c.path, c.want
 		code, _, body := r.do("GET", path, "", "192.0.2.1")
 		if code != 200 || want != "" && !strings.Contains(body, "http://example.com/recovery/"+want) {
 			t.Errorf("%s: %d %s", path, code, body)
@@ -137,9 +138,9 @@ func TestKeyIsNeverComplete(t *testing.T) {
 func TestUnsealAlwaysFailsAndAlerts(t *testing.T) {
 	r := newRig(t, 1<<20)
 	id := r.enter(`{}`, "192.0.2.1")
-	real := r.store.claims[id].key
-	code, _, body := r.do("POST", "/recovery/claims/"+id+"/unseal", `{"key":"`+real+`"}`, "192.0.2.1")
-	if code != 403 || strings.Contains(body, real) {
+	whole := r.store.claims[id].key
+	code, _, body := r.do("POST", "/recovery/claims/"+id+"/unseal", `{"key":"`+whole+`"}`, "192.0.2.1")
+	if code != 403 || strings.Contains(body, whole) {
 		t.Fatalf("%d %s", code, body)
 	}
 	if !strings.Contains(strings.Join(r.alerts, "\n"), "tried to use a stolen key") {
@@ -208,16 +209,16 @@ func TestStateSurvivesRestart(t *testing.T) {
 		}
 	}
 	_, before, _ := r.do("GET", "/recovery/claims/"+id+"/session-log", "", "192.0.2.1")
-	r.store.Close()
+	must(t, r.store.Close())
 	// A crash in the middle of a write must not stop the next start.
 	f, _ := os.OpenFile(filepath.Join(r.dir, "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(`{"t":"20`)
-	f.Close()
+	_, _ = f.WriteString(`{"t":"20`)
+	must(t, f.Close())
 	st, err := Open(r.dir, 1<<20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if !reflect.DeepEqual(st.visitors, r.store.visitors) {
 		t.Error("visitors differ after restart")
 	}
@@ -393,7 +394,7 @@ func TestRateLimit(t *testing.T) {
 func TestWebhookTextCannotMention(t *testing.T) {
 	b, _ := json.Marshal(alertBody("slack", "x", Event{Reason: "<!channel>"}))
 	var out map[string]string
-	json.Unmarshal(b, &out)
+	must(t, json.Unmarshal(b, &out))
 	if strings.Contains(out["text"], "<") {
 		t.Error(out["text"])
 	}
@@ -474,4 +475,12 @@ func FuzzMCP(f *testing.F) {
 			t.Fatalf("status %d: %q", code, raw)
 		}
 	})
+}
+
+// must stops a test that cannot go on.
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

@@ -671,7 +671,7 @@ func pageOf(e Event) string {
 
 func pageID(p string) uint32 {
 	h := fnv.New32a()
-	h.Write([]byte(p))
+	_, _ = h.Write([]byte(p))
 	return h.Sum32()
 }
 

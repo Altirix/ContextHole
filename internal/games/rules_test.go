@@ -21,7 +21,7 @@ func good(c *Cabinet, step int) string {
 			return "cat " + g.clue
 		}
 		var host, pass string
-		if fmt.Sscanf(g.open, "login for %s is %s", &host, &pass); host == "" {
+		if _, err := fmt.Sscanf(g.open, "login for %s is %s", &host, &pass); err != nil {
 			return "ls"
 		}
 		return "ssh " + host + " " + pass
@@ -93,7 +93,7 @@ func playedThrough(spec Spec, seed uint64) string {
 			continue
 		}
 		c.Step(m)
-		fmt.Fprintln(h, m, c.Note, c.Status(), c.Best(), c.Solved(), c.Runs, c.Over(), strings.Join(c.Frame(), "\n"))
+		_, _ = fmt.Fprintln(h, m, c.Note, c.Status(), c.Best(), c.Solved(), c.Runs, c.Over(), strings.Join(c.Frame(), "\n"))
 	}
 	return fmt.Sprintf("%016x", h.Sum64())
 }
@@ -116,10 +116,10 @@ func TestChangedRulesNeedANewVersion(t *testing.T) {
 	}
 	if *update {
 		b, _ := json.MarshalIndent(now, "", "  ")
-		if err := os.MkdirAll("testdata", 0o755); err != nil {
+		if err := os.MkdirAll("testdata", 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(file, append(b, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(file, append(b, '\n'), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return

@@ -321,12 +321,12 @@ func TestOpenings(t *testing.T) {
 		}
 	}
 	// A restart keeps what each visitor saw.
-	r.store.Close()
+	must(t, r.store.Close())
 	st, err := Open(r.dir, 1<<26, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	for id, v := range r.store.visitors {
 		if st.visitors[id].Opening != v.Opening {
 			t.Fatalf("%q became %q", v.Opening, st.visitors[id].Opening)

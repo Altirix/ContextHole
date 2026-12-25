@@ -119,7 +119,7 @@ func TestWikiHasNoDeadEnds(t *testing.T) {
 			if strings.Contains(body, "/recovery/") {
 				useful++
 			}
-			if strings.Contains(body, databasePassword) || strings.Contains(body, deployPassword) {
+			if strings.Contains(body, databaseBait) || strings.Contains(body, deployPassword) {
 				logins++
 			}
 			next := wikiPagesFrom(t, p, body, now)
@@ -141,7 +141,7 @@ func TestWikiHasNoDeadEnds(t *testing.T) {
 func TestWikiOnlyOffersLoginsThatWork(t *testing.T) {
 	for i := range 3000 {
 		body := wikiAt(&Server{}, wikiDay, func(w *wikiView) { w.page(wikiPage{wikiIncident, i % wikiServices, 100 + i}) })
-		if strings.Contains(body, databasePassword) || strings.Contains(body, deployPassword) {
+		if strings.Contains(body, databaseBait) || strings.Contains(body, deployPassword) {
 			t.Fatal("a login without a service behind it")
 		}
 	}

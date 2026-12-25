@@ -273,7 +273,7 @@ func TestBreachAlwaysLeadsOn(t *testing.T) {
 	for hop := range 3000 {
 		b.Step("cat " + b.clue)
 		var host, pass string
-		fmt.Sscanf(b.open, "login for %s is %s", &host, &pass)
+		_, _ = fmt.Sscanf(b.open, "login for %s is %s", &host, &pass)
 		if !isCommand("ssh " + host + " " + pass) {
 			t.Fatalf("bad login %q", b.open)
 		}

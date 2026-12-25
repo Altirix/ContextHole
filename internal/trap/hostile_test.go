@@ -129,24 +129,24 @@ func TestFilesOfASessionAreLimited(t *testing.T) {
 // hostileLog writes a log as somebody might who has taken over the trap.
 func hostileLog(t *testing.T, dir string, events ...Event) {
 	t.Helper()
-	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(filepath.Clean(dir), "events.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer shut(f)
 	w := bufio.NewWriter(f)
-	defer w.Flush()
+	defer func() { _ = w.Flush() }()
 	for _, e := range events {
 		b, _ := json.Marshal(e)
-		w.Write(append(b, '\n'))
+		_, _ = w.Write(append(b, '\n'))
 	}
 }
 
-func heap() uint64 {
+func heap() float64 {
 	runtime.GC()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
-	return m.HeapAlloc
+	return float64(m.HeapAlloc)
 }
 
 func TestAHostileLogCannotFillTheDashboard(t *testing.T) {
@@ -168,8 +168,8 @@ func TestAHostileLogCannotFillTheDashboard(t *testing.T) {
 	}
 	before := heap()
 	p.catchUp()
-	if used := int64(heap()) - int64(before); used > 4<<20 {
-		t.Errorf("%d MB for one visitor", used>>20)
+	if used := heap() - before; used > 4<<20 {
+		t.Errorf("%.0f MB for one visitor", used/(1<<20))
 	}
 	v := p.visitors["v"]
 	if v.Requests != 700 || len(v.UAs) != maxListed || len(v.UAs[0]) != 300 || len(p.byIP) != maxListed {
@@ -228,11 +228,11 @@ func TestAHostilePulse(t *testing.T) {
 	r := newRig(t, 1<<20)
 	p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
 	now := time.Now()
-	r.store.Beat(now.Add(1000 * time.Hour))
+	must(t, r.store.Beat(now.Add(1000*time.Hour)))
 	if CheckPulse(r.dir, now) == nil {
 		t.Error("the health check believes a pulse from the future")
 	}
-	p.CatchUp(now.Add(2 * time.Minute))
+	must(t, p.CatchUp(now.Add(2*time.Minute)))
 	if len(p.alerts) != 1 {
 		t.Error("a pulse from the future hides that the trap is gone", p.alerts)
 	}
@@ -257,8 +257,8 @@ func TestATrapThatKeepsCrashingIsReported(t *testing.T) {
 		at := now.Add(time.Duration(i) * 30 * time.Second)
 		r.store.started = at
 		for range 2 {
-			r.store.Beat(at)
-			p.CatchUp(at)
+			must(t, r.store.Beat(at))
+			must(t, p.CatchUp(at))
 		}
 		if want := min(1, max(0, i-maxStarts+1)); len(p.alerts) != want {
 			t.Fatalf("after %d starts: %v", i+1, p.alerts)
@@ -271,7 +271,7 @@ func TestReplacedLogDoesNotRepeatAlerts(t *testing.T) {
 	p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
 	e := Event{T: time.Now().Add(time.Millisecond), Type: "lure", Visitor: "v", IP: "192.0.2.1", Placement: "web-01"}
 	for range 5 {
-		os.Remove(filepath.Join(dir, "events.jsonl"))
+		must(t, os.RemoveAll(filepath.Join(dir, "events.jsonl")))
 		hostileLog(t, dir, e)
 		if err := p.CatchUp(e.T.Add(time.Second)); err != nil {
 			t.Fatal(err)
@@ -287,12 +287,12 @@ func TestPlacementsFromAHostileTrap(t *testing.T) {
 	good := Placement{Tag: "0123456789ab", Name: "web-01", Prize: "db"}
 	bad := []Placement{{Tag: "\x1b[2Jx", Name: "a", Prize: "db"}, {Tag: good.Tag, Name: "a\nb", Prize: "db"}, {Tag: good.Tag, Prize: "db"}, {Tag: good.Tag, Name: "a", Prize: "?"}}
 	b, _ := json.Marshal(append(bad, good))
-	os.WriteFile(placementsFile(dir), b, 0o600)
+	must(t, os.WriteFile(placementsFile(dir), b, 0o600))
 	if got, err := loadPlacements(dir); err != nil || !slices.Equal(got, []Placement{good}) {
 		t.Error(got, err)
 	}
 	b, _ = json.Marshal(slices.Repeat([]Placement{good}, maxPlacements+5))
-	os.WriteFile(placementsFile(dir), b, 0o600)
+	must(t, os.WriteFile(placementsFile(dir), b, 0o600))
 	if got, err := loadPlacements(dir); err != nil || len(got) != maxPlacements {
 		t.Error(len(got), err)
 	}
@@ -360,7 +360,7 @@ func TestALoudVisitorStillSetsOffALure(t *testing.T) {
 	if _, err := Plant(r.dir, "http://x", "web-01", "db"); err != nil {
 		t.Fatal(err)
 	}
-	r.store.refreshPlacements()
+	must(t, r.store.refreshPlacements())
 	const ip = "192.0.2.1"
 	r.do("GET", "/", "", ip)
 	v := r.visitor(ip)
@@ -542,8 +542,8 @@ func TestAHostileLogOfManyVisitors(t *testing.T) {
 	}
 	before := heap()
 	p.catchUp()
-	if used := (int64(heap()) - int64(before)) / visitors; used > 32<<10 {
-		t.Errorf("%d KB for each visitor", used>>10)
+	if used := (heap() - before) / visitors; used > 32<<10 {
+		t.Errorf("%.0f KB for each visitor", used/(1<<10))
 	}
 	if v := p.visitors["7"]; len(p.visitors) != visitors || len(v.SSHKeys) != maxListed || !utf8.ValidString(v.SSHKeys[0]+v.UAs[0]) {
 		t.Error("not all is kept, or it is cut within a character")
@@ -570,5 +570,36 @@ func TestAHostileVisitHasASmallPage(t *testing.T) {
 		if code, body := p.get(path); code != 200 || len(body) > 3<<20 {
 			t.Error(path, code, len(body))
 		}
+	}
+}
+
+// write cannot tell a page from what a visitor put into it, so this looks at the pages.
+func TestNoPageRepeatsHTMLOfAVisitor(t *testing.T) {
+	r := newRig(t, 1<<22)
+	const bad = `"><script>alert(1)</script>`
+	q := url.QueryEscape(bad)
+	seen := 0
+	for _, path := range []string{"/", "/admin", "/login", "/wp-login.php", "/phpmyadmin/", "/recovery", "/recovery/db-primary", "/recovery/handbook", "/recovery/standby",
+		"/recovery/claims/" + q, "/wiki", "/wiki/search", "/wiki/pages/" + q, "/wiki/spaces/" + q, "/shell.php", "/fetch", "/" + q, "/index.php/" + q, "/cgi-bin/" + q} {
+		for _, name := range []string{"q", "cmd", "x", "url", "file", "next", "user", "p", "id"} {
+			req := httptest.NewRequest("GET", path+"?"+name+"="+q, nil)
+			req.RemoteAddr, req.Host = "192.0.2.1:1", "trap.example"+bad
+			for _, header := range []string{"X-Forwarded-Host", "X-Forwarded-Proto", "User-Agent", "Referer", "Cookie"} {
+				req.Header.Set(header, bad)
+			}
+			w := httptest.NewRecorder()
+			r.srv.limiter.m = nil
+			r.h.ServeHTTP(w, req)
+			if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+				continue
+			}
+			seen++
+			if strings.Contains(w.Body.String(), "<script>alert") {
+				t.Fatalf("%s with %s repeats HTML", path, name)
+			}
+		}
+	}
+	if seen < 50 {
+		t.Errorf("only %d pages", seen)
 	}
 }

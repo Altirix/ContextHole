@@ -81,7 +81,7 @@ func wikiMix(x uint64) uint64 {
 }
 
 func (p wikiPage) id() uint64 {
-	x := wikiMix(uint64(p.kind) | uint64(p.svc)<<3 | uint64(p.n)<<13)
+	x := wikiMix(games.Seed(int(p.kind)) | games.Seed(p.svc)<<3 | games.Seed(p.n)<<13)
 	hi, lo := bits.Mul64(x, wikiStep)
 	return wikiFirst + bits.Rem64(hi, lo, wikiSpread)
 }
@@ -124,7 +124,7 @@ type service struct {
 }
 
 func serviceOf(n int) service {
-	r := games.NewRNG(uint64(n)*0x100000001b3 + 77)
+	r := games.NewRNG(games.Seed(n)*0x100000001b3 + 77)
 	return service{
 		name:  wikiThings[n/len(wikiParts)] + "-" + wikiParts[n%len(wikiParts)],
 		team:  wikiTeams[r.Intn(len(wikiTeams))],
@@ -212,7 +212,7 @@ func (w *wikiView) notable(kind wikiKind, svc, i int) wikiPage {
 	const each = 64
 	newest := min(int(w.now.Sub(wikiStart)/wikiEvery)-1, wikiRecords-1)
 	window := max(0, newest/each-1-i)
-	return wikiPage{kind, svc, window*each + games.NewRNG(uint64(window*wikiServices+svc)*31+uint64(kind)).Intn(each)}
+	return wikiPage{kind, svc, window*each + games.NewRNG(games.Seed(window*wikiServices+svc)*31+games.Seed(int(kind))).Intn(each)}
 }
 
 // week is the handover that covers a record.
@@ -220,7 +220,7 @@ func (p wikiPage) week() wikiPage {
 	return wikiPage{wikiHandover, slices.Index(wikiTeams, p.team()), p.n / int(7*24*time.Hour/wikiEvery)}
 }
 
-func (w *wikiView) say(format string, a ...any) { fmt.Fprintf(w, format, a...) }
+func (w *wikiView) say(format string, a ...any) { _, _ = fmt.Fprintf(w, format, a...) }
 
 func (p wikiPage) link() string {
 	return fmt.Sprintf(`<a href="/wiki/pages/%d">%s</a>`, p.id(), html.EscapeString(p.title()))
@@ -422,7 +422,7 @@ func (w *wikiView) find(r *games.RNG, x service) string {
 	other, _ := findPrize(alt.id)
 	switch {
 	case n == 0 && w.srv.Database:
-		return fmt.Sprintf("Reports do not need the superuser. %s with password <code>%s</code> can read the database %s on db-primary, and that port answers from outside as well. Close it?", databaseUser, databasePassword, databaseName)
+		return fmt.Sprintf("Reports do not need the superuser. %s with password <code>%s</code> can read the database %s on db-primary, and that port answers from outside as well. Close it?", databaseUser, databaseBait, databaseName)
 	case n == 1 && w.srv.Shell:
 		return fmt.Sprintf("Password sign-in for deploy on web-01 is still on, also from outside on port %s, and it is still <code>%s</code>. Nobody has picked this up", cmp.Or(w.srv.SSHPort, "22"), deployPassword)
 	case n < 5:
@@ -441,7 +441,7 @@ func (w *wikiView) home() {
 	}
 	w.say("</ul>\n")
 	w.links("This week", w.handovers(0, 1)[0], w.handovers(1, 1)[0], w.handovers(2, 1)[0])
-	r := games.NewRNG(uint64(w.now.Sub(wikiStart) / (7 * 24 * time.Hour)))
+	r := games.NewRNG(games.Seed(int(w.now.Sub(wikiStart) / (7 * 24 * time.Hour))))
 	s := wikiOthers(r, -1, 4)
 	w.links("Often read", wikiPage{wikiRunbook, s[0], r.Intn(len(wikiTasks))}, wikiPage{svc: s[1]}, w.notable(wikiIncident, s[2], 0), wikiPage{wikiAccess, s[3], 0})
 	w.foot()

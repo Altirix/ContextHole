@@ -81,9 +81,9 @@ func secret(name string) (string, error) {
 	if file == "" {
 		return os.Getenv(name), nil
 	}
-	b, err := os.ReadFile(file)
+	b, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
 	if err != nil {
-		return "", fmt.Errorf("%s_FILE: %w", name, err)
+		return "", fmt.Errorf("%s_FILE, in %s: %w", name, filepath.Dir(file), err)
 	}
 	v := strings.TrimSpace(string(b))
 	if v == "" {
@@ -118,7 +118,7 @@ func run(sides ...func(*listeners) error) error {
 		_ = s.Shutdown(end) // what is still open after that is cut off
 	}
 	for _, c := range l.closers {
-		c.Close()
+		shut(c)
 	}
 	return err
 }
@@ -324,7 +324,7 @@ func dashToken() (string, error) {
 		return t, nil
 	}
 	file := filepath.Join(panelDir(), "dashboard-token")
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(filepath.Clean(file))
 	if err == nil && len(strings.TrimSpace(string(b))) >= 16 {
 		return strings.TrimSpace(string(b)), nil
 	}
@@ -375,7 +375,7 @@ func lure(args []string) error {
 	name := f.String("name", "", "where this lure will be planted, for example web-01")
 	kind := f.String("kind", "aws", "what it offers: "+strings.Join(trap.PrizeIDs(), ", "))
 	url := f.String("url", os.Getenv("CH_PUBLIC_URL"), "address of the trap as seen from that place")
-	f.Parse(args)
+	_ = f.Parse(args)
 	if !strings.HasPrefix(*url, "http://") && !strings.HasPrefix(*url, "https://") {
 		return errors.New("set -url or CH_PUBLIC_URL to the trap's http(s) address")
 	}
@@ -401,9 +401,12 @@ func health(args []string) error {
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return nil
 }
+
+// shut closes what was only read. An error has nothing left to tell.
+func shut(c io.Closer) { _ = c.Close() }

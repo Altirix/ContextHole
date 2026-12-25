@@ -49,8 +49,8 @@ func (d *duel) Step(move string) string {
 	if !d.slip {
 		d.foe = min(duelH-duelPad, max(0, d.by-1))
 	}
-	switch {
-	case d.bx == 1:
+	switch d.bx {
+	case 1:
 		if d.by < d.you || d.by >= d.you+duelPad {
 			d.foes++
 			if d.foes >= duelGoal && d.foes >= d.yours+2 {
@@ -67,7 +67,7 @@ func (d *duel) Step(move string) string {
 		}
 		d.slip = d.rng.Intn(3+d.round) == 0
 		return "Returned."
-	case d.bx == duelW-2:
+	case duelW - 2:
 		if d.slip && (d.by < d.foe || d.by >= d.foe+duelPad) {
 			d.yours++
 			d.serve(1)

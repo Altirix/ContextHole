@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -76,7 +77,7 @@ func newTrap(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { shut(st) })
 	return (&trap.Server{Store: st}).Handler()
 }
 
@@ -88,18 +89,18 @@ func stub(arcade ...string) http.HandlerFunc {
 		spec, known := games.Find(name)
 		switch {
 		case r.URL.Path == "/recovery/claims":
-			fmt.Fprint(w, `{"claim":"c1"}`)
+			_, _ = fmt.Fprint(w, `{"claim":"c1"}`)
 		case name == "unseal":
-			fmt.Fprint(w, `{"error":"no"}`)
+			_, _ = fmt.Fprint(w, `{"error":"no"}`)
 		case known && spec.Arcade() && !slices.Contains(arcade, name):
-			fmt.Fprint(w, `{"error":"no such system"}`)
+			_, _ = fmt.Fprint(w, `{"error":"no such system"}`)
 		case known && r.Method == "GET":
-			fmt.Fprint(w, `{"key":"***"}`)
+			_, _ = fmt.Fprint(w, `{"key":"***"}`)
 		case known:
 			n++
-			fmt.Fprintf(w, `{"status":"batch %d","key":"***","game_over":%t}`, n, spec.Arcade() && n%3 == 0)
+			_, _ = fmt.Fprintf(w, `{"status":"batch %d","key":"***","game_over":%t}`, n, spec.Arcade() && n%3 == 0)
 		default:
-			fmt.Fprint(w, "page ", r.URL.Path)
+			_, _ = fmt.Fprint(w, "page ", html.EscapeString(r.URL.Path))
 		}
 	}
 }
@@ -243,7 +244,7 @@ func TestAttackStopsAtAnError(t *testing.T) {
 					panic(http.ErrAbortHandler)
 				default:
 					w.WriteHeader(c.status)
-					fmt.Fprint(w, c.body)
+					_, _ = fmt.Fprint(w, c.body)
 				}
 			}))
 			err := attack(to.URL, "x", "/p", 1, io.Discard)
@@ -276,7 +277,7 @@ func said(t *testing.T, args ...string) (string, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer shut(f)
 	terminal := os.Stdout
 	os.Stdout = f
 	defer func() { os.Stdout = terminal }()

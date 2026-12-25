@@ -68,7 +68,7 @@ func writeShared(dir, file string, b []byte) error {
 // openShared opens a file of the trap for reading. A link or a pipe in its place could
 // make the dashboard read something else, or wait forever.
 func openShared(file string) (*os.File, os.FileInfo, error) {
-	f, err := os.OpenFile(file, os.O_RDONLY|openFlags, 0)
+	f, err := os.OpenFile(filepath.Clean(file), os.O_RDONLY|openFlags, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -77,7 +77,7 @@ func openShared(file string) (*os.File, os.FileInfo, error) {
 		err = fmt.Errorf("%s is not a file", filepath.Base(file))
 	}
 	if err != nil {
-		f.Close()
+		shut(f)
 		return nil, nil, err
 	}
 	return f, info, nil
@@ -88,7 +88,7 @@ func readShared(file string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer shut(f)
 	b, err := io.ReadAll(io.LimitReader(f, maxShared+1))
 	if err == nil && len(b) > maxShared {
 		err = fmt.Errorf("%s is too large", filepath.Base(file))
@@ -181,7 +181,7 @@ type Follower struct {
 // still raises one. Alerts that waited to be posted when it stopped are only in the journal.
 func Follow(dir, mark string, alert func(kind, text string, e Event)) *Follower {
 	f := &Follower{dir: dir, mark: mark, alert: alert, first: time.Now(), since: time.Now()}
-	if b, err := os.ReadFile(mark); err == nil {
+	if b, err := os.ReadFile(filepath.Clean(mark)); err == nil {
 		if t, err := time.Parse(time.RFC3339Nano, string(bytes.TrimSpace(b))); err == nil && t.Before(f.since) {
 			f.since = t
 		}
@@ -249,9 +249,9 @@ func (f *Follower) catchUp(now time.Time, end *int64) (more bool, err error) {
 	if f.log != nil {
 		old, err := f.log.Stat()
 		if err == nil && os.SameFile(old, info) && info.Size() >= f.size {
-			log.Close()
+			shut(log)
 		} else { // archived or cut: what is there now is the truth
-			f.log.Close()
+			shut(f.log)
 			f.reset()
 			f.log = log
 		}

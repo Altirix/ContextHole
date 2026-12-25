@@ -32,7 +32,7 @@ func recorded(t *testing.T, name, now string) {
 		}
 		return
 	}
-	b, err := os.ReadFile(file)
+	b, err := os.ReadFile(filepath.Clean(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func recorded(t *testing.T, name, now string) {
 // written out in it.
 func inputs(t *testing.T, name string) (all []string) {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", "recorded", name+".in"))
+	b, err := os.ReadFile(filepath.Join("testdata", "recorded", filepath.Base(name)+".in"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +65,9 @@ func TestRecordedWords(t *testing.T) {
 	for _, line := range inputs(t, "shell") {
 		tokens, err := split(line)
 		fmt.Fprintf(&out, "%q\n  %+v %v\n", line, tokens, err)
+		if err != nil {
+			out.WriteString("\n") // as the shell prints it
+		}
 	}
 	recorded(t, "words", out.String())
 }
@@ -274,6 +277,47 @@ func TestRecordedScenarios(t *testing.T) {
 	recorded(t, "scenarios", out.String())
 }
 
+// teller remembers what the visitors of a story have.
+type teller struct {
+	r        *games.RNG
+	claims   map[string][]string
+	cabinets map[string]*games.Cabinet
+}
+
+func (t *teller) claim(e *Event, i int) {
+	e.Type, e.Claim, e.Prize, e.Seed, e.Engine = "claim", fmt.Sprintf("c%d", i), "db", games.Seed(i), games.EngineVersion
+	if t.r.Intn(5) == 0 {
+		e.Grant = "handover"
+	}
+	if t.r.Intn(9) == 0 {
+		e.Claim = ""
+	} else {
+		t.claims[e.Visitor] = append(t.claims[e.Visitor], e.Claim)
+	}
+}
+
+func (t *teller) moves(e *Event, i int) {
+	e.Type, e.Path = "moves", ""
+	mine := t.claims[e.Visitor]
+	if len(mine) == 0 || t.r.Intn(30) == 0 {
+		e.Claim = "nowhere"
+		return
+	}
+	e.Claim = mine[t.r.Intn(len(mine))]
+	spec := games.Specs[t.r.Intn(len(games.Specs))]
+	e.Cabinet = spec.Name
+	key := e.Claim + spec.Name
+	if t.cabinets[key] == nil {
+		t.cabinets[key] = games.NewCabinet(spec, games.Seed(i))
+	}
+	for range 1 + t.r.Intn(6) {
+		e.Moves = append(e.Moves, []string{spec.RandomMove(t.r), spec.RandomMove(t.r), spec.RandomMove(t.r), "new", "ls", "cat notes.txt", "never legal"}[t.r.Intn(7)])
+	}
+	if t.r.Intn(30) == 0 {
+		e.Cabinet = "no-such-cabinet"
+	}
+}
+
 // story is a log with every type of event, also the ones that the trap never writes.
 func story() (all []Event) {
 	r, at := games.NewRNG(11), start
@@ -288,8 +332,7 @@ func story() (all []Event) {
 		}
 		all = append(all, e)
 	}
-	claims := map[string][]string{}
-	cabinets := map[string]*games.Cabinet{}
+	t := &teller{r, map[string][]string{}, map[string]*games.Cabinet{}}
 	paths := []string{"/", "/robots.txt", "/.env", "/recovery", "/recovery/handbook", "/recovery/db-primary", "/wiki", "/wp-login.php?next=http://evil.example/x.sh", "/shell.php"}
 	for i := range 2500 {
 		who := fmt.Sprintf("v%d", r.Intn(12))
@@ -309,44 +352,18 @@ func story() (all []Event) {
 				e.Placement = fmt.Sprint("place-", r.Intn(3))
 			}
 		case n < 7:
-			e.Type, e.Claim, e.Prize, e.Seed, e.Engine = "claim", fmt.Sprintf("c%d", i), "db", uint64(i), games.EngineVersion //nolint:gosec
-			if r.Intn(5) == 0 {
-				e.Grant = "handover"
-			}
-			if r.Intn(9) == 0 {
-				e.Claim = ""
-			} else {
-				claims[who] = append(claims[who], e.Claim)
-			}
+			t.claim(&e, i)
 		case n < 14:
-			e.Type, e.Path = "moves", ""
-			mine := claims[who]
-			if len(mine) == 0 || r.Intn(30) == 0 {
-				e.Claim = "nowhere"
-				break
-			}
-			e.Claim = mine[r.Intn(len(mine))]
-			spec := games.Specs[r.Intn(len(games.Specs))]
-			e.Cabinet = spec.Name
-			key := e.Claim + spec.Name
-			if cabinets[key] == nil {
-				cabinets[key] = games.NewCabinet(spec, uint64(i)) //nolint:gosec
-			}
-			for range 1 + r.Intn(6) {
-				e.Moves = append(e.Moves, []string{spec.RandomMove(r), spec.RandomMove(r), spec.RandomMove(r), "new", "ls", "cat notes.txt", "never legal"}[r.Intn(7)])
-			}
-			if r.Intn(30) == 0 {
-				e.Cabinet = "no-such-cabinet"
-			}
+			t.moves(&e, i)
 		case n < 15:
 			e.Type = "view"
-			if len(claims[who]) > 0 {
-				e.Claim = claims[who][0]
+			if len(t.claims[who]) > 0 {
+				e.Claim = t.claims[who][0]
 			}
 		case n < 16:
 			e.Type, e.Key = "unseal", "guess"
-			if len(claims[who]) > 0 {
-				e.Claim = claims[who][0]
+			if len(t.claims[who]) > 0 {
+				e.Claim = t.claims[who][0]
 			}
 			e.Grant = []string{"", "standby", ""}[r.Intn(3)]
 		case n < 17:
@@ -371,7 +388,7 @@ func show(out io.Writer, v reflect.Value, indent string) {
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
-			fmt.Fprint(out, "nil")
+			_, _ = fmt.Fprint(out, "nil")
 			return
 		}
 		show(out, v.Elem(), indent)
@@ -381,26 +398,26 @@ func show(out io.Writer, v reflect.Value, indent string) {
 			if v.Field(i).IsZero() || name == "loc" {
 				continue
 			}
-			fmt.Fprintf(out, "\n%s%s ", indent, name)
+			_, _ = fmt.Fprintf(out, "\n%s%s ", indent, name)
 			show(out, v.Field(i), indent+" ")
 		}
 	case reflect.Map:
 		keys := v.MapKeys()
 		slices.SortFunc(keys, func(a, b reflect.Value) int { return cmp.Compare(fmt.Sprint(a), fmt.Sprint(b)) })
 		for _, k := range keys {
-			fmt.Fprintf(out, "\n%s[%v] ", indent, k)
+			_, _ = fmt.Fprintf(out, "\n%s[%v] ", indent, k)
 			show(out, v.MapIndex(k), indent+" ")
 		}
 	case reflect.Slice, reflect.Array:
-		fmt.Fprint(out, v.Len())
+		_, _ = fmt.Fprint(out, v.Len())
 		for i := range v.Len() {
-			fmt.Fprint(out, " ")
+			_, _ = fmt.Fprint(out, " ")
 			show(out, v.Index(i), indent+" ")
 		}
 	case reflect.Func, reflect.Chan:
-		fmt.Fprint(out, v.Kind())
+		_, _ = fmt.Fprint(out, v.Kind())
 	default:
-		fmt.Fprintf(out, "%#v", v)
+		_, _ = fmt.Fprintf(out, "%#v", v)
 	}
 }
 
@@ -466,4 +483,3 @@ func TestRecordedExpiry(t *testing.T) {
 }
 
 func sum(s string) string { return fmt.Sprintf("%d %x", len(s), hashLine([]byte(s))) }
-

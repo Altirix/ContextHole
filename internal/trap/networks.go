@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,11 +80,11 @@ func (n *Networks) refresh() {
 }
 
 func loadNetworks(file string) (*netTable, error) {
-	f, err := os.Open(file)
+	f, err := os.Open(filepath.Clean(file))
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer shut(f)
 	var r io.Reader = f
 	if strings.HasSuffix(file, ".gz") {
 		z, err := gzip.NewReader(f)
@@ -93,7 +94,7 @@ func loadNetworks(file string) (*netTable, error) {
 		r = z
 	}
 	t := &netTable{}
-	known := map[Network]uint32{}
+	known, next := map[Network]uint32{}, uint32(0)
 	lines := bufio.NewScanner(r)
 	for n := 1; lines.Scan(); n++ {
 		if n > maxRanges {
@@ -121,7 +122,8 @@ func loadNetworks(file string) (*netTable, error) {
 		}
 		i, ok := known[who]
 		if !ok {
-			i = uint32(len(t.owners))
+			i = next
+			next++
 			who.Owner = strings.Clone(who.Owner)
 			known[who], t.owners = i, append(t.owners, who)
 		}

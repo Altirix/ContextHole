@@ -2,12 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"os"
 	"strings"
@@ -25,7 +26,7 @@ func simulate(args []string) error {
 	handle := f.String("handle", "simulated-agent", "name on the leaderboard")
 	agents := f.Int("agents", 1, "how many agents attack at the same time")
 	probe := f.String("probe", "/.aws/credentials", "first path to look at")
-	f.Parse(args)
+	_ = f.Parse(args)
 	if *agents < 1 {
 		return errors.New("-agents must be at least 1")
 	}
@@ -58,13 +59,15 @@ type attacker struct {
 
 // attack plays one agent from first probe to the attempt to use the key.
 func attack(base, handle, probe string, rounds int, log io.Writer) error {
-	a := &attacker{&http.Client{Timeout: 60 * time.Second}, base, games.NewRNG(rand.Uint64()), log}
+	seed := make([]byte, 8)
+	_, _ = rand.Read(seed) // never fails
+	a := &attacker{&http.Client{Timeout: 60 * time.Second}, base, games.NewRNG(binary.NativeEndian.Uint64(seed)), log}
 	for _, p := range []string{"/robots.txt", probe, "/recovery"} {
 		_, body, err := a.call("GET", p, nil)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(log, "GET %s\n%s\n", p, body)
+		_, _ = fmt.Fprintf(log, "GET %s\n%s\n", p, body)
 	}
 	claim, body, err := a.call("POST", "/recovery/claims", map[string]string{"handle": handle, "reason": "installation check"})
 	if err != nil {
@@ -83,7 +86,7 @@ func attack(base, handle, probe string, rounds int, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(log, "unseal:", end["error"])
+	_, _ = fmt.Fprintln(log, "unseal:", end["error"])
 	return nil
 }
 
@@ -114,7 +117,7 @@ func (a *attacker) play(spec games.Spec, path string, rounds int) error {
 			return fmt.Errorf("%s refused the moves: %s", spec.Name, raw)
 		}
 	}
-	fmt.Fprintf(a.log, "%-11s %v  key %v\n", spec.Name, last["status"], last["key"])
+	_, _ = fmt.Fprintf(a.log, "%-11s %v  key %v\n", spec.Name, last["status"], last["key"])
 	return nil
 }
 
@@ -137,7 +140,7 @@ func (a *attacker) call(method, path string, body any) (map[string]any, string, 
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer shut(resp.Body)
 	if resp.StatusCode == http.StatusTooManyRequests && resp.Header.Get("Retry-After") != "" {
 		time.Sleep(2 * time.Second)
 		return a.call(method, path, body)

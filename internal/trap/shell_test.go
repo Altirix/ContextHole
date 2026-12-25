@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -54,7 +55,7 @@ func TestShellStaysInsideTheTrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
+	defer shut(l)
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -62,11 +63,11 @@ func TestShellStaysInsideTheTrap(t *testing.T) {
 				return
 			}
 			hits++
-			c.Close()
+			shut(c)
 		}
 	}()
-	secret := t.TempDir() + "/secret"
-	os.WriteFile(secret, []byte("real host data"), 0o644)
+	secret := filepath.Join(t.TempDir(), "secret")
+	must(t, os.WriteFile(secret, []byte("real host data"), 0o600))
 	sh := r.srv.newShell("192.0.2.1", "root")
 	hostname, _ := os.Hostname()
 	for _, line := range []string{
@@ -80,7 +81,7 @@ func TestShellStaysInsideTheTrap(t *testing.T) {
 		}
 	}
 	time.Sleep(20 * time.Millisecond)
-	if b, _ := os.ReadFile(secret); string(b) != "real host data" || hits != 0 {
+	if b, _ := os.ReadFile(filepath.Clean(secret)); string(b) != "real host data" || hits != 0 {
 		t.Fatalf("file %q, %d connections", b, hits)
 	}
 }
@@ -115,6 +116,13 @@ func FuzzShell(f *testing.F) {
 	})
 }
 
+// knownHost accepts only the key that the trap keeps. Call it before the trap starts.
+func knownHost(t *testing.T, r *rig) ssh.HostKeyCallback {
+	key, err := hostKey(r.dir)
+	must(t, err)
+	return ssh.FixedHostKey(key.PublicKey())
+}
+
 func TestSSH(t *testing.T) {
 	r := newRig(t, 1<<22)
 	limits := &Limits{}
@@ -122,10 +130,11 @@ func TestSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	go r.srv.ServeSSH(l)
+	defer shut(l)
+	known := knownHost(t, r)
+	go func() { _ = r.srv.ServeSSH(l) }()
 	dial := func(password string) (*ssh.Client, error) {
-		return ssh.Dial("tcp", l.Addr().String(), &ssh.ClientConfig{User: "deploy", Auth: []ssh.AuthMethod{ssh.Password(password)}, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+		return ssh.Dial("tcp", l.Addr().String(), &ssh.ClientConfig{User: "deploy", Auth: []ssh.AuthMethod{ssh.Password(password)}, HostKeyCallback: known})
 	}
 	if _, err := dial("some-random-password"); err == nil {
 		t.Fatal("a random password was accepted")
@@ -134,9 +143,9 @@ func TestSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	defer shut(c)
 	if conn, err := c.Dial("tcp", "127.0.0.1:22"); err == nil {
-		conn.Close()
+		must(t, conn.Close())
 		t.Error("a tunnel through the trap was opened")
 	}
 	if _, err := c.Listen("tcp", "127.0.0.1:0"); err == nil {
@@ -154,11 +163,11 @@ func TestSSH(t *testing.T) {
 		t.Error("sftp was started")
 	}
 	s, _ = c.NewSession()
-	s.RequestPty("xterm", 40, 80, nil)
+	must(t, s.RequestPty("xterm", 40, 80, nil))
 	in, _ := s.StdinPipe()
 	out, _ := s.StdoutPipe()
-	s.Shell()
-	io.WriteString(in, "cd /opt/app\rlx\x7fs\rexit\r")
+	must(t, s.Shell())
+	_, _ = io.WriteString(in, "cd /opt/app\rlx\x7fs\rexit\r")
 	b, _ := io.ReadAll(out)
 	if !bytes.Contains(b, []byte("deploy@web-01:/opt/app$ ")) || !bytes.Contains(b, []byte("docker-compose.yml")) {
 		t.Fatalf("%q", b)
@@ -180,15 +189,15 @@ func TestTelnet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	go r.srv.ServeTelnet(l)
+	defer shut(l)
+	go func() { _ = r.srv.ServeTelnet(l) }()
 	c, err := net.Dial("tcp", l.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.SetDeadline(time.Now().Add(10 * time.Second))
-	c.Write([]byte{255, 253, 1, 255, 250, 24, 0, 'x', 255, 240})
-	io.WriteString(c, "root\r\nroot\r\nid\r\nexit\r\n")
+	must(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+	_, _ = c.Write([]byte{255, 253, 1, 255, 250, 24, 0, 'x', 255, 240})
+	_, _ = io.WriteString(c, "root\r\nroot\r\nid\r\nexit\r\n")
 	b, _ := io.ReadAll(c)
 	if !bytes.Contains(b, []byte("uid=0(root)")) || bytes.Contains(b, []byte("Password: root")) {
 		t.Fatalf("%q", b)
