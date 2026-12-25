@@ -58,11 +58,14 @@ let
   private4 = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16";
   private6 = "fc00::/7, fe80::/10";
 
+  # The program takes an empty setting for one that is not set, and uses its default.
+  listOrNone = list: if list == [ ] then "none" else lib.concatStringsSep "," list;
+
   # Only the trap reads them.
   scenarioSettings = lib.optionalAttrs trap (
     lib.optionalAttrs (cfg.scenarios != null) { CH_SCENARIOS = "${cfg.scenarios}"; }
     // lib.optionalAttrs (cfg.enabledScenarios != null) {
-      CH_SCENARIOS_ON = if cfg.enabledScenarios == [ ] then "none" else lib.concatStringsSep "," cfg.enabledScenarios;
+      CH_SCENARIOS_ON = listOrNone cfg.enabledScenarios;
     }
   );
   # The program itself reads them during the build, so a mistake shows before the switch.
@@ -80,9 +83,11 @@ let
       echo "chhp: run this with sudo" >&2
       exit 1
     fi
-    export CH_DATA=${dataDir} CH_PANEL_DATA=${panelDir}
+    export CH_DATA=${dataDir} CH_PANEL_DATA=${panelDir} CH_DASH_ADDR=${lib.escapeShellArg cfg.dashboardListen}
     ${lib.toShellVars scenarioSettings}
-    ${lib.optionalString (scenarioSettings != { }) "export ${toString (lib.attrNames scenarioSettings)}"}
+    ${lib.optionalString (
+      scenarioSettings != { }
+    ) "export ${toString (lib.attrNames scenarioSettings)}"}
     ${lib.optionalString (
       cfg.publicUrl != null
     ) "export CH_PUBLIC_URL=${lib.escapeShellArg cfg.publicUrl}"}
@@ -91,22 +96,22 @@ let
         exec ${pkgs.coreutils}/bin/cat ${lib.escapeShellArg cfg.dashboardTokenFile}
       fi
     ''}
-    ${lib.optionalString (!trap) ''
-      if [ "''${1:-}" = lure ]; then
-        echo "chhp: run this on the machine of the trap" >&2
+    case "''${1:-} ''${2:-}" in
+      "health panel") as=nobody needs=dashboard ;; # it only asks, and the firewall stops the others
+      "lure "* | "health "*) as=${user} needs=trap ;;
+      "token "*) as=${panelUser} needs=dashboard ;;
+      *) as=nobody needs= ;;
+    esac
+    case "$needs" in
+      ${
+        lib.concatStringsSep " | " (
+          [ "\"\"" ] ++ lib.optional trap "trap" ++ lib.optional panel "dashboard"
+        )
+      }) ;;
+      *)
+        echo "chhp: run this on the machine of the $needs" >&2
         exit 1
-      fi
-    ''}
-    ${lib.optionalString (!panel) ''
-      if [ "''${1:-}" = token ]; then
-        echo "chhp: run this on the machine of the dashboard" >&2
-        exit 1
-      fi
-    ''}
-    case "''${1:-}" in
-      lure) as=${user} ;;
-      token) as=${panelUser} ;;
-      *) as=nobody ;;
+        ;;
     esac
     exec ${pkgs.util-linux}/bin/runuser -u "$as" -- ${lib.getExe cfg.package} "$@"
   '';
@@ -215,7 +220,7 @@ in
         ":2375"
         ":9200"
       ];
-      description = "Addresses and ports of the web side of the trap, which attackers reach.";
+      description = "Addresses and ports of the web side of the trap, which attackers reach. [ ] is for a trap without one.";
     };
     tls = {
       listen = mkOption {
@@ -520,7 +525,7 @@ in
       requires = firewallUnit;
       environment = {
         CH_DATA = stateDir;
-        CH_TRAP_ADDR = lib.concatStringsSep "," cfg.listen;
+        CH_TRAP_ADDR = listOrNone cfg.listen;
         CH_TLS_ADDR = lib.concatStringsSep "," cfg.tls.listen;
         CH_SSH_ADDR = lib.concatStringsSep "," cfg.ssh.listen;
         CH_TELNET_ADDR = lib.concatStringsSep "," cfg.telnet.listen;
@@ -604,7 +609,7 @@ in
         CH_PANEL_DATA = panelDir;
         CH_DASH_ADDR = cfg.dashboardListen;
         CH_WEBHOOK_FORMAT = cfg.webhook.format;
-        CH_ALERTS = lib.concatStringsSep "," cfg.alerts;
+        CH_ALERTS = listOrNone cfg.alerts;
         GOMEMLIMIT = "400MiB";
       }
       // lib.optionalAttrs (cfg.dashboardTokenFile != null) { CH_DASH_TOKEN_FILE = "%d/token"; }
