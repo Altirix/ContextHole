@@ -186,7 +186,7 @@ func TestRecordedTyping(t *testing.T) {
 		for _, mode := range [][2]bool{{true, true}, {true, false}, {false, false}, {false, true}} {
 			in, shown := bufio.NewReader(strings.NewReader(typed)), &strings.Builder{}
 			fmt.Fprintf(&out, "%.40q %v\n", typed, mode)
-			for {
+			for range 20 { // a readLine that never ends must not fill the memory
 				line, err := readLine(in, shown, mode[0], mode[1])
 				fmt.Fprintf(&out, "  %d %.40q %v\n", len(line), line, err)
 				if err != nil {
