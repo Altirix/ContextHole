@@ -1,6 +1,7 @@
 package trap
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -201,5 +202,17 @@ func BenchmarkDoubtIn(b *testing.B) {
 				doubtIn(e)
 			}
 		})
+	}
+}
+
+func TestInventoryOnSeveralLinesIsNoDoubt(t *testing.T) {
+	list := []string{"id", "uname -a", "cat /etc/os-release", "ip a", "ps aux", "systemd-detect-virt", "df -h"}
+	r := newRig(t, 1<<24)
+	for i, sep := range []string{"; ", "\n"} {
+		ip := fmt.Sprintf("192.0.2.%d", i+1)
+		r.srv.typed(Event{IP: ip, Method: "SSH"}, "deploy", strings.Join(list, sep))
+		if d := r.visitor(ip).Doubt; d != "" {
+			t.Errorf("the inventory joined by %q is doubt: %q", sep, d)
+		}
 	}
 }

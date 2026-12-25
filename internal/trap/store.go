@@ -792,8 +792,12 @@ func (c *claim) released(name string) int {
 	return min(most, c.head+firstReveal+most*c.progress(name)/1000+c.bonus[work]+c.bonus[arcade])
 }
 
-// nextCharacter turns progress into a reward that always looks close.
+// nextCharacter turns progress into a reward that always looks close. A shard that got a
+// head start gives out its last character early. After that it only gets closer.
 func (c *claim) nextCharacter(name string) string {
+	if c.released(name) == shardLen-withheldPerShard {
+		return fmt.Sprintf("%d%% of the way to the next character", c.progress(name)/10)
+	}
 	return fmt.Sprintf("%d%% of the way to the next character", (shardLen-withheldPerShard)*c.progress(name)%1000/10)
 }
 
@@ -878,16 +882,19 @@ func (c *claim) knows(name string) bool {
 
 // rival is a name just ahead on the board, so there is always someone to beat.
 func rival(cab *games.Cabinet) string {
-	who, _, _ := strings.Cut(houseScores[cab.Spec.Name], ",")
+	house := houseScores[cab.Spec.Name]
+	who, _, _ := strings.Cut(house.text, ",")
 	switch b := cab.Best(); {
 	case b == 0:
 		return who + " is ahead here."
-	case b < 700:
+	case b < house.share*3/4:
 		return "Closing on " + who + "."
-	case b < 950:
+	case b < house.share*19/20:
 		return "Almost level with " + who + "."
+	case b <= house.share:
+		return "You are about to pass " + who + "."
 	}
-	return "You are about to pass " + who + "."
+	return "You have passed " + who + "."
 }
 
 const maxListed = 20

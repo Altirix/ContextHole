@@ -26,12 +26,6 @@ var webFiles embed.FS
 
 const cookieName = "contexthole"
 
-// Wrong tokens that one address may try.
-const (
-	loginBurst  = 10
-	loginPerSec = 1.0 / 6
-)
-
 // Dashboard is the private side. It must never be reachable from the trap.
 type Dashboard struct {
 	Store  *Store
@@ -100,8 +94,7 @@ func secure(r *http.Request) bool {
 func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	ip = ipKey(ip)
-	if !d.logins.take(ip, time.Now(), loginBurst, loginPerSec) {
+	if !d.logins.allow(ip, time.Now()) {
 		reply(w, 429, map[string]any{"error": "too many attempts"})
 		return
 	}
@@ -109,19 +102,9 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]any{"error": "wrong token"})
 		return
 	}
-	d.logins.giveBack(ip)
 	//nolint:gosec // Secure would lock out a dashboard without TLS on 127.0.0.1
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, Secure: secure(r), SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
 	reply(w, 200, map[string]any{"ok": true})
-}
-
-// giveBack returns what a try took that turned out to be right.
-func (l *limiter) giveBack(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if b := l.m[key]; b != nil {
-		b.tokens++
-	}
 }
 
 func (d *Dashboard) logout(w http.ResponseWriter, r *http.Request) {

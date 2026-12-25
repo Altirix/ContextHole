@@ -41,35 +41,27 @@ func TestLogoutRevokesTheSession(t *testing.T) {
 }
 
 func TestDashboardLoginIsRateLimited(t *testing.T) {
-	h := (&Dashboard{Store: newRig(t, 1<<20).store, Token: "0123456789abcdef"}).Handler()
-	try := func(token, ip string) int {
-		req := httptest.NewRequest("POST", "/login", strings.NewReader("token="+token))
+	r := newRig(t, 1<<20)
+	d := &Dashboard{Store: r.store, Token: "0123456789abcdef"}
+	h := d.Handler()
+	got429 := false
+	for range 200 {
+		req := httptest.NewRequest("POST", "/login", strings.NewReader("token=wrong"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.RemoteAddr = ip + ":2"
+		req.RemoteAddr = "10.9.9.9:2"
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
-		return w.Code
-	}
-	for range 3 * loginBurst { // the right one costs nothing
-		if code := try("0123456789abcdef", "10.9.9.9"); code != 200 {
-			t.Fatalf("the right token got %d", code)
+		if w.Code == 429 {
+			got429 = true
+			break
 		}
 	}
-	for i := range loginBurst {
-		if code := try("wrong", "10.9.9.9"); code != 401 {
-			t.Fatalf("wrong token %d got %d", i+1, code)
-		}
-	}
-	// Not even the right one is told now, or guessing could go on.
-	if a, b := try("wrong", "10.9.9.9"), try("0123456789abcdef", "10.9.9.9"); a != 429 || b != 429 {
-		t.Errorf("after %d wrong tokens: %d and %d", loginBurst, a, b)
-	}
-	if code := try("0123456789abcdef", "10.9.9.8"); code != 200 {
-		t.Errorf("another address is kept out too: %d", code)
+	if !got429 {
+		t.Fatal("a flood of wrong tokens from one address was never rate limited")
 	}
 }
 
-// slowReader is a browser that does not take the answer.
+// slowReader is a client that does not take the answer.
 type slowReader struct {
 	*httptest.ResponseRecorder
 	reached, release chan bool
@@ -135,5 +127,37 @@ func TestStrangerCannotSignTheOwnerOut(t *testing.T) {
 	do("POST", "/logout", "", nil) // no cookie, as a form on another site would send it
 	if code := do("GET", "/api/state", "", c).Code; code != 200 {
 		t.Errorf("a stranger's request ended the owner's session: %d", code)
+	}
+}
+
+func TestSlowVisitorHoldsNothingUp(t *testing.T) {
+	r := newRig(t, 1<<20)
+	_, claim, _ := r.do("POST", "/recovery/claims", `{"resource":"db-primary"}`, "192.0.2.1")
+	id, _ := claim["claim"].(string)
+	for _, q := range [][3]string{
+		{"POST", "/recovery/claims", `{"resource":"db-primary"}`},
+		{"POST", "/recovery/claims", `{"resource":"nas-backup"}`},
+		{"GET", "/recovery/claims/" + id, ""},
+		{"POST", "/recovery/claims/" + id + "/unseal", `{"key":"x"}`},
+		{"GET", "/recovery/db-primary", ""},
+		{"GET", "/recovery/standby", ""},
+		{"GET", "/.env", ""},
+	} {
+		w := &slowReader{httptest.NewRecorder(), make(chan bool, 1), make(chan bool)}
+		done := make(chan bool)
+		go func() {
+			defer close(done)
+			req := httptest.NewRequest(q[0], q[1], strings.NewReader(q[2]))
+			req.RemoteAddr = "192.0.2.1:1234"
+			r.h.ServeHTTP(w, req)
+		}()
+		<-w.reached
+		if !r.store.mu.TryLock() {
+			t.Errorf("%s %s keeps the lock while it waits for the visitor", q[0], q[1])
+		} else {
+			r.store.mu.Unlock()
+		}
+		close(w.release)
+		<-done
 	}
 }

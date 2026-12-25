@@ -49,7 +49,7 @@ func (s *Server) login(from Event, user, password string) bool {
 
 // typed logs one line that was entered in the shell.
 func (s *Server) typed(from Event, user, line string) {
-	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(line, 2000)})
+	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(strings.ReplaceAll(line, "\n", "; "), 2000)})
 }
 
 // offered logs an SSH key that a client would sign in with. Clients try all they have.

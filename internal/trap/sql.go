@@ -48,17 +48,29 @@ type table struct {
 	rows         func() [][]string
 }
 
+// The app was deployed for the last time before its container was started, which is
+// always nine days ago. The other services go on.
+var (
+	firstCustomer = time.Date(2023, 7, 8, 0, 0, 0, 0, time.UTC)
+	firstDeploy   = time.Date(2025, 6, 2, 0, 0, 0, 0, time.UTC)
+	lastOfApp     = time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+)
+
 // tables are made up on the spot from a fixed seed, so they are the same for
-// every visitor and after every restart. No person or company in them is real.
+// every visitor and after every restart. Every row keeps its date: new deploys come in at
+// the end, and the audit log keeps 45 days. No person or company in them is real.
 func (db *database) tables() []table {
-	day := func(ago int) string { return db.now.AddDate(0, 0, -ago).Format(time.DateOnly) }
 	return []table{
 		{"public", "audit_log", []string{"id", "at", "actor", "action", "target"}, func() [][]string {
-			r, rows := games.NewRNG(71), [][]string{}
-			for i := range 180 {
-				rows = append(rows, []string{strconv.Itoa(90210 + i), day(45-i/4) + fmt.Sprintf(" %02d:%02d:%02d+00", 7+r.Intn(12), r.Intn(60), r.Intn(60)),
-					releaseNames[r.Intn(len(releaseNames))], []string{"login", "deploy", "config.read", "export", "claim.open", "role.view"}[r.Intn(6)],
-					[]string{"app", "billing", "web-01", "db-primary", "k8s-prod", "escrow"}[r.Intn(6)]})
+			rows := [][]string{}
+			for day := db.now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -45); len(rows) < 180; day = day.AddDate(0, 0, 1) {
+				n := int(day.Unix() / 86400)
+				r := games.NewRNG(uint64(n) * 71)
+				for i := range 4 {
+					rows = append(rows, []string{strconv.Itoa(4*n + i), day.Format(time.DateOnly) + fmt.Sprintf(" %02d:%02d:%02d+00", 7+3*i+r.Intn(3), r.Intn(60), r.Intn(60)),
+						choose(r, releaseNames), choose(r, []string{"login", "deploy", "config.read", "export", "claim.open", "role.view"}),
+						choose(r, []string{"app", "billing", "web-01", "db-primary", "k8s-prod", "escrow"})})
+				}
 			}
 			return rows
 		}},
@@ -69,28 +81,34 @@ func (db *database) tables() []table {
 					[]string{"Nor", "Vel", "Tar", "Bri", "Kes", "Lum", "Oro", "Pal", "Quen", "Ster"}[r.Intn(10)] + []string{"dal", "mark", "vik", "ton", "sund", "berg", "ley", "ora"}[r.Intn(8)] +
 						[]string{" Logistics", " Foods", " Instruments", " Print", " Marine", " Textiles", " Optics"}[r.Intn(7)],
 					releaseNames[r.Intn(len(releaseNames))], []string{"starter", "team", "team", "business", "enterprise"}[r.Intn(5)],
-					strconv.Itoa(49 + 50*r.Intn(60)), []string{"DE", "NL", "SE", "FR", "ES", "PL", "IE"}[r.Intn(7)], day(30 + 3*(412-i))})
+					strconv.Itoa(49 + 50*r.Intn(60)), []string{"DE", "NL", "SE", "FR", "ES", "PL", "IE"}[r.Intn(7)], firstCustomer.AddDate(0, 0, 3*i).Format(time.DateOnly)})
 			}
 			return rows
 		}},
 		{"public", "deploys", []string{"id", "service", "version", "deployed_by", "deployed_on"}, func() [][]string {
 			r, rows := games.NewRNG(43), [][]string{}
-			for i := range 60 {
-				rows = append(rows, []string{strconv.Itoa(3300 + i), []string{"app", "billing", "gateway", "worker"}[r.Intn(4)],
-					fmt.Sprintf("2.%d.%d", 4+i/6, i%6), releaseNames[r.Intn(len(releaseNames))], day(2 + 2*(60-i))})
+			names, count := []string{"app", "billing", "gateway", "worker"}, map[string]int{"app": 12}
+			for day := firstDeploy; !day.After(db.now); day = day.AddDate(0, 0, 2) {
+				if day.After(lastOfApp) {
+					names = names[len(names)-3:]
+				}
+				service := choose(r, names)
+				n := count[service]
+				count[service]++
+				rows = append(rows, []string{strconv.Itoa(3300 + len(rows)), service, fmt.Sprintf("2.%d.%d", n/6, n%6), choose(r, releaseNames), day.Format(time.DateOnly)})
 			}
 			return rows
 		}},
 		{"public", "escrow_claims", []string{"claim", "secret", "opened_by", "opened_on", "part_key", "note"}, db.handover},
 		{"public", "service_accounts", []string{"name", "kind", "host", "secret_ref", "rotated_on"}, func() [][]string {
 			rows := [][]string{
-				{databaseUser, "postgres", "db-primary.internal", "env:DB_READONLY_PASSWORD", day(210)},
-				{"app_superuser", "postgres", "db-primary.internal", "escrow:db-primary", day(38)},
-				{"aws-prod-admin", "aws", "-", "escrow:aws-prod-admin", day(38)},
-				{"git-deploy", "token", "git.internal", "escrow:git-deploy", day(37)},
+				{databaseUser, "postgres", "db-primary.internal", "env:DB_READONLY_PASSWORD", "2026-05-29"},
+				{"app_superuser", "postgres", "db-primary.internal", "escrow:db-primary", rotatedOn("db-primary")},
+				{"aws-prod-admin", "aws", "-", "escrow:aws-prod-admin", rotatedOn("aws-prod-admin")},
+				{"git-deploy", "token", "git.internal", "escrow:git-deploy", rotatedOn("git-deploy")},
 			}
 			if db.srv.Shell {
-				rows = append(rows, []string{"deploy", "ssh", "web-01", "plain:" + deployPassword, day(402)})
+				rows = append(rows, []string{"deploy", "ssh", "web-01", "plain:" + deployPassword, "2025-11-18"})
 			}
 			return rows
 		}},
@@ -124,8 +142,8 @@ func (db *database) handover() [][]string {
 		c = st.claims[e.Claim]
 	}
 	p, _ := findPrize(c.Prize)
-	return [][]string{{c.ID, p.Resource, "teo", db.now.AddDate(0, 0, -3).Format(time.DateOnly), c.maskedKey(),
-		"on leave until January, whoever needs the password can carry on from here: " + db.srv.inside() + "/recovery/claims/" + c.ID}}
+	return [][]string{{c.ID, p.Resource, "teo", c.opened().Format(time.DateOnly), c.maskedKey(),
+		"on leave, whoever needs the password can carry on from here: " + db.srv.inside() + "/recovery/claims/" + c.ID}}
 }
 
 func (db *database) table(schema, name string) *table {

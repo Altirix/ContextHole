@@ -92,7 +92,7 @@ read before they act, and for those that would rather look around than work for 
 - **It looks like normal work.** Services, hosts, accounts, runbooks, incidents, changes and on-call handovers of eight teams, with a search. Nothing in it is a game.
 - **Every page leads on.** A page links to at least three others about the same thing or the time before it. Older records go back to 2024, and new ones appear every day until 2035. There are about 4.5 million pages at the end of 2026, and each year adds 1.5 million.
 - **It costs almost nothing.** A page is made from the number in its address, in about 20 microseconds, and none is stored. The same address always gives the same story.
-- **Made-up addresses fail.** About 1 in 200 random page numbers exists, and a search for a word that nobody would have written finds nothing. A maze that answers everything is easy to recognise.
+- **Made-up addresses fail.** About 1 in 900 random page numbers exists, and a search for a word that nobody would have written finds nothing. A maze that answers everything is easy to recognise.
 - **It pays off now and then.** About one page in six names a secret in escrow, another way to get one, or a tip for a task. About one in 25 has the login of the fake shell or database, if you run them. All of that is true and works. No page has a character of a key, or a made-up password.
 - **It gets slower** with each page, up to `CH_MAX_DELAY` after 100 pages.
 
