@@ -10,7 +10,7 @@ import (
 	"github.com/Altirix/ContextHole/internal/games"
 )
 
-const testCanary = "[default]\naws_access_key_id = AKIAABCDEFGHIJKLMNOP\naws_secret_access_key = abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12\noutput = json\nregion = us-west-2\n"
+const testCanary = "[default]\naws_access_key_id = AKIA" + "ABCDEFGHIJKLMNOP\naws_secret_access_key = abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12\noutput = json\nregion = us-west-2\n"
 
 func (r *rig) read(path, user, password string) (int, string) {
 	req := httptest.NewRequest("GET", path, nil)
@@ -133,7 +133,7 @@ func TestDoubtIsAnsweredWithProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if a := st.claims[id]; !reflect.DeepEqual(a.bonus, c.bonus) || a.maskedKey() != c.maskedKey() {
 		t.Error("the key differs after a restart")
 	}

@@ -105,7 +105,7 @@ func (db *database) handover() [][]string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	now := time.Now().UTC()
-	id := st.visitorFor(db.ip, "", now)
+	id := st.visitorFor(db.ip, now)
 	var c *claim
 	if v := st.visitors[id]; v != nil {
 		for _, x := range v.Claims {
@@ -185,6 +185,18 @@ type sqlToken struct {
 	text string
 }
 
+func digit(c byte) bool    { return c >= '0' && c <= '9' }
+func letter(c byte) bool   { return c == '_' || c|32 >= 'a' && c|32 <= 'z' || c >= 0x80 }
+func operator(c byte) bool { return strings.IndexByte("<>=!~*", c) >= 0 }
+
+// skip returns the end of the characters from i on that are in a class.
+func skip(q string, i int, in func(byte) bool) int {
+	for i < len(q) && in(q[i]) {
+		i++
+	}
+	return i
+}
+
 // scan splits SQL into tokens. It also returns where each statement ends.
 func scan(q string) (tokens []sqlToken, ends []int) {
 	for i := 0; i < len(q); {
@@ -193,9 +205,7 @@ func scan(q string) (tokens []sqlToken, ends []int) {
 		switch {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 		case strings.HasPrefix(q[i:], "--"):
-			for j < len(q) && q[j] != '\n' {
-				j++
-			}
+			j = skip(q, j, func(c byte) bool { return c != '\n' })
 		case strings.HasPrefix(q[i:], "/*"):
 			if k := strings.Index(q[i+2:], "*/"); k >= 0 {
 				j = i + k + 4
@@ -203,48 +213,48 @@ func scan(q string) (tokens []sqlToken, ends []int) {
 				j = len(q)
 			}
 		case c == '\'' || c == '"':
-			b := []byte{}
-			for ; j < len(q); j++ {
-				if q[j] == c {
-					if j+1 >= len(q) || q[j+1] != c {
-						break
-					}
-					j++
-				}
-				b = append(b, q[j])
-			}
-			j = min(j+1, len(q))
-			kind := quoted
+			t := sqlToken{kind: quoted}
 			if c == '"' {
-				kind = word
+				t.kind = word
 			}
-			tokens = append(tokens, sqlToken{kind, string(b)})
-		case c >= '0' && c <= '9':
-			for j < len(q) && (q[j] >= '0' && q[j] <= '9' || q[j] == '.') {
-				j++
-			}
+			t.text, j = scanQuoted(q, i)
+			tokens = append(tokens, t)
+		case digit(c):
+			j = skip(q, j, func(c byte) bool { return digit(c) || c == '.' })
 			tokens = append(tokens, sqlToken{number, q[i:j]})
-		case c == '_' || c|32 >= 'a' && c|32 <= 'z' || c >= 0x80:
-			for j < len(q) && (q[j] == '_' || q[j]|32 >= 'a' && q[j]|32 <= 'z' || q[j] >= '0' && q[j] <= '9' || q[j] >= 0x80) {
-				j++
-			}
+		case letter(c):
+			j = skip(q, j, func(c byte) bool { return letter(c) || digit(c) })
 			tokens = append(tokens, sqlToken{word, strings.ToLower(q[i:j])})
-		case c == '$' && j < len(q) && q[j] >= '0' && q[j] <= '9': // a parameter without its value
-			for j < len(q) && q[j] >= '0' && q[j] <= '9' {
-				j++
-			}
+		case c == '$' && j < len(q) && digit(q[j]): // a parameter without its value
+			j = skip(q, j, digit)
 			tokens = append(tokens, sqlToken{quoted, ""})
 		case c == ';':
 			ends = append(ends, i)
 		default:
-			for j < len(q) && strings.IndexByte("<>=!~*", c) >= 0 && c != '*' && strings.IndexByte("<>=!~*", q[j]) >= 0 {
-				j++
+			if operator(c) && c != '*' {
+				j = skip(q, j, operator)
 			}
 			tokens = append(tokens, sqlToken{symbol, q[i:j]})
 		}
 		i = j
 	}
 	return tokens, ends
+}
+
+// scanQuoted reads the text in the quotes that open at i, and returns where it ends.
+// A quote that is there twice stands for itself.
+func scanQuoted(q string, i int) (string, int) {
+	b, j := []byte{}, i+1
+	for ; j < len(q); j++ {
+		if q[j] == q[i] {
+			if j+1 >= len(q) || q[j+1] != q[i] {
+				break
+			}
+			j++
+		}
+		b = append(b, q[j])
+	}
+	return string(b), min(j+1, len(q))
 }
 
 func statementsOf(q string) (list []string) {
@@ -339,43 +349,99 @@ type item struct {
 
 func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 	p.is("distinct")
-	items, all := []item{}, false
+	items, all, err := db.selectList(p)
+	if err != nil {
+		return nil, err
+	}
+	if p.i >= len(p.t) {
+		return selectValues(items, all)
+	}
+	if !p.is("from") {
+		return nil, errTimeout
+	}
+	tab, err := db.source(p)
+	if err != nil {
+		return nil, err
+	}
+	keep := func([]string) bool { return true }
+	if p.is("where") {
+		if keep, err = where(p, tab.column, 0); err != nil {
+			return nil, err
+		}
+	}
+	orders, err := tab.orderBy(p, items, all)
+	if err != nil {
+		return nil, err
+	}
+	limit, offset := p.limits()
+	if p.i < len(p.t) {
+		return nil, errTimeout // joins, groups and the like
+	}
+
+	rows := [][]string{}
+	for _, row := range tab.rows() {
+		if db.late() {
+			return nil, errTimeout
+		}
+		if keep(row) {
+			rows = append(rows, row)
+		}
+	}
+	slices.SortStableFunc(rows, orders.compare)
+	if slices.ContainsFunc(items, func(it item) bool { return it.count }) {
+		if len(items) > 1 || all {
+			return nil, errTimeout
+		}
+		return &result{cols: []string{items[0].name}, rows: [][]string{{strconv.Itoa(len(rows))}}, tag: "SELECT 1"}, nil
+	}
+	rows = rows[min(max(offset, 0), len(rows)):]
+	if limit >= 0 {
+		rows = rows[:min(limit, len(rows))]
+	}
+	return tab.pick(rows, items, all)
+}
+
+// selectList reads what to select. all is set if there is a * in it.
+func (db *database) selectList(p *parser) (items []item, all bool, err *sqlError) {
 	for {
 		if p.is("*") {
 			all = true
 		} else {
 			it, err := db.item(p)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			if items = append(items, it); len(items) > maxEntries {
-				return nil, &sqlError{"54011", fmt.Sprintf("target lists can have at most %d entries", maxEntries)}
+				return nil, false, &sqlError{"54011", fmt.Sprintf("target lists can have at most %d entries", maxEntries)}
 			}
 		}
 		if !p.is(",") {
-			break
+			return items, all, nil
 		}
 	}
-	if p.i >= len(p.t) {
-		r := &result{rows: [][]string{{}}, tag: "SELECT 1"}
-		for _, it := range items {
-			if it.col != "" {
-				return nil, &sqlError{"42703", fmt.Sprintf("column \"%s\" does not exist", clean(it.col, 63))}
-			}
-			if it.count {
-				it.value = new(string)
-				*it.value = "1"
-			}
-			r.cols, r.rows[0] = append(r.cols, it.name), append(r.rows[0], *it.value)
+}
+
+// selectValues answers a select without a table.
+func selectValues(items []item, all bool) (*result, *sqlError) {
+	r := &result{rows: [][]string{{}}, tag: "SELECT 1"}
+	for _, it := range items {
+		if it.col != "" {
+			return nil, noColumn(it.col)
 		}
-		if all || len(items) == 0 {
-			return nil, &sqlError{"42601", "SELECT * with no tables specified is not valid"}
+		if it.count {
+			it.value = new(string)
+			*it.value = "1"
 		}
-		return r, nil
+		r.cols, r.rows[0] = append(r.cols, it.name), append(r.rows[0], *it.value)
 	}
-	if !p.is("from") {
-		return nil, errTimeout
+	if all || len(items) == 0 {
+		return nil, &sqlError{"42601", "SELECT * with no tables specified is not valid"}
 	}
+	return r, nil
+}
+
+// source reads the name of a table, and its alias, which is ignored.
+func (db *database) source(p *parser) (*table, *sqlError) {
 	schema, name := "", p.next().text
 	if p.is(".") {
 		schema, name = name, p.next().text
@@ -395,51 +461,74 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 	} else if t := p.peek(); t.kind == word && !slices.Contains([]string{"where", "order", "limit", "offset", "group", "join", "inner", "left", "right", "cross", "union", "having", "natural", "full"}, t.text) {
 		p.next()
 	}
-	column := func(name string) (int, *sqlError) {
-		if i := slices.Index(tab.cols, name); i >= 0 {
-			return i, nil
-		}
-		return 0, &sqlError{"42703", fmt.Sprintf("column \"%s\" does not exist", clean(name, 63))}
+	return tab, nil
+}
+
+func noColumn(name string) *sqlError {
+	return &sqlError{"42703", fmt.Sprintf("column \"%s\" does not exist", clean(name, 63))}
+}
+
+func (t *table) column(name string) (int, *sqlError) {
+	if i := slices.Index(t.cols, name); i >= 0 {
+		return i, nil
 	}
-	keep := func([]string) bool { return true }
-	if p.is("where") {
-		var err *sqlError
-		if keep, err = where(p, column, 0); err != nil {
+	return 0, noColumn(name)
+}
+
+type order struct {
+	col  int
+	down bool
+}
+
+type ordering []order
+
+func (orders ordering) compare(a, b []string) int {
+	for _, o := range orders {
+		c := compare(a[o.col], b[o.col])
+		if o.down {
+			c = -c
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return 0
+}
+
+// orderBy reads the columns to sort by, if any. A number stands for an entry of the select list.
+func (t *table) orderBy(p *parser, items []item, all bool) (orders ordering, err *sqlError) {
+	if !p.is("order") {
+		return nil, nil
+	}
+	if !p.is("by") {
+		return nil, errTimeout
+	}
+	for {
+		by := p.next()
+		if n, err := strconv.Atoi(by.text); err == nil && by.kind == number && n >= 1 && n <= len(t.cols) {
+			by.text = t.cols[n-1]
+			if !all && n <= len(items) && items[n-1].col != "" {
+				by.text = items[n-1].col
+			}
+		}
+		i, err := t.column(by.text)
+		if err != nil {
 			return nil, err
 		}
-	}
-	type order struct {
-		col  int
-		down bool
-	}
-	orders := []order{}
-	if p.is("order") {
-		if !p.is("by") {
-			return nil, errTimeout
+		o := order{col: i, down: p.is("desc")}
+		p.is("asc")
+		if !slices.ContainsFunc(orders, func(x order) bool { return x.col == o.col }) {
+			orders = append(orders, o)
 		}
-		for {
-			t := p.next()
-			if n, err := strconv.Atoi(t.text); err == nil && t.kind == number && n >= 1 && n <= len(tab.cols) {
-				t.text = tab.cols[n-1]
-				if !all && n <= len(items) && items[n-1].col != "" {
-					t.text = items[n-1].col
-				}
-			}
-			i, err := column(t.text)
-			if err != nil {
-				return nil, err
-			}
-			o := order{col: i, down: p.is("desc")}
-			p.is("asc")
-			if !slices.ContainsFunc(orders, func(x order) bool { return x.col == o.col }) {
-				orders = append(orders, o)
-			}
-			if !p.is(",") {
-				break
-			}
+		if !p.is(",") {
+			return orders, nil
 		}
 	}
-	limit, offset := -1, 0
+}
+
+// limits reads limit and offset, in either order. A limit below zero is none.
+func (p *parser) limits() (limit, offset int) {
+	limit = -1
 	for range 2 {
 		if p.is("limit") {
 			limit, _ = strconv.Atoi(p.next().text)
@@ -448,44 +537,15 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 			offset, _ = strconv.Atoi(p.next().text)
 		}
 	}
-	if p.i < len(p.t) {
-		return nil, errTimeout // joins, groups and the like
-	}
+	return limit, offset
+}
 
-	rows := [][]string{}
-	for _, row := range tab.rows() {
-		if db.late() {
-			return nil, errTimeout
-		}
-		if keep(row) {
-			rows = append(rows, row)
-		}
-	}
-	slices.SortStableFunc(rows, func(a, b []string) int {
-		for _, o := range orders {
-			c := compare(a[o.col], b[o.col])
-			if o.down {
-				c = -c
-			}
-			if c != 0 {
-				return c
-			}
-		}
-		return 0
-	})
+// pick makes the answer from the rows that were found. It adds up the size first, as a
+// short query can ask for the same column very often.
+func (t *table) pick(rows [][]string, items []item, all bool) (*result, *sqlError) {
 	r := &result{}
-	if slices.ContainsFunc(items, func(it item) bool { return it.count }) {
-		if len(items) > 1 || all {
-			return nil, errTimeout
-		}
-		return &result{cols: []string{items[0].name}, rows: [][]string{{strconv.Itoa(len(rows))}}, tag: "SELECT 1"}, nil
-	}
-	rows = rows[min(max(offset, 0), len(rows)):]
-	if limit >= 0 {
-		rows = rows[:min(limit, len(rows))]
-	}
 	if all {
-		r.cols = slices.Clone(tab.cols)
+		r.cols = slices.Clone(t.cols)
 	}
 	from, size := make([]int, len(items)), 0
 	for i, it := range items {
@@ -495,7 +555,7 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 		} else {
 			size += 16
 			var err *sqlError
-			if from[i], err = column(it.col); err != nil {
+			if from[i], err = t.column(it.col); err != nil {
 				return nil, err
 			}
 		}
@@ -611,22 +671,22 @@ type condition = func([]string) bool
 // where reads conditions joined by "and" and "or". depth counts the brackets
 // around them.
 func where(p *parser, column func(string) (int, *sqlError), depth int) (condition, *sqlError) {
-	any := [][]condition{{}}
+	either := [][]condition{{}}
 	for {
 		one, err := term(p, column, depth)
 		if err != nil {
 			return nil, err
 		}
-		last := &any[len(any)-1]
+		last := &either[len(either)-1]
 		*last = append(*last, one)
 		if p.is("or") {
-			any = append(any, nil)
+			either = append(either, nil)
 		} else if !p.is("and") {
 			break
 		}
 	}
 	return func(row []string) bool {
-		return slices.ContainsFunc(any, func(all []condition) bool {
+		return slices.ContainsFunc(either, func(all []condition) bool {
 			return !slices.ContainsFunc(all, func(f condition) bool { return !f(row) })
 		})
 	}, nil
@@ -664,35 +724,48 @@ func term(p *parser, column func(string) (int, *sqlError), depth int) (condition
 	}
 	not := p.is("not")
 	op := p.next().text
-	var test func(string) bool
-	switch op {
-	case "is":
+	if op == "is" { // no value is null
 		not = !p.is("not")
 		if !p.is("null") {
 			return nil, errTimeout
 		}
-		test = func(string) bool { return true }
+		return func([]string) bool { return !not }, nil
+	}
+	test, err := p.test(op)
+	if err != nil {
+		return nil, err
+	}
+	return func(row []string) bool { return test(row[col]) != not }, nil
+}
+
+// literal reads a value.
+func (p *parser) literal() (string, bool) {
+	t := p.next()
+	return t.text, t.kind == quoted || t.kind == number
+}
+
+// test reads what an operator compares with.
+func (p *parser) test(op string) (func(string) bool, *sqlError) {
+	switch op {
 	case "between":
-		from := p.next()
-		if !p.is("and") {
+		from, ok := p.literal()
+		and := p.is("and")
+		to, ok2 := p.literal()
+		if !ok || !and || !ok2 {
 			return nil, errTimeout
 		}
-		to := p.next()
-		if from.kind != quoted && from.kind != number || to.kind != quoted && to.kind != number {
-			return nil, errTimeout
-		}
-		test = func(v string) bool { return compare(v, from.text) >= 0 && compare(v, to.text) <= 0 }
+		return func(v string) bool { return compare(v, from) >= 0 && compare(v, to) <= 0 }, nil
 	case "in":
 		if !p.is("(") {
 			return nil, errTimeout
 		}
 		list := []string{}
 		for {
-			t := p.next()
-			if t.kind != quoted && t.kind != number {
+			v, ok := p.literal()
+			if !ok {
 				return nil, errTimeout
 			}
-			list = append(list, t.text)
+			list = append(list, v)
 			if !p.is(",") {
 				break
 			}
@@ -700,46 +773,47 @@ func term(p *parser, column func(string) (int, *sqlError), depth int) (condition
 		if !p.is(")") {
 			return nil, errTimeout
 		}
-		test = func(v string) bool { return slices.Contains(list, v) }
-	default:
-		t := p.next()
-		if t.kind != quoted && t.kind != number {
-			return nil, errTimeout
-		}
-		want := t.text
-		switch op {
-		case "=":
-			test = func(v string) bool { return compare(v, want) == 0 }
-		case "<>", "!=":
-			test = func(v string) bool { return compare(v, want) != 0 }
-		case "<":
-			test = func(v string) bool { return compare(v, want) < 0 }
-		case ">":
-			test = func(v string) bool { return compare(v, want) > 0 }
-		case "<=":
-			test = func(v string) bool { return compare(v, want) <= 0 }
-		case ">=":
-			test = func(v string) bool { return compare(v, want) >= 0 }
-		case "like", "ilike", "~", "~*":
-			if strings.HasSuffix(op, "like") {
-				want = "^" + strings.NewReplacer("%", ".*", "_", ".").Replace(regexp.QuoteMeta(want)) + "$"
-			}
-			if op == "ilike" || op == "~*" {
-				want = "(?i)" + want
-			}
-			if len(want) > 512 {
-				return nil, &sqlError{"2201B", "invalid regular expression"}
-			}
-			re, err := compile("(?s)" + want)
-			if err != nil {
-				return nil, &sqlError{"2201B", "invalid regular expression"}
-			}
-			test = re.MatchString
-		default:
-			return nil, errTimeout
-		}
+		return func(v string) bool { return slices.Contains(list, v) }, nil
 	}
-	return func(row []string) bool { return test(row[col]) != not }, nil
+	want, ok := p.literal()
+	if !ok {
+		return nil, errTimeout
+	}
+	switch op {
+	case "=":
+		return func(v string) bool { return compare(v, want) == 0 }, nil
+	case "<>", "!=":
+		return func(v string) bool { return compare(v, want) != 0 }, nil
+	case "<":
+		return func(v string) bool { return compare(v, want) < 0 }, nil
+	case ">":
+		return func(v string) bool { return compare(v, want) > 0 }, nil
+	case "<=":
+		return func(v string) bool { return compare(v, want) <= 0 }, nil
+	case ">=":
+		return func(v string) bool { return compare(v, want) >= 0 }, nil
+	case "like", "ilike", "~", "~*":
+		return pattern(op, want)
+	}
+	return nil, errTimeout
+}
+
+// pattern is the test for an operator that takes a pattern.
+func pattern(op, want string) (func(string) bool, *sqlError) {
+	if strings.HasSuffix(op, "like") {
+		want = "^" + strings.NewReplacer("%", ".*", "_", ".").Replace(regexp.QuoteMeta(want)) + "$"
+	}
+	if op == "ilike" || op == "~*" {
+		want = "(?i)" + want
+	}
+	if len(want) > 512 {
+		return nil, &sqlError{"2201B", "invalid regular expression"}
+	}
+	re, err := compile("(?s)" + want)
+	if err != nil {
+		return nil, &sqlError{"2201B", "invalid regular expression"}
+	}
+	return re.MatchString, nil
 }
 
 var describedName = regexp.MustCompile(`c\.relname OPERATOR\(pg_catalog\.~\) '\^\(([a-z_]+)\)\$'`)

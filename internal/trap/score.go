@@ -2,6 +2,7 @@ package trap
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -182,7 +183,7 @@ func kindOf(v *visitor, s Score) (kind, why string) {
 // ScoreLog scores the busiest visitor of an event log. It does not change the log.
 func ScoreLog(path string) (Score, error) {
 	var out Score
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return out, err
 	}
@@ -190,15 +191,22 @@ func ScoreLog(path string) (Score, error) {
 	if err != nil {
 		return out, err
 	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), b, 0o600); err != nil {
+	defer func() { _ = os.RemoveAll(dir) }()
+	f, err := os.Create(filepath.Join(filepath.Clean(dir), "events.jsonl"))
+	if err != nil {
+		return out, err
+	}
+	if _, err := f.Write(b); err != nil {
+		return out, errors.Join(err, f.Close())
+	}
+	if err := f.Close(); err != nil {
 		return out, err
 	}
 	st, err := Open(dir, int64(len(b))+1<<20, nil)
 	if err != nil {
 		return out, err
 	}
-	defer st.Close()
+	defer shut(st)
 	var v *visitor
 	for _, x := range st.visitors {
 		if v == nil || x.Requests > v.Requests {

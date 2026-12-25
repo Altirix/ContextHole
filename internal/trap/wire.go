@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // HASSH is defined with it
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
@@ -83,7 +83,7 @@ func (w *webConn) Read(b []byte) (int, error) {
 	n, err := w.Conn.Read(b)
 	if bad := (tls.RecordHeaderError{}); errors.As(err, &bad) && bad.Conn != nil && httpStart(bad.RecordHeader[:]) {
 		const page = "<html>\r\n<head><title>400 The plain HTTP request was sent to HTTPS port</title></head>\r\n<body>\r\n<center><h1>400 Bad Request</h1></center>\r\n<center>The plain HTTP request was sent to HTTPS port</center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n"
-		fmt.Fprintf(bad.Conn, "HTTP/1.1 400 Bad Request\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), page)
+		_, _ = fmt.Fprintf(bad.Conn, "HTTP/1.1 400 Bad Request\r\nServer: nginx\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", len(page), page)
 		return n, io.EOF
 	}
 	w.mu.Lock()
@@ -337,6 +337,6 @@ func hassh(head []byte) string {
 		}
 		lists, head = append(lists, string(head[:n])), head[n:]
 	}
-	h := md5.Sum([]byte(strings.Join([]string{lists[0], lists[2], lists[4], lists[6]}, ";")))
+	h := md5.Sum([]byte(strings.Join([]string{lists[0], lists[2], lists[4], lists[6]}, ";"))) //nolint:gosec // that is how HASSH is defined
 	return hex.EncodeToString(h[:])
 }

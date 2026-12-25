@@ -1,0 +1,30 @@
+{
+  "ci": {
+    "collect": {
+      "startServerCommand": "DASH_PORT=19091 TRAP_PORT=18081 sh demo.sh",
+      "startServerReadyPattern": "for=dashboard",
+      "startServerReadyTimeout": 180000,
+      "url": [
+        "http://127.0.0.1:19091/",
+        "http://127.0.0.1:19091/#/agents",
+        "http://127.0.0.1:19091/#/scores",
+        "http://127.0.0.1:19091/#/activity"
+      ],
+      "numberOfRuns": 3,
+      "settings": {
+        "chromeFlags": "--headless=new --no-sandbox",
+        "extraHeaders": "{\"Authorization\": \"Bearer only-for-the-browser-checks\"}",
+        "onlyCategories": ["performance", "accessibility", "best-practices"],
+        "preset": "desktop"
+      }
+    },
+    "assert": {
+      "assertions": {
+        "categories:performance": ["error", { "minScore": 0.9, "aggregationMethod": "median-run" }],
+        "categories:accessibility": ["error", { "minScore": 0.95, "aggregationMethod": "median-run" }],
+        "categories:best-practices": ["error", { "minScore": 0.9, "aggregationMethod": "median-run" }]
+      }
+    },
+    "upload": { "target": "filesystem", "outputDir": "reports/lighthouse" }
+  }
+}

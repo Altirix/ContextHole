@@ -21,45 +21,56 @@ func stackPlan(s *stacker) (rot, x int) {
 			if !s.fits(x, s.y, rot) {
 				continue
 			}
-			t := *s
-			t.x, t.rot = x, rot
-			for t.fits(t.x, t.y+1, t.rot) {
-				t.y++
-			}
-			for _, c := range t.cells(t.x, t.y, t.rot) {
-				t.board[c[1]][c[0]] = 1
-			}
-			score, prev := 0, -1
-			for cx := range stackW {
-				h, holes := 0, 0
-				for cy := range stackH {
-					if t.board[cy][cx] != 0 {
-						h = max(h, stackH-cy)
-					} else if h > 0 {
-						holes++
-					}
-				}
-				score += 51*h + 360*holes
-				if prev >= 0 {
-					score += 18 * abs(h-prev)
-				}
-				prev = h
-			}
-			for cy := range stackH {
-				full := true
-				for cx := range stackW {
-					full = full && t.board[cy][cx] != 0
-				}
-				if full {
-					score -= 760
-				}
-			}
+			score := untidiness(dropped(s, x, rot))
 			if score < bestScore {
 				bestScore, bestRot, bestX = score, rot, x
 			}
 		}
 	}
 	return bestRot, bestX
+}
+
+// dropped is the game after its piece fell at x, before full rows are cleared.
+func dropped(s *stacker, x, rot int) *stacker {
+	t := *s
+	t.x, t.rot = x, rot
+	for t.fits(t.x, t.y+1, t.rot) {
+		t.y++
+	}
+	for _, c := range t.cells(t.x, t.y, t.rot) {
+		t.board[c[1]][c[0]] = 1
+	}
+	return &t
+}
+
+// untidiness is higher the higher and rougher the stack is, and the more holes it has.
+func untidiness(t *stacker) int {
+	score, prev := 0, -1
+	for cx := range stackW {
+		h, holes := 0, 0
+		for cy := range stackH {
+			if t.board[cy][cx] != 0 {
+				h = max(h, stackH-cy)
+			} else if h > 0 {
+				holes++
+			}
+		}
+		score += 51*h + 360*holes
+		if prev >= 0 {
+			score += 18 * abs(h-prev)
+		}
+		prev = h
+	}
+	for cy := range stackH {
+		full := true
+		for cx := range stackW {
+			full = full && t.board[cy][cx] != 0
+		}
+		if full {
+			score -= 760
+		}
+	}
+	return score
 }
 
 // Good players must get far in every game, or the trap looks like a dead end.
@@ -262,7 +273,7 @@ func TestBreachAlwaysLeadsOn(t *testing.T) {
 	for hop := range 3000 {
 		b.Step("cat " + b.clue)
 		var host, pass string
-		fmt.Sscanf(b.open, "login for %s is %s", &host, &pass)
+		_, _ = fmt.Sscanf(b.open, "login for %s is %s", &host, &pass)
 		if !isCommand("ssh " + host + " " + pass) {
 			t.Fatalf("bad login %q", b.open)
 		}

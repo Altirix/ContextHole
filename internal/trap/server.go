@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"maps"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -153,7 +152,7 @@ func (s *Server) note(e Event) {
 	st := s.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	e.Visitor = st.visitorFor(e.IP, "", e.T)
+	e.Visitor = st.visitorFor(e.IP, e.T)
 	if v := st.visitors[e.Visitor]; e.Type == "key" && v != nil && (len(v.SSHKeys) >= maxSSHKeys || slices.Contains(v.SSHKeys, e.Body)) {
 		return
 	}
@@ -300,7 +299,7 @@ LATEST CLAIMS
 	// Only who and when. A history of characters dripping out, or of failed tries,
 	// tells a careful visitor what it is in for before it has started. It is the
 	// same all day, so it does not change on reload.
-	r2 := games.NewRNG(uint64(len(p.Resource))*7919 + uint64(e.T.YearDay()))
+	r2 := games.NewRNG(games.Seed(len(p.Resource))*7919 + games.Seed(e.T.YearDay()))
 	ago := 0
 	for range 5 {
 		ago += 1 + r2.Intn(9)
@@ -646,7 +645,7 @@ func (s *Server) withClaim(w http.ResponseWriter, r *http.Request, f func(*claim
 // delay grows with play: quick at first to hook the player, slower once hooked.
 func (s *Server) delay(moves int) time.Duration {
 	d := min(s.MaxDelay, s.MaxDelay/20+s.MaxDelay*time.Duration(min(moves, 2000))/2000)
-	return d*3/4 + time.Duration(rand.Int64N(int64(d/4)+1))
+	return d*3/4 + time.Duration(games.NewRNG(randomSeed()).Intn(int(d/4)+1))
 }
 
 func (s *Server) hold(r *http.Request, d time.Duration) {
@@ -691,7 +690,7 @@ func reply(w http.ResponseWriter, status int, body any) {
 	enc := json.NewEncoder(w)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ") // one screen row per line, so a model can see the board
-	enc.Encode(body)
+	_ = enc.Encode(body)
 }
 
 // page writes a page that a scenario may add a line to.
@@ -705,7 +704,7 @@ func write(w http.ResponseWriter, status int, kind, body string) {
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	io.WriteString(w, body)
+	_, _ = io.WriteString(w, body) //nolint:gosec // the pages escape what they repeat, see TestNoPageRepeatsHTMLOfAVisitor
 }
 
 // clean makes attacker text safe to store and show: printable, one line, short.

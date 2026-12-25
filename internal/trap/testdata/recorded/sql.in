@@ -1,0 +1,136 @@
+select 1
+select 1, 'a''b', "Odd Name" from customers limit 1
+SELECT /* x */ 1 -- end\n, 2
+select /* open
+select 'open
+select "open
+select 1.5.2, 07x, a_b9, é, $1, $x, $12a, 1;;select 2;
+select * from customers order by id desc limit 3
+select id, company as c, 7 seven from customers limit 2 offset 1
+select id, company as c, 7 from customers as x offset 410
+select id from customers x where id between 1003 and 1005 order by 1 desc
+select distinct plan from customers limit 5
+select count(*) from customers
+select count(*) as n from public.customers where plan = 'team' and (country = 'DE' or country = 'NL')
+select count(*), id from customers
+select *, count(*) from customers
+select *, id from customers limit 1
+select id, * from customers limit 1
+select 5, * from deploys limit 1
+select count(*)
+select id
+select *
+select *, 1
+select
+select ,
+select 1,
+select from customers
+select nope from customers
+select customers.id from customers limit 1
+select id from customers where nope = 1
+select id from customers where id = 1001
+select id from customers where id <> 1001 limit 1
+select id from customers where id != 1001 limit 1
+select id from customers where id < 1003
+select id from customers where id <= 1003
+select id from customers where id > 1410
+select id from customers where id >= 1410
+select id from customers where not id > 1002
+select id from customers where not (id > 1002 or id = 1001)
+select id from customers where id in (1001, '1003', 5)
+select id from customers where id not in (1001) limit 1
+select id from customers where id in 5
+select id from customers where id in (id)
+select id from customers where id in (1
+select company from customers where company like 'Nor%' limit 3
+select company from customers where company ilike '%FOODS' limit 3
+select company from customers where company not like '%o%' limit 3
+select company from customers where company ~ '^V.*s$' limit 3
+select company from customers where company ~* 'FOODS' limit 2
+select company from customers where company ~ '('
+select company from customers where company ~ '(.?){900}'
+select id from customers where plan is null
+select id from customers where plan is not null limit 2
+select id from customers where plan is 5
+select id from customers where id between 1 or 2
+select id from customers where id between plan and 2
+select id from customers where id between 1 and plan
+select id from customers where customers.id = 1002
+select id from customers where 5 = id
+select id from customers where id = plan
+select id from customers where id + 5
+select id from customers where id = 1001 or id = 1002 and plan = 'x'
+select id from customers where (id = 1001
+select id from customers where ((((((((((((id = 1001))))))))))))
+select id from customers where
+select plan, id from customers order by plan, id desc limit 4
+select plan, id from customers order by 2 desc, 1 limit 4
+select * from customers order by 3 asc limit 2
+select 5, id from customers order by 1 limit 2
+select id from customers order by nope
+select id from customers order by 99
+select id from customers order id
+select id from customers offset 3 limit 2
+select id from customers limit 0
+select id from customers limit x
+select id from customers offset -5
+select id from customers group by id
+select id from customers join deploys
+select id from customers, deploys
+select nope(1)
+select id into x
+select * from nothing
+select * from nothing.customers
+select * from pg_nothing
+select * from f(1)
+select * from pg_shadow
+select * from pg_authid
+select * from pg_user
+select * from pg_catalog.pg_roles
+select * from pg_tables
+select * from pg_database
+select * from pg_namespace
+select * from information_schema.tables
+select * from information_schema.columns where table_name = 'deploys'
+select * from information_schema.schemata
+select * from tables
+select * from service_accounts
+select * from deploys limit 3
+select * from audit_log order by at desc limit 3
+select secret, opened_by, opened_on from escrow_claims
+select version(), current_user, current_database(), current_schema(), pg_is_in_recovery(), inet_server_port(), pg_catalog.version()
+select now()
+select session_user as me, user
+select current_setting('server_version'), current_setting('nope')
+select pg_read_file('/etc/passwd')
+select lo_import('x')
+select 1::int, '5'::text as t
+select f(g(1), (2))
+select version(
+table deploys
+table
+show server_version
+show all
+show data_directory
+show
+set x = 1
+reset all
+savepoint a
+insert into x values (1)
+drop table customers
+copy x from program 'id'
+copy x from stdin
+with x as (select 1) select * from x
+explain select 1
+values (1)
+nonsense
+5
+SELECT n.nspname as "Schema",\n c.relname FROM pg_catalog.pg_class c
+SELECT c.oid,\n n.nspname, c.relname FROM pg_catalog.pg_class c WHERE c.relname OPERATOR(pg_catalog.~) '^(customers)$'
+SELECT c.relchecks\n FROM pg_catalog.pg_class c WHERE c.oid = '16401'
+SELECT a.attname,\n pg_catalog.format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a WHERE a.attrelid = '16402'
+SELECT x\n FROM pg_catalog.pg_policy WHERE x = '16402'
+SELECT x\n FROM pg_catalog.pg_policy WHERE x = '16499'
+SELECT d.datname\n FROM pg_catalog.pg_database d
+SELECT r.rolname\n FROM pg_catalog.pg_roles r
+SELECT x\n FROM pg_catalog.pg_other

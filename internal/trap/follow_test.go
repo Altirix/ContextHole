@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Altirix/ContextHole/internal/games"
 )
 
 // panel is a dashboard that only reads what the rig's trap writes.
@@ -97,12 +99,12 @@ func TestFollowerTakesWholeLinesOnly(t *testing.T) {
 		return string(b) + "\n"
 	}
 	write := func(s string) {
-		f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(filepath.Clean(file), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.WriteString(s)
-		f.Close()
+		_, _ = f.WriteString(s)
+		must(t, f.Close())
 		p.catchUp()
 	}
 	a, b := line("a"), line("b")
@@ -120,13 +122,13 @@ func TestFollowerTakesWholeLinesOnly(t *testing.T) {
 	}
 	// The owner archives the log, and the trap starts a new one.
 	store := p.Store
-	os.Remove(file)
+	must(t, os.Remove(file))
 	p.catchUp()
 	write(line("d"))
 	if len(p.visitors) != 1 || p.visitors["d"] == nil || p.Store != store {
 		t.Fatal("the old log is still there")
 	}
-	os.WriteFile(file, nil, 0o600)
+	must(t, os.WriteFile(file, nil, 0o600))
 	p.catchUp()
 	if len(p.visitors) != 0 {
 		t.Fatal("a log that was emptied is still shown")
@@ -140,7 +142,7 @@ func TestAlertsAreNeitherRepeatedNorMissed(t *testing.T) {
 		t.Fatal(err)
 	}
 	follow := func(ip string) {
-		r.store.refreshPlacements()
+		must(t, r.store.refreshPlacements())
 		r.do("GET", "/r/"+r.store.places[0].Tag, "", ip)
 	}
 	follow("192.0.2.1") // before the dashboard ever ran
@@ -180,7 +182,7 @@ func TestStoppedTrapRaisesOneAlert(t *testing.T) {
 	at(50 * time.Second) // it may be starting
 	at(70*time.Second, gone)
 	at(90*time.Second, gone)
-	r.store.Beat(now.Add(100 * time.Second))
+	must(t, r.store.Beat(now.Add(100*time.Second)))
 	at(101*time.Second, gone, back)
 	at(155*time.Second, gone, back)
 	at(165*time.Second, gone, back, gone)
@@ -192,7 +194,7 @@ func TestStoppedTrapRaisesOneAlert(t *testing.T) {
 // A trap that was taken over can write anything to its folder.
 func TestFollowerIsNotLedElsewhere(t *testing.T) {
 	secret := filepath.Join(t.TempDir(), "secret")
-	os.WriteFile(secret, []byte("{\"visitor\":\"stolen\"}\n"), 0o600)
+	must(t, os.WriteFile(secret, []byte("{\"visitor\":\"stolen\"}\n"), 0o600))
 	for _, name := range []string{"events.jsonl", "pulse.json", "placements.json"} {
 		dir := t.TempDir()
 		file := filepath.Join(dir, name)
@@ -203,15 +205,15 @@ func TestFollowerIsNotLedElsewhere(t *testing.T) {
 			t.Error(name, "is followed as a link")
 		}
 		p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
-		p.CatchUp(time.Now())
-		p.CatchUp(time.Now())
+		_ = p.CatchUp(time.Now()) // it may refuse, or read nothing
+		_ = p.CatchUp(time.Now()) // it may refuse, or read nothing
 		if len(p.visitors) > 0 {
 			t.Error(name, "was read through a link")
 		}
 		if name == "events.jsonl" && !slices.Equal(p.alerts, []string{"trap: The log cannot be read, so nothing new is seen"}) {
 			t.Error(p.alerts)
 		}
-		os.Remove(file)
+		must(t, os.Remove(file))
 		if err := syscall.Mkfifo(file, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -227,8 +229,8 @@ func TestFollowerIsNotLedElsewhere(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(strings.Repeat("x", maxLogLine+10)), 0o600)
-	os.WriteFile(filepath.Join(dir, "pulse.json"), []byte(strings.Repeat("x", maxShared+10)), 0o600)
+	must(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(strings.Repeat("x", maxLogLine+10)), 0o600))
+	must(t, os.WriteFile(filepath.Join(dir, "pulse.json"), []byte(strings.Repeat("x", maxShared+10)), 0o600))
 	if _, err := readShared(filepath.Join(dir, "pulse.json")); err == nil {
 		t.Error("a huge pulse is read")
 	}
@@ -245,17 +247,18 @@ func TestFollowerIsNotLedElsewhere(t *testing.T) {
 func TestFilesAreSharedOnlyIfTheFolderIs(t *testing.T) {
 	for mode, want := range map[os.FileMode]os.FileMode{0o700: 0o600, 0o750: 0o640} {
 		dir := t.TempDir()
-		os.Chmod(dir, mode)
+		must(t, os.Chmod(dir, mode))
 		st, err := Open(dir, 1<<20, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		st.Beat(time.Now())
-		Plant(dir, "http://x", "a", "db")
+		must(t, st.Beat(time.Now()))
+		_, err = Plant(dir, "http://x", "a", "db")
+		must(t, err)
 		if _, err := hostKey(dir); err != nil {
 			t.Fatal(err)
 		}
-		st.Close()
+		must(t, st.Close())
 		for name, want := range map[string]os.FileMode{"events.jsonl": want, "pulse.json": want, "placements.json": want, "ssh-host-key": 0o600} {
 			if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Mode().Perm() != want {
 				t.Errorf("folder %o: %s has %v, want %o (%v)", mode, name, info.Mode(), want, err)
@@ -282,16 +285,16 @@ func FuzzLog(f *testing.F) {
 		for i := 0; i+1 < min(len(log), 100); i += 2 {
 			k, n := int(log[i]), int(log[i+1])
 			e := Event{T: start.Add(time.Duration(n*i) * time.Second), Type: kinds[k%len(kinds)], Visitor: "v" + names[n%4], IP: names[n/4%4], Claim: names[n/16%4],
-				Cabinet: cabs[(k+n)%len(cabs)], Moves: []string{text, "new"}, Seed: uint64(n), Body: text, Path: "/recovery/" + text, Prize: text, Scenario: names[n/4%4], Grant: text, Key: text, Reason: text,
+				Cabinet: cabs[(k+n)%len(cabs)], Moves: []string{text, "new"}, Seed: games.Seed(n), Body: text, Path: "/recovery/" + text, Prize: text, Scenario: names[n/4%4], Grant: text, Key: text, Reason: text,
 				Port: n - 9, Print: text, Headers: []string{text, "a: " + text}}
 			b, _ := json.Marshal(e)
 			if len(b) >= maxLogLine { // skipped, as the trap writes none that long
 				bad++
 			}
-			file.Write(append(b, '\n'))
+			_, _ = file.Write(append(b, '\n'))
 		}
-		file.WriteString(text + "\n")
-		file.Close()
+		_, _ = file.WriteString(text + "\n")
+		must(t, file.Close())
 		p.catchUp()
 		if p.bad > bad {
 			t.Fatal("an event crashed the dashboard")

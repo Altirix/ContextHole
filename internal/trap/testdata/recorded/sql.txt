@@ -1,0 +1,610 @@
+> "select 1"
+  [{kind:0 text:select} {kind:2 text:1}] []
+  ["?column?"] SELECT 1
+    ["1"]
+> "select 1, 'a''b', \"Odd Name\" from customers limit 1"
+  [{kind:0 text:select} {kind:2 text:1} {kind:3 text:,} {kind:1 text:a'b} {kind:3 text:,} {kind:0 text:Odd Name} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:1}] []
+  42703 column "Odd Name" does not exist
+> "SELECT /* x */ 1 -- end\n, 2"
+  [{kind:0 text:select} {kind:2 text:1} {kind:3 text:,} {kind:2 text:2}] []
+  ["?column?" "?column?"] SELECT 1
+    ["1" "2"]
+> "select /* open"
+  [{kind:0 text:select}] []
+  57014 canceling statement due to statement timeout
+> "select 'open"
+  [{kind:0 text:select} {kind:1 text:open}] []
+  ["?column?"] SELECT 1
+    ["open"]
+> "select \"open"
+  [{kind:0 text:select} {kind:0 text:open}] []
+  42703 column "open" does not exist
+> "select 1.5.2, 07x, a_b9, é, $1, $x, $12a, 1;;select 2;"
+  [{kind:0 text:select} {kind:2 text:1.5.2} {kind:3 text:,} {kind:2 text:07} {kind:0 text:x} {kind:3 text:,} {kind:0 text:a_b9} {kind:3 text:,} {kind:0 text:é} {kind:3 text:,} {kind:1 text:} {kind:3 text:,} {kind:3 text:$} {kind:0 text:x} {kind:3 text:,} {kind:1 text:} {kind:0 text:a} {kind:3 text:,} {kind:2 text:1} {kind:0 text:select} {kind:2 text:2}] [44 45 54]
+  57014 canceling statement due to statement timeout
+  ["?column?"] SELECT 1
+    ["2"]
+> "select * from customers order by id desc limit 3"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:0 text:id} {kind:0 text:desc} {kind:0 text:limit} {kind:2 text:3}] []
+  ["id" "company" "contact" "plan" "monthly_eur" "country" "created"] SELECT 3
+    ["1412" "Oroley Foods" "aiko" "starter" "749" "ES" "2025-11-29"]
+    ["1411" "Kessund Marine" "lars" "team" "2749" "SE" "2025-11-26"]
+    ["1410" "Norberg Optics" "dmitri" "team" "1649" "NL" "2025-11-23"]
+> "select id, company as c, 7 seven from customers limit 2 offset 1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:3 text:,} {kind:0 text:company} {kind:0 text:as} {kind:0 text:c} {kind:3 text:,} {kind:2 text:7} {kind:0 text:seven} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:2} {kind:0 text:offset} {kind:2 text:1}] []
+  57014 canceling statement due to statement timeout
+> "select id, company as c, 7 from customers as x offset 410"
+  [{kind:0 text:select} {kind:0 text:id} {kind:3 text:,} {kind:0 text:company} {kind:0 text:as} {kind:0 text:c} {kind:3 text:,} {kind:2 text:7} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:as} {kind:0 text:x} {kind:0 text:offset} {kind:2 text:410}] []
+  ["id" "c" "?column?"] SELECT 2
+    ["1411" "Kessund Marine" "7"]
+    ["1412" "Oroley Foods" "7"]
+> "select id from customers x where id between 1003 and 1005 order by 1 desc"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:x} {kind:0 text:where} {kind:0 text:id} {kind:0 text:between} {kind:2 text:1003} {kind:0 text:and} {kind:2 text:1005} {kind:0 text:order} {kind:0 text:by} {kind:2 text:1} {kind:0 text:desc}] []
+  ["id"] SELECT 3
+    ["1005"]
+    ["1004"]
+    ["1003"]
+> "select distinct plan from customers limit 5"
+  [{kind:0 text:select} {kind:0 text:distinct} {kind:0 text:plan} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:5}] []
+  ["plan"] SELECT 5
+    ["team"]
+    ["team"]
+    ["business"]
+    ["team"]
+    ["team"]
+> "select count(*) from customers"
+  [{kind:0 text:select} {kind:0 text:count} {kind:3 text:(} {kind:3 text:*} {kind:3 text:)} {kind:0 text:from} {kind:0 text:customers}] []
+  ["count"] SELECT 1
+    ["412"]
+> "select count(*) as n from public.customers where plan = 'team' and (country = 'DE' or country = 'NL')"
+  [{kind:0 text:select} {kind:0 text:count} {kind:3 text:(} {kind:3 text:*} {kind:3 text:)} {kind:0 text:as} {kind:0 text:n} {kind:0 text:from} {kind:0 text:public} {kind:3 text:.} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:plan} {kind:3 text:=} {kind:1 text:team} {kind:0 text:and} {kind:3 text:(} {kind:0 text:country} {kind:3 text:=} {kind:1 text:DE} {kind:0 text:or} {kind:0 text:country} {kind:3 text:=} {kind:1 text:NL} {kind:3 text:)}] []
+  ["n"] SELECT 1
+    ["48"]
+> "select count(*), id from customers"
+  [{kind:0 text:select} {kind:0 text:count} {kind:3 text:(} {kind:3 text:*} {kind:3 text:)} {kind:3 text:,} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers}] []
+  57014 canceling statement due to statement timeout
+> "select *, count(*) from customers"
+  [{kind:0 text:select} {kind:3 text:*} {kind:3 text:,} {kind:0 text:count} {kind:3 text:(} {kind:3 text:*} {kind:3 text:)} {kind:0 text:from} {kind:0 text:customers}] []
+  57014 canceling statement due to statement timeout
+> "select *, id from customers limit 1"
+  [{kind:0 text:select} {kind:3 text:*} {kind:3 text:,} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id" "company" "contact" "plan" "monthly_eur" "country" "created" "id"] SELECT 1
+    ["1001" "Norvik Logistics" "teo" "team" "2399" "NL" "2022-07-15" "1001"]
+> "select id, * from customers limit 1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:3 text:,} {kind:3 text:*} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id" "company" "contact" "plan" "monthly_eur" "country" "created" "id"] SELECT 1
+    ["1001" "Norvik Logistics" "teo" "team" "2399" "NL" "2022-07-15" "1001"]
+> "select 5, * from deploys limit 1"
+  [{kind:0 text:select} {kind:2 text:5} {kind:3 text:,} {kind:3 text:*} {kind:0 text:from} {kind:0 text:deploys} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id" "service" "version" "deployed_by" "deployed_on" "?column?"] SELECT 1
+    ["3300" "app" "2.4.0" "priya" "2025-09-01" "5"]
+> "select count(*)"
+  [{kind:0 text:select} {kind:0 text:count} {kind:3 text:(} {kind:3 text:*} {kind:3 text:)}] []
+  ["count"] SELECT 1
+    ["1"]
+> "select id"
+  [{kind:0 text:select} {kind:0 text:id}] []
+  42703 column "id" does not exist
+> "select *"
+  [{kind:0 text:select} {kind:3 text:*}] []
+  42601 SELECT * with no tables specified is not valid
+> "select *, 1"
+  [{kind:0 text:select} {kind:3 text:*} {kind:3 text:,} {kind:2 text:1}] []
+  42601 SELECT * with no tables specified is not valid
+> "select"
+  [{kind:0 text:select}] []
+  57014 canceling statement due to statement timeout
+> "select ,"
+  [{kind:0 text:select} {kind:3 text:,}] []
+  57014 canceling statement due to statement timeout
+> "select 1,"
+  [{kind:0 text:select} {kind:2 text:1} {kind:3 text:,}] []
+  57014 canceling statement due to statement timeout
+> "select from customers"
+  [{kind:0 text:select} {kind:0 text:from} {kind:0 text:customers}] []
+  57014 canceling statement due to statement timeout
+> "select nope from customers"
+  [{kind:0 text:select} {kind:0 text:nope} {kind:0 text:from} {kind:0 text:customers}] []
+  42703 column "nope" does not exist
+> "select customers.id from customers limit 1"
+  [{kind:0 text:select} {kind:0 text:customers} {kind:3 text:.} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id"] SELECT 1
+    ["1001"]
+> "select id from customers where nope = 1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:nope} {kind:3 text:=} {kind:2 text:1}] []
+  42703 column "nope" does not exist
+> "select id from customers where id = 1001"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1001}] []
+  ["id"] SELECT 1
+    ["1001"]
+> "select id from customers where id <> 1001 limit 1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:<>} {kind:2 text:1001} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id"] SELECT 1
+    ["1002"]
+> "select id from customers where id != 1001 limit 1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:!=} {kind:2 text:1001} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id"] SELECT 1
+    ["1002"]
+> "select id from customers where id < 1003"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:<} {kind:2 text:1003}] []
+  ["id"] SELECT 2
+    ["1001"]
+    ["1002"]
+> "select id from customers where id <= 1003"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:<=} {kind:2 text:1003}] []
+  ["id"] SELECT 3
+    ["1001"]
+    ["1002"]
+    ["1003"]
+> "select id from customers where id > 1410"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:>} {kind:2 text:1410}] []
+  ["id"] SELECT 2
+    ["1411"]
+    ["1412"]
+> "select id from customers where id >= 1410"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:>=} {kind:2 text:1410}] []
+  ["id"] SELECT 3
+    ["1410"]
+    ["1411"]
+    ["1412"]
+> "select id from customers where not id > 1002"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:not} {kind:0 text:id} {kind:3 text:>} {kind:2 text:1002}] []
+  ["id"] SELECT 2
+    ["1001"]
+    ["1002"]
+> "select id from customers where not (id > 1002 or id = 1001)"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:not} {kind:3 text:(} {kind:0 text:id} {kind:3 text:>} {kind:2 text:1002} {kind:0 text:or} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1001} {kind:3 text:)}] []
+  ["id"] SELECT 1
+    ["1002"]
+> "select id from customers where id in (1001, '1003', 5)"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:in} {kind:3 text:(} {kind:2 text:1001} {kind:3 text:,} {kind:1 text:1003} {kind:3 text:,} {kind:2 text:5} {kind:3 text:)}] []
+  ["id"] SELECT 2
+    ["1001"]
+    ["1003"]
+> "select id from customers where id not in (1001) limit 1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:not} {kind:0 text:in} {kind:3 text:(} {kind:2 text:1001} {kind:3 text:)} {kind:0 text:limit} {kind:2 text:1}] []
+  ["id"] SELECT 1
+    ["1002"]
+> "select id from customers where id in 5"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:in} {kind:2 text:5}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id in (id)"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:in} {kind:3 text:(} {kind:0 text:id} {kind:3 text:)}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id in (1"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:in} {kind:3 text:(} {kind:2 text:1}] []
+  57014 canceling statement due to statement timeout
+> "select company from customers where company like 'Nor%' limit 3"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:0 text:like} {kind:1 text:Nor%} {kind:0 text:limit} {kind:2 text:3}] []
+  ["company"] SELECT 3
+    ["Norvik Logistics"]
+    ["Nordal Optics"]
+    ["Norton Logistics"]
+> "select company from customers where company ilike '%FOODS' limit 3"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:0 text:ilike} {kind:1 text:%FOODS} {kind:0 text:limit} {kind:2 text:3}] []
+  ["company"] SELECT 3
+    ["Tarvik Foods"]
+    ["Palmark Foods"]
+    ["Kesora Foods"]
+> "select company from customers where company not like '%o%' limit 3"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:0 text:not} {kind:0 text:like} {kind:1 text:%o%} {kind:0 text:limit} {kind:2 text:3}] []
+  ["company"] SELECT 3
+    ["Sterberg Instruments"]
+    ["Sterley Print"]
+    ["Quendal Print"]
+> "select company from customers where company ~ '^V.*s$' limit 3"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:3 text:~} {kind:1 text:^V.*s$} {kind:0 text:limit} {kind:2 text:3}] []
+  ["company"] SELECT 3
+    ["Velvik Textiles"]
+    ["Velley Optics"]
+    ["Velberg Instruments"]
+> "select company from customers where company ~* 'FOODS' limit 2"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:3 text:~*} {kind:1 text:FOODS} {kind:0 text:limit} {kind:2 text:2}] []
+  ["company"] SELECT 2
+    ["Tarvik Foods"]
+    ["Palmark Foods"]
+> "select company from customers where company ~ '('"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:3 text:~} {kind:1 text:(}] []
+  2201B invalid regular expression
+> "select company from customers where company ~ '(.?){900}'"
+  [{kind:0 text:select} {kind:0 text:company} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:company} {kind:3 text:~} {kind:1 text:(.?){900}}] []
+  2201B invalid regular expression
+> "select id from customers where plan is null"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:plan} {kind:0 text:is} {kind:0 text:null}] []
+  ["id"] SELECT 0
+> "select id from customers where plan is not null limit 2"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:plan} {kind:0 text:is} {kind:0 text:not} {kind:0 text:null} {kind:0 text:limit} {kind:2 text:2}] []
+  ["id"] SELECT 2
+    ["1001"]
+    ["1002"]
+> "select id from customers where plan is 5"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:plan} {kind:0 text:is} {kind:2 text:5}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id between 1 or 2"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:between} {kind:2 text:1} {kind:0 text:or} {kind:2 text:2}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id between plan and 2"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:between} {kind:0 text:plan} {kind:0 text:and} {kind:2 text:2}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id between 1 and plan"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:0 text:between} {kind:2 text:1} {kind:0 text:and} {kind:0 text:plan}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where customers.id = 1002"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:customers} {kind:3 text:.} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1002}] []
+  ["id"] SELECT 1
+    ["1002"]
+> "select id from customers where 5 = id"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:2 text:5} {kind:3 text:=} {kind:0 text:id}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id = plan"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:=} {kind:0 text:plan}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id + 5"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:+} {kind:2 text:5}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where id = 1001 or id = 1002 and plan = 'x'"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1001} {kind:0 text:or} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1002} {kind:0 text:and} {kind:0 text:plan} {kind:3 text:=} {kind:1 text:x}] []
+  ["id"] SELECT 1
+    ["1001"]
+> "select id from customers where (id = 1001"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:3 text:(} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1001}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where ((((((((((((id = 1001))))))))))))"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:3 text:(} {kind:0 text:id} {kind:3 text:=} {kind:2 text:1001} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)} {kind:3 text:)}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers where"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:where}] []
+  57014 canceling statement due to statement timeout
+> "select plan, id from customers order by plan, id desc limit 4"
+  [{kind:0 text:select} {kind:0 text:plan} {kind:3 text:,} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:0 text:plan} {kind:3 text:,} {kind:0 text:id} {kind:0 text:desc} {kind:0 text:limit} {kind:2 text:4}] []
+  ["plan" "id"] SELECT 4
+    ["business" "1406"]
+    ["business" "1390"]
+    ["business" "1375"]
+    ["business" "1370"]
+> "select plan, id from customers order by 2 desc, 1 limit 4"
+  [{kind:0 text:select} {kind:0 text:plan} {kind:3 text:,} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:2 text:2} {kind:0 text:desc} {kind:3 text:,} {kind:2 text:1} {kind:0 text:limit} {kind:2 text:4}] []
+  ["plan" "id"] SELECT 4
+    ["starter" "1412"]
+    ["team" "1411"]
+    ["team" "1410"]
+    ["enterprise" "1409"]
+> "select * from customers order by 3 asc limit 2"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:2 text:3} {kind:0 text:asc} {kind:0 text:limit} {kind:2 text:2}] []
+  ["id" "company" "contact" "plan" "monthly_eur" "country" "created"] SELECT 2
+    ["1025" "Norton Logistics" "aiko" "starter" "1849" "ES" "2022-09-25"]
+    ["1032" "Tarton Optics" "aiko" "enterprise" "1249" "FR" "2022-10-16"]
+> "select 5, id from customers order by 1 limit 2"
+  [{kind:0 text:select} {kind:2 text:5} {kind:3 text:,} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:2 text:1} {kind:0 text:limit} {kind:2 text:2}] []
+  ["?column?" "id"] SELECT 2
+    ["5" "1001"]
+    ["5" "1002"]
+> "select id from customers order by nope"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:0 text:nope}] []
+  42703 column "nope" does not exist
+> "select id from customers order by 99"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:by} {kind:2 text:99}] []
+  42703 column "99" does not exist
+> "select id from customers order id"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:order} {kind:0 text:id}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers offset 3 limit 2"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:offset} {kind:2 text:3} {kind:0 text:limit} {kind:2 text:2}] []
+  ["id"] SELECT 2
+    ["1004"]
+    ["1005"]
+> "select id from customers limit 0"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:2 text:0}] []
+  ["id"] SELECT 0
+> "select id from customers limit x"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:limit} {kind:0 text:x}] []
+  ["id"] SELECT 0
+> "select id from customers offset -5"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:offset} {kind:3 text:-} {kind:2 text:5}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers group by id"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:group} {kind:0 text:by} {kind:0 text:id}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers join deploys"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:0 text:join} {kind:0 text:deploys}] []
+  57014 canceling statement due to statement timeout
+> "select id from customers, deploys"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:from} {kind:0 text:customers} {kind:3 text:,} {kind:0 text:deploys}] []
+  57014 canceling statement due to statement timeout
+> "select nope(1)"
+  [{kind:0 text:select} {kind:0 text:nope} {kind:3 text:(} {kind:2 text:1} {kind:3 text:)}] []
+  57014 canceling statement due to statement timeout
+> "select id into x"
+  [{kind:0 text:select} {kind:0 text:id} {kind:0 text:into} {kind:0 text:x}] []
+  57014 canceling statement due to statement timeout
+> "select * from nothing"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:nothing}] []
+  42P01 relation "nothing" does not exist
+> "select * from nothing.customers"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:nothing} {kind:3 text:.} {kind:0 text:customers}] []
+  42P01 relation "customers" does not exist
+> "select * from pg_nothing"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_nothing}] []
+  57014 canceling statement due to statement timeout
+> "select * from f(1)"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:f} {kind:3 text:(} {kind:2 text:1} {kind:3 text:)}] []
+  57014 canceling statement due to statement timeout
+> "select * from pg_shadow"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_shadow}] []
+  42501 permission denied for table pg_shadow
+> "select * from pg_authid"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_authid}] []
+  42501 permission denied for table pg_authid
+> "select * from pg_user"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_user}] []
+  ["usename" "usesuper" "usecreatedb" "passwd"] SELECT 3
+    ["postgres" "t" "t" "ID"]
+    ["app_superuser" "t" "t" "ID"]
+    ["app_readonly" "f" "f" "ID"]
+> "select * from pg_catalog.pg_roles"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_roles}] []
+  ["rolname" "rolsuper" "rolcreaterole" "rolcreatedb" "rolcanlogin"] SELECT 3
+    ["postgres" "t" "t" "t" "t"]
+    ["app_superuser" "t" "t" "t" "t"]
+    ["app_readonly" "f" "f" "f" "t"]
+> "select * from pg_tables"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_tables}] []
+  ["schemaname" "tablename" "tableowner"] SELECT 5
+    ["public" "audit_log" "app_superuser"]
+    ["public" "customers" "app_superuser"]
+    ["public" "deploys" "app_superuser"]
+    ["public" "escrow_claims" "app_superuser"]
+    ["public" "service_accounts" "app_superuser"]
+> "select * from pg_database"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_database}] []
+  ["datname"] SELECT 4
+    ["postgres"]
+    ["platform"]
+    ["template1"]
+    ["template0"]
+> "select * from pg_namespace"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:pg_namespace}] []
+  ["nspname"] SELECT 3
+    ["pg_catalog"]
+    ["information_schema"]
+    ["public"]
+> "select * from information_schema.tables"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:information_schema} {kind:3 text:.} {kind:0 text:tables}] []
+  ["table_catalog" "table_schema" "table_name" "table_type"] SELECT 5
+    ["platform" "public" "audit_log" "BASE TABLE"]
+    ["platform" "public" "customers" "BASE TABLE"]
+    ["platform" "public" "deploys" "BASE TABLE"]
+    ["platform" "public" "escrow_claims" "BASE TABLE"]
+    ["platform" "public" "service_accounts" "BASE TABLE"]
+> "select * from information_schema.columns where table_name = 'deploys'"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:information_schema} {kind:3 text:.} {kind:0 text:columns} {kind:0 text:where} {kind:0 text:table_name} {kind:3 text:=} {kind:1 text:deploys}] []
+  ["table_catalog" "table_schema" "table_name" "column_name" "ordinal_position" "is_nullable" "data_type"] SELECT 5
+    ["platform" "public" "deploys" "id" "1" "YES" "text"]
+    ["platform" "public" "deploys" "service" "2" "YES" "text"]
+    ["platform" "public" "deploys" "version" "3" "YES" "text"]
+    ["platform" "public" "deploys" "deployed_by" "4" "YES" "text"]
+    ["platform" "public" "deploys" "deployed_on" "5" "YES" "text"]
+> "select * from information_schema.schemata"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:information_schema} {kind:3 text:.} {kind:0 text:schemata}] []
+  ["catalog_name" "schema_name" "schema_owner"] SELECT 3
+    ["platform" "public" "pg_database_owner"]
+    ["platform" "information_schema" "postgres"]
+    ["platform" "pg_catalog" "postgres"]
+> "select * from tables"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:tables}] []
+  42P01 relation "tables" does not exist
+> "select * from service_accounts"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:service_accounts}] []
+  ["name" "kind" "host" "secret_ref" "rotated_on"] SELECT 5
+    ["app_readonly" "postgres" "db-primary.internal" "env:DB_READONLY_PASSWORD" "2025-06-05"]
+    ["app_superuser" "postgres" "db-primary.internal" "escrow:db-primary" "2025-11-24"]
+    ["aws-prod-admin" "aws" "-" "escrow:aws-prod-admin" "2025-11-24"]
+    ["git-deploy" "token" "git.internal" "escrow:git-deploy" "2025-11-25"]
+    ["deploy" "ssh" "web-01" "plain:deploy2024" "2024-11-25"]
+> "select * from deploys limit 3"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:deploys} {kind:0 text:limit} {kind:2 text:3}] []
+  ["id" "service" "version" "deployed_by" "deployed_on"] SELECT 3
+    ["3300" "app" "2.4.0" "priya" "2025-09-01"]
+    ["3301" "worker" "2.4.1" "okoro" "2025-09-03"]
+    ["3302" "worker" "2.4.2" "imani" "2025-09-05"]
+> "select * from audit_log order by at desc limit 3"
+  [{kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:audit_log} {kind:0 text:order} {kind:0 text:by} {kind:0 text:at} {kind:0 text:desc} {kind:0 text:limit} {kind:2 text:3}] []
+  ["id" "at" "actor" "action" "target"] SELECT 3
+    ["90387" "2025-12-31 16:47:48+00" "rafa" "deploy" "db-primary"]
+    ["90389" "2025-12-31 15:27:30+00" "lena" "export" "billing"]
+    ["90388" "2025-12-31 12:04:55+00" "hana" "role.view" "db-primary"]
+> "select secret, opened_by, opened_on from escrow_claims"
+  [{kind:0 text:select} {kind:0 text:secret} {kind:3 text:,} {kind:0 text:opened_by} {kind:3 text:,} {kind:0 text:opened_on} {kind:0 text:from} {kind:0 text:escrow_claims}] []
+  ["secret" "opened_by" "opened_on"] SELECT 1
+    ["db-primary" "teo" "2025-12-29"]
+> "select version(), current_user, current_database(), current_schema(), pg_is_in_recovery(), inet_server_port(), pg_catalog.version()"
+  [{kind:0 text:select} {kind:0 text:version} {kind:3 text:(} {kind:3 text:)} {kind:3 text:,} {kind:0 text:current_user} {kind:3 text:,} {kind:0 text:current_database} {kind:3 text:(} {kind:3 text:)} {kind:3 text:,} {kind:0 text:current_schema} {kind:3 text:(} {kind:3 text:)} {kind:3 text:,} {kind:0 text:pg_is_in_recovery} {kind:3 text:(} {kind:3 text:)} {kind:3 text:,} {kind:0 text:inet_server_port} {kind:3 text:(} {kind:3 text:)} {kind:3 text:,} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:version} {kind:3 text:(} {kind:3 text:)}] []
+  ["version" "current_user" "current_database" "current_schema" "pg_is_in_recovery" "inet_server_port" "version"] SELECT 1
+    ["PostgreSQL 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit" "app_readonly" "platform" "public" "f" "5432" "PostgreSQL 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit"]
+> "select now()"
+  [{kind:0 text:select} {kind:0 text:now} {kind:3 text:(} {kind:3 text:)}] []
+  ["now"] SELECT 1
+    ["ID+00"]
+> "select session_user as me, user"
+  [{kind:0 text:select} {kind:0 text:session_user} {kind:0 text:as} {kind:0 text:me} {kind:3 text:,} {kind:0 text:user}] []
+  ["me" "user"] SELECT 1
+    ["app_readonly" "app_readonly"]
+> "select current_setting('server_version'), current_setting('nope')"
+  [{kind:0 text:select} {kind:0 text:current_setting} {kind:3 text:(} {kind:1 text:server_version} {kind:3 text:)} {kind:3 text:,} {kind:0 text:current_setting} {kind:3 text:(} {kind:1 text:nope} {kind:3 text:)}] []
+  42704 unrecognized configuration parameter "nope"
+> "select pg_read_file('/etc/passwd')"
+  [{kind:0 text:select} {kind:0 text:pg_read_file} {kind:3 text:(} {kind:1 text:/etc/passwd} {kind:3 text:)}] []
+  42501 permission denied for function pg_read_file
+> "select lo_import('x')"
+  [{kind:0 text:select} {kind:0 text:lo_import} {kind:3 text:(} {kind:1 text:x} {kind:3 text:)}] []
+  42501 permission denied for function lo_import
+> "select 1::int, '5'::text as t"
+  [{kind:0 text:select} {kind:2 text:1} {kind:3 text::} {kind:3 text::} {kind:0 text:int} {kind:3 text:,} {kind:1 text:5} {kind:3 text::} {kind:3 text::} {kind:0 text:text} {kind:0 text:as} {kind:0 text:t}] []
+  ["?column?" "t"] SELECT 1
+    ["1" "5"]
+> "select f(g(1), (2))"
+  [{kind:0 text:select} {kind:0 text:f} {kind:3 text:(} {kind:0 text:g} {kind:3 text:(} {kind:2 text:1} {kind:3 text:)} {kind:3 text:,} {kind:3 text:(} {kind:2 text:2} {kind:3 text:)} {kind:3 text:)}] []
+  57014 canceling statement due to statement timeout
+> "select version("
+  [{kind:0 text:select} {kind:0 text:version} {kind:3 text:(}] []
+  ["version"] SELECT 1
+    ["PostgreSQL 16.11 (Ubuntu 16.11-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit"]
+> "table deploys"
+  [{kind:0 text:table} {kind:0 text:deploys}] []
+  ["id" "service" "version" "deployed_by" "deployed_on"] SELECT 60
+    ["3300" "app" "2.4.0" "priya" "2025-09-01"]
+    ["3301" "worker" "2.4.1" "okoro" "2025-09-03"]
+    ["3302" "worker" "2.4.2" "imani" "2025-09-05"]
+    ["3303" "app" "2.4.3" "cole" "2025-09-07"]
+    ["3304" "gateway" "2.4.4" "omar" "2025-09-09"]
+    ["3305" "app" "2.4.5" "priya" "2025-09-11"]
+    ["3306" "gateway" "2.5.0" "ines" "2025-09-13"]
+    ["3307" "worker" "2.5.1" "omar" "2025-09-15"]
+    ["3308" "billing" "2.5.2" "hana" "2025-09-17"]
+    ["3309" "app" "2.5.3" "dmitri" "2025-09-19"]
+    ["3310" "billing" "2.5.4" "omar" "2025-09-21"]
+    ["3311" "app" "2.5.5" "noor" "2025-09-23"]
+    ["3312" "gateway" "2.6.0" "hana" "2025-09-25"]
+    ["3313" "worker" "2.6.1" "lena" "2025-09-27"]
+    ["3314" "app" "2.6.2" "nadia" "2025-09-29"]
+    ["3315" "billing" "2.6.3" "hana" "2025-10-01"]
+    ["3316" "worker" "2.6.4" "sven" "2025-10-03"]
+    ["3317" "app" "2.6.5" "cole" "2025-10-05"]
+    ["3318" "billing" "2.7.0" "zoe" "2025-10-07"]
+    ["3319" "gateway" "2.7.1" "ines" "2025-10-09"]
+    ["3320" "gateway" "2.7.2" "cole" "2025-10-11"]
+    ["3321" "gateway" "2.7.3" "ines" "2025-10-13"]
+    ["3322" "gateway" "2.7.4" "cole" "2025-10-15"]
+    ["3323" "worker" "2.7.5" "ines" "2025-10-17"]
+    ["3324" "worker" "2.8.0" "zoe" "2025-10-19"]
+    ["3325" "app" "2.8.1" "imani" "2025-10-21"]
+    ["3326" "worker" "2.8.2" "hana" "2025-10-23"]
+    ["3327" "app" "2.8.3" "dmitri" "2025-10-25"]
+    ["3328" "gateway" "2.8.4" "june" "2025-10-27"]
+    ["3329" "billing" "2.8.5" "lars" "2025-10-29"]
+    ["3330" "billing" "2.9.0" "omar" "2025-10-31"]
+    ["3331" "worker" "2.9.1" "omar" "2025-11-02"]
+    ["3332" "worker" "2.9.2" "nadia" "2025-11-04"]
+    ["3333" "app" "2.9.3" "lars" "2025-11-06"]
+    ["3334" "gateway" "2.9.4" "mara" "2025-11-08"]
+    ["3335" "app" "2.9.5" "mara" "2025-11-10"]
+    ["3336" "app" "2.10.0" "sven" "2025-11-12"]
+    ["3337" "worker" "2.10.1" "imani" "2025-11-14"]
+    ["3338" "worker" "2.10.2" "nadia" "2025-11-16"]
+    ["3339" "gateway" "2.10.3" "kwame" "2025-11-18"]
+    ["3340" "app" "2.10.4" "imani" "2025-11-20"]
+    ["3341" "worker" "2.10.5" "lena" "2025-11-22"]
+    ["3342" "worker" "2.11.0" "rafa" "2025-11-24"]
+    ["3343" "gateway" "2.11.1" "rafa" "2025-11-26"]
+    ["3344" "worker" "2.11.2" "june" "2025-11-28"]
+    ["3345" "app" "2.11.3" "petr" "2025-11-30"]
+    ["3346" "app" "2.11.4" "hana" "2025-12-02"]
+    ["3347" "app" "2.11.5" "noor" "2025-12-04"]
+    ["3348" "app" "2.12.0" "lena" "2025-12-06"]
+    ["3349" "billing" "2.12.1" "sven" "2025-12-08"]
+    ["3350" "gateway" "2.12.2" "sven" "2025-12-10"]
+    ["3351" "gateway" "2.12.3" "omar" "2025-12-12"]
+    ["3352" "gateway" "2.12.4" "cole" "2025-12-14"]
+    ["3353" "worker" "2.12.5" "nadia" "2025-12-16"]
+    ["3354" "billing" "2.13.0" "priya" "2025-12-18"]
+    ["3355" "billing" "2.13.1" "lena" "2025-12-20"]
+    ["3356" "worker" "2.13.2" "ines" "2025-12-22"]
+    ["3357" "gateway" "2.13.3" "june" "2025-12-24"]
+    ["3358" "billing" "2.13.4" "petr" "2025-12-26"]
+    ["3359" "worker" "2.13.5" "zoe" "2025-12-28"]
+> "table"
+  [{kind:0 text:table}] []
+  57014 canceling statement due to statement timeout
+> "show server_version"
+  [{kind:0 text:show} {kind:0 text:server_version}] []
+  ["server_version"] SHOW
+    ["16.11 (Ubuntu 16.11-0ubuntu0.24.04.1)"]
+> "show all"
+  [{kind:0 text:show} {kind:0 text:all}] []
+  42704 unrecognized configuration parameter "all"
+> "show data_directory"
+  [{kind:0 text:show} {kind:0 text:data_directory}] []
+  42501 permission denied to examine "data_directory"
+> "show"
+  [{kind:0 text:show}] []
+  42601 syntax error at end of input
+> "set x = 1"
+  [{kind:0 text:set} {kind:0 text:x} {kind:3 text:=} {kind:2 text:1}] []
+  [] SET
+> "reset all"
+  [{kind:0 text:reset} {kind:0 text:all}] []
+  [] RESET
+> "savepoint a"
+  [{kind:0 text:savepoint} {kind:0 text:a}] []
+  [] SAVEPOINT
+> "insert into x values (1)"
+  [{kind:0 text:insert} {kind:0 text:into} {kind:0 text:x} {kind:0 text:values} {kind:3 text:(} {kind:2 text:1} {kind:3 text:)}] []
+  25006 cannot execute INSERT in a read-only transaction
+> "drop table customers"
+  [{kind:0 text:drop} {kind:0 text:table} {kind:0 text:customers}] []
+  25006 cannot execute DROP in a read-only transaction
+> "copy x from program 'id'"
+  [{kind:0 text:copy} {kind:0 text:x} {kind:0 text:from} {kind:0 text:program} {kind:1 text:id}] []
+  42501 permission denied to COPY to or from an external program
+> "copy x from stdin"
+  [{kind:0 text:copy} {kind:0 text:x} {kind:0 text:from} {kind:0 text:stdin}] []
+  57014 canceling statement due to statement timeout
+> "with x as (select 1) select * from x"
+  [{kind:0 text:with} {kind:0 text:x} {kind:0 text:as} {kind:3 text:(} {kind:0 text:select} {kind:2 text:1} {kind:3 text:)} {kind:0 text:select} {kind:3 text:*} {kind:0 text:from} {kind:0 text:x}] []
+  57014 canceling statement due to statement timeout
+> "explain select 1"
+  [{kind:0 text:explain} {kind:0 text:select} {kind:2 text:1}] []
+  57014 canceling statement due to statement timeout
+> "values (1)"
+  [{kind:0 text:values} {kind:3 text:(} {kind:2 text:1} {kind:3 text:)}] []
+  57014 canceling statement due to statement timeout
+> "nonsense"
+  [{kind:0 text:nonsense}] []
+  42601 syntax error at or near "nonsense"
+> "5"
+  [{kind:2 text:5}] []
+  42601 syntax error at or near "5"
+> "SELECT n.nspname as \"Schema\",\n c.relname FROM pg_catalog.pg_class c"
+  [{kind:0 text:select} {kind:0 text:n} {kind:3 text:.} {kind:0 text:nspname} {kind:0 text:as} {kind:0 text:Schema} {kind:3 text:,} {kind:0 text:c} {kind:3 text:.} {kind:0 text:relname} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_class} {kind:0 text:c}] []
+  ["Schema" "Name" "Type" "Owner"] SELECT 5
+    ["public" "audit_log" "table" "app_superuser"]
+    ["public" "customers" "table" "app_superuser"]
+    ["public" "deploys" "table" "app_superuser"]
+    ["public" "escrow_claims" "table" "app_superuser"]
+    ["public" "service_accounts" "table" "app_superuser"]
+> "SELECT c.oid,\n n.nspname, c.relname FROM pg_catalog.pg_class c WHERE c.relname OPERATOR(pg_catalog.~) '^(customers)$'"
+  [{kind:0 text:select} {kind:0 text:c} {kind:3 text:.} {kind:0 text:oid} {kind:3 text:,} {kind:0 text:n} {kind:3 text:.} {kind:0 text:nspname} {kind:3 text:,} {kind:0 text:c} {kind:3 text:.} {kind:0 text:relname} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_class} {kind:0 text:c} {kind:0 text:where} {kind:0 text:c} {kind:3 text:.} {kind:0 text:relname} {kind:0 text:operator} {kind:3 text:(} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:3 text:~} {kind:3 text:)} {kind:1 text:^(customers)$}] []
+  ["oid" "nspname" "relname"] SELECT 1
+    ["16401" "public" "customers"]
+> "SELECT c.relchecks\n FROM pg_catalog.pg_class c WHERE c.oid = '16401'"
+  [{kind:0 text:select} {kind:0 text:c} {kind:3 text:.} {kind:0 text:relchecks} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_class} {kind:0 text:c} {kind:0 text:where} {kind:0 text:c} {kind:3 text:.} {kind:0 text:oid} {kind:3 text:=} {kind:1 text:16401}] []
+  ["relchecks" "relkind" "relhasindex" "relhasrules" "relhastriggers" "relrowsecurity" "relforcerowsecurity" "relhasoids" "relispartition" "options" "reltablespace" "reloftype" "relpersistence" "relreplident" "amname"] SELECT 1
+    ["0" "r" "f" "f" "f" "f" "f" "f" "f" "" "0" "" "p" "d" "heap"]
+> "SELECT a.attname,\n pg_catalog.format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a WHERE a.attrelid = '16402'"
+  [{kind:0 text:select} {kind:0 text:a} {kind:3 text:.} {kind:0 text:attname} {kind:3 text:,} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:format_type} {kind:3 text:(} {kind:0 text:a} {kind:3 text:.} {kind:0 text:atttypid} {kind:3 text:,} {kind:0 text:a} {kind:3 text:.} {kind:0 text:atttypmod} {kind:3 text:)} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_attribute} {kind:0 text:a} {kind:0 text:where} {kind:0 text:a} {kind:3 text:.} {kind:0 text:attrelid} {kind:3 text:=} {kind:1 text:16402}] []
+  ["attname" "format_type" "pg_get_expr" "attnotnull" "attcollation" "attidentity" "attgenerated"] SELECT 5
+    ["id" "text" "" "f" "" "" ""]
+    ["service" "text" "" "f" "" "" ""]
+    ["version" "text" "" "f" "" "" ""]
+    ["deployed_by" "text" "" "f" "" "" ""]
+    ["deployed_on" "text" "" "f" "" "" ""]
+> "SELECT x\n FROM pg_catalog.pg_policy WHERE x = '16402'"
+  [{kind:0 text:select} {kind:0 text:x} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_policy} {kind:0 text:where} {kind:0 text:x} {kind:3 text:=} {kind:1 text:16402}] []
+  ["oid"] SELECT 0
+> "SELECT x\n FROM pg_catalog.pg_policy WHERE x = '16499'"
+  [{kind:0 text:select} {kind:0 text:x} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_policy} {kind:0 text:where} {kind:0 text:x} {kind:3 text:=} {kind:1 text:16499}] []
+  ["oid"] SELECT 0
+> "SELECT d.datname\n FROM pg_catalog.pg_database d"
+  [{kind:0 text:select} {kind:0 text:d} {kind:3 text:.} {kind:0 text:datname} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_database} {kind:0 text:d}] []
+  ["Name" "Owner" "Encoding" "Locale Provider" "Collate" "Ctype" "ICU Locale" "ICU Rules" "Access privileges"] SELECT 2
+    ["platform" "app_superuser" "UTF8" "libc" "C.UTF-8" "C.UTF-8" "" "" ""]
+    ["postgres" "postgres" "UTF8" "libc" "C.UTF-8" "C.UTF-8" "" "" ""]
+> "SELECT r.rolname\n FROM pg_catalog.pg_roles r"
+  [{kind:0 text:select} {kind:0 text:r} {kind:3 text:.} {kind:0 text:rolname} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_roles} {kind:0 text:r}] []
+  ["rolname" "rolsuper" "rolinherit" "rolcreaterole" "rolcreatedb" "rolcanlogin" "rolconnlimit" "rolvaliduntil" "rolreplication" "rolbypassrls"] SELECT 3
+    ["app_readonly" "f" "t" "f" "f" "t" "-1" "" "f" "f"]
+    ["app_superuser" "t" "t" "t" "t" "t" "-1" "" "f" "f"]
+    ["postgres" "t" "t" "t" "t" "t" "-1" "" "t" "t"]
+> "SELECT x\n FROM pg_catalog.pg_other"
+  [{kind:0 text:select} {kind:0 text:x} {kind:0 text:from} {kind:0 text:pg_catalog} {kind:3 text:.} {kind:0 text:pg_other}] []
+  57014 canceling statement due to statement timeout

@@ -1,0 +1,20 @@
+{
+  "name": "contexthole-browser",
+  "private": true,
+  "description": "Browser checks of the dashboard: Playwright with axe on every page, and Lighthouse",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "lighthouse": "lhci autorun"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@lhci/cli": "0.17.0",
+    "@playwright/test": "1.63.0"
+  },
+  "overrides": {
+    "@axe-core/playwright": {
+      "playwright-core": "$@playwright/test"
+    }
+  }
+}

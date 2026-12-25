@@ -83,7 +83,7 @@ func TestHandedOverClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if st.claims[c.ID].maskedKey() != c.maskedKey() {
 		t.Error("the key differs after a restart")
 	}
@@ -95,7 +95,7 @@ func TestDatabaseLoginIsOnlyOfferedWhenItWorks(t *testing.T) {
 		r.srv.Database = on
 		for _, path := range []string{"/.env", "/containers/abc/json"} {
 			code, _, body := r.do("GET", path, "", "192.0.2.1")
-			if code != 200 || strings.Contains(body, databasePassword) != on {
+			if code != 200 || strings.Contains(body, databaseBait) != on {
 				t.Errorf("%v %s: %d %s", on, path, code, body)
 			}
 			if path != "/.env" && !strings.Contains(body, `"Config"`) {
@@ -112,15 +112,18 @@ func TestDatabaseProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	go r.srv.ServeDatabase(l)
+	defer shut(l)
+	go func() { _ = r.srv.ServeDatabase(l) }()
 	c, err := net.Dial("tcp", l.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Second))
-	send := func(kind string, body string) { c.Write(append(append([]byte(kind), be32(len(body)+4)...), body...)) }
+	defer shut(c)
+	must(t, c.SetDeadline(time.Now().Add(10*time.Second)))
+	send := func(kind string, body string) {
+		_, err := c.Write(append(append([]byte(kind), be32(len(body)+4)...), body...))
+		must(t, err)
+	}
 	until := func(end byte) (all string) {
 		t.Helper()
 		for {
@@ -129,7 +132,7 @@ func TestDatabaseProtocol(t *testing.T) {
 				t.Fatalf("%v after %q", err, all)
 			}
 			b := make([]byte, binary.BigEndian.Uint32(h[1:])-4)
-			io.ReadFull(c, b)
+			_, _ = io.ReadFull(c, b)
 			all += string(h[:1]) + string(b)
 			if h[0] == end {
 				return all
@@ -138,12 +141,12 @@ func TestDatabaseProtocol(t *testing.T) {
 	}
 	send("", "\x04\xd2\x16\x2f")
 	var no [1]byte
-	if io.ReadFull(c, no[:]); no[0] != 'N' {
+	if _, err := io.ReadFull(c, no[:]); err != nil || no[0] != 'N' {
 		t.Fatalf("TLS: %q", no)
 	}
 	send("", "\x00\x03\x00\x00user\x00"+databaseUser+"\x00database\x00platform\x00\x00")
 	until('R')
-	send("p", databasePassword+"\x00")
+	send("p", databaseBait+"\x00")
 	until('Z')
 	send("P", "\x00select id from customers where id = $1\x00\x00\x00")
 	send("D", "S\x00")
@@ -166,7 +169,7 @@ func FuzzDatabase(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	f.Cleanup(func() { st.Close() })
+	f.Cleanup(func() { shut(st) })
 	db := &database{srv: &Server{Store: st}, ip: "192.0.2.1", now: time.Now(), until: time.Now().Add(time.Hour)}
 	f.Add("select id,id from customers where company ~ '(.?){30}x' order by 4,6", []byte{})
 	f.Fuzz(func(t *testing.T, q string, b []byte) {

@@ -70,6 +70,40 @@ func TestWikiNumbers(t *testing.T) {
 	}
 }
 
+// checkWikiPage looks for what would give a page away.
+func checkWikiPage(t *testing.T, p wikiPage, body string) {
+	t.Helper()
+	if len(body) < 900 || len(body) > 8000 {
+		t.Fatalf("%s has %d bytes", p.title(), len(body))
+	}
+	text := html.UnescapeString(wikiTag.ReplaceAllString(strings.ReplaceAll(body, "http://trap.example", ""), " "))
+	if err := onlyThisHost(text); err != nil {
+		t.Fatalf("%s: %v\n%s", p.title(), err, text)
+	}
+	if strings.ContainsAny(text, "{}%") && regexp.MustCompile(`\{\w+\}|%!|%[sd]`).MatchString(text) {
+		t.Fatalf("%s has a value that was not filled in\n%s", p.title(), text)
+	}
+}
+
+// wikiPagesFrom is the other pages that a page links to, which must all be there.
+func wikiPagesFrom(t *testing.T, p wikiPage, body string, now time.Time) (next []wikiPage) {
+	t.Helper()
+	for _, l := range linksOf(body) {
+		id, ok := strings.CutPrefix(l, "/wiki/pages/")
+		if !ok {
+			continue
+		}
+		to, ok := wikiPageOf(id)
+		if !ok || !(&wikiView{now: now}).exists(to) {
+			t.Fatalf("%s links to %s, which is not there", p.title(), to.title())
+		}
+		if to != p && !slices.Contains(next, to) {
+			next = append(next, to)
+		}
+	}
+	return next
+}
+
 // A walk through the wiki never ends, never meets a dead link and never reads like a trap.
 func TestWikiHasNoDeadEnds(t *testing.T) {
 	s := &Server{Database: true, Shell: true}
@@ -78,39 +112,17 @@ func TestWikiHasNoDeadEnds(t *testing.T) {
 		p, seen, useful, logins := wikiPage{wikiAccess, 5, 0}, map[wikiPage]bool{}, 0, 0
 		for step := range 4000 {
 			body := wikiAt(s, now, func(w *wikiView) { w.page(p) })
-			if len(body) < 900 || len(body) > 8000 {
-				t.Fatalf("%s has %d bytes", p.title(), len(body))
-			}
 			if len(seen) > 0 && step%50 == 0 && body != wikiAt(s, now, func(w *wikiView) { w.page(p) }) {
 				t.Fatalf("%s reads different the second time", p.title())
 			}
-			text := html.UnescapeString(wikiTag.ReplaceAllString(strings.ReplaceAll(body, "http://trap.example", ""), " "))
-			if err := onlyThisHost(text); err != nil {
-				t.Fatalf("%s: %v\n%s", p.title(), err, text)
-			}
-			if strings.ContainsAny(text, "{}%") && regexp.MustCompile(`\{\w+\}|%!|%[sd]`).MatchString(text) {
-				t.Fatalf("%s has a value that was not filled in\n%s", p.title(), text)
-			}
+			checkWikiPage(t, p, body)
 			if strings.Contains(body, "/recovery/") {
 				useful++
 			}
-			if strings.Contains(body, databasePassword) || strings.Contains(body, deployPassword) {
+			if strings.Contains(body, databaseBait) || strings.Contains(body, deployPassword) {
 				logins++
 			}
-			var next []wikiPage
-			for _, l := range linksOf(body) {
-				id, ok := strings.CutPrefix(l, "/wiki/pages/")
-				if !ok {
-					continue
-				}
-				to, ok := wikiPageOf(id)
-				if !ok || !(&wikiView{now: now}).exists(to) {
-					t.Fatalf("%s links to %s, which is not there", p.title(), to.title())
-				}
-				if to != p && !slices.Contains(next, to) {
-					next = append(next, to)
-				}
-			}
+			next := wikiPagesFrom(t, p, body, now)
 			if len(next) < 3 {
 				t.Fatalf("%s leads to %d pages only", p.title(), len(next))
 			}
@@ -129,7 +141,7 @@ func TestWikiHasNoDeadEnds(t *testing.T) {
 func TestWikiOnlyOffersLoginsThatWork(t *testing.T) {
 	for i := range 3000 {
 		body := wikiAt(&Server{}, wikiDay, func(w *wikiView) { w.page(wikiPage{wikiIncident, i % wikiServices, 100 + i}) })
-		if strings.Contains(body, databasePassword) || strings.Contains(body, deployPassword) {
+		if strings.Contains(body, databaseBait) || strings.Contains(body, deployPassword) {
 			t.Fatal("a login without a service behind it")
 		}
 	}

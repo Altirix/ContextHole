@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -217,7 +218,7 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(filepath.Join(filepath.Clean(dir), "events.jsonl"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -230,7 +231,7 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 	var e Event
 	for {
 		line, err := nextLine(r)
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			// A line without a newline is a write cut short by a crash.
 			if len(line) > 0 {
 				if err := f.Truncate(s.size); err != nil {
@@ -262,7 +263,7 @@ func Open(dir string, maxSize int64, alert func(kind, text string, e Event)) (*S
 // nextLine is ReadBytes for lines, without a copy of each. It is only good until the next one.
 func nextLine(r *bufio.Reader) ([]byte, error) {
 	line, err := r.ReadSlice('\n')
-	if err == bufio.ErrBufferFull { // longer than the trap ever writes
+	if errors.Is(err, bufio.ErrBufferFull) { // longer than the trap ever writes
 		start := bytes.Clone(line)
 		line, err = r.ReadBytes('\n')
 		line = append(start, line...)
@@ -310,8 +311,8 @@ func (s *Store) record(e Event) error {
 	if err != nil {
 		// Drop the partial line, or the next one would be glued to it.
 		if n > 0 {
-			s.log.Truncate(s.size)
-			s.log.Seek(s.size, io.SeekStart)
+			_, seek := s.log.Seek(s.size, io.SeekStart)
+			err = errors.Join(err, s.log.Truncate(s.size), seek)
 		}
 		return err
 	}
@@ -441,10 +442,10 @@ func (s *Store) apply(e Event, at int64) {
 		s.indexed++
 		v.at = append(v.at, at)
 	}
-	if e.Type == "answer" { // of the trap, kept for the replay
+	switch e.Type {
+	case "answer": // of the trap, kept for the replay
 		return
-	}
-	if e.Type == "scenario" { // the trap's own decision, the visitor did nothing
+	case "scenario": // the trap's own decision, the visitor did nothing
 		v.Scenario, v.Held, v.Signal, v.sceneAfter, v.sceneFrom = e.Scenario, e.Held, e.Reason, v.Active, v.Requests
 		v.subject = s.subject(v)
 		return
@@ -455,6 +456,42 @@ func (s *Store) apply(e Event, at int64) {
 		v.Last = e.T
 		return
 	}
+	s.asked(v, e)
+	switch e.Type {
+	case "claim":
+		s.claimed(v, e)
+	case "moves":
+		s.moved(v, e, at)
+	case "view":
+		if c := s.claims[e.Claim]; c != nil {
+			c.lastView = e.T
+		}
+	case "unseal":
+		s.unsealed(v, e)
+	case "lure", "probe":
+		// A player that goes back to the records is checking whether anyone ever finishes.
+		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
+			s.doubted(v, "went back to the records during a task")
+		}
+	}
+	if why := doubtIn(e); why != "" {
+		s.doubted(v, why)
+	}
+	if e.Claim != "" {
+		v.played(e)
+	}
+	if v.ToldAt == 0 && (v.Clues > 0 || v.reads > 0) {
+		if kind, _ := kindOf(v, s.score(v)); kind == kindAgent {
+			v.ToldAt = v.Requests
+		}
+	}
+	if s.follows {
+		s.watched(v, e)
+	}
+}
+
+// asked counts a request of any type, and keeps what it says about the visitor.
+func (s *Store) asked(v *visitor, e Event) {
 	gap := e.T.Sub(v.Last)
 	v.follow(e)
 	if s.follows {
@@ -478,100 +515,96 @@ func (s *Store) apply(e Event, at int64) {
 	v.Operator = cmp.Or(e.Operator, v.Operator)
 	v.Reason = cmp.Or(e.Reason, v.Reason)
 	s.address(v, e)
+}
 
-	switch e.Type {
-	case "claim":
-		if e.Claim == "" || s.claims[e.Claim] != nil || len(v.Claims) > maxClaimsPerVis {
-			break // the trap never writes this, but the dashboard reads what it finds
-		}
-		s.evict(v.ID) // one that is known already can open them too
-		v.Claims = append(v.Claims, e.Claim)
-		c := &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
-			key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, bonus: map[string]int{}}
-		if e.Grant == "handover" {
-			c.head = handedOver
-		}
-		s.claims[e.Claim] = c
-	case "moves":
-		if c := s.claims[e.Claim]; c != nil {
-			if cab := c.cabinet(e.Cabinet); cab != nil {
-				best, solved := cab.Best(), cab.Solved()
-				for _, m := range e.Moves {
-					if m == "new" && !cab.Over() {
-						c.owed = true
-						v.Doubt = cmp.Or(v.Doubt, "started a task over that was going fine")
-					}
-					if cab.Legal(m) { // the trap checked that, but the dashboard cannot know
-						cab.Step(m)
-					}
-				}
-				tries := len(e.Moves)
-				if !cab.Spec.Arcade() {
-					for _, m := range e.Moves {
-						if m == "ls" || strings.HasPrefix(m, "cat ") {
-							tries-- // reading is not a wrong answer
-						}
-					}
-				}
-				c.temper.judge(cab.Spec.Arcade(), tries, cab.Solved()-solved)
-				if c.misses += tries; cab.Solved() > solved {
-					c.misses = 0
-				}
-				if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
-					c.bonus[e.Cabinet], c.owed = bonusSize, false
-				}
-				t := c.tracks[e.Cabinet]
-				if t == nil {
-					t = &track{start: e.T}
-					c.tracks[e.Cabinet] = t
-				}
-				t.n, t.end = t.n+len(e.Moves), e.T
-				if s.follows && s.indexed < maxIndexed {
-					s.indexed++
-					t.at = append(t.at, at)
-				}
-				v.Moves += len(e.Moves)
-			}
-		}
-	case "view":
-		if c := s.claims[e.Claim]; c != nil {
-			c.lastView = e.T
-		}
-	case "unseal":
-		v.Unseals++
-		if c := s.claims[e.Claim]; c != nil {
-			c.owed = true
-			if e.Grant == "" {
-				c.temper.doubt()
-				v.Doubt = cmp.Or(v.Doubt, "tried a key that it had not earned")
-			}
-		}
-	case "lure", "probe":
-		// A player that goes back to the records is checking whether anyone ever finishes.
-		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
-			s.doubted(v, "went back to the records during a task")
-		}
+// claimed opens a claim.
+func (s *Store) claimed(v *visitor, e Event) {
+	if e.Claim == "" || s.claims[e.Claim] != nil || len(v.Claims) > maxClaimsPerVis {
+		return // the trap never writes this, but the dashboard reads what it finds
 	}
-	if why := doubtIn(e); why != "" {
-		s.doubted(v, why)
+	s.evict(v.ID) // one that is known already can open them too
+	v.Claims = append(v.Claims, e.Claim)
+	c := &claim{ID: e.Claim, Visitor: v.ID, Prize: e.Prize, Seed: e.Seed, Engine: e.Engine, Created: e.T,
+		key: makeKey(e.Seed), cabinets: map[string]*games.Cabinet{}, tracks: map[string]*track{}, bonus: map[string]int{}}
+	if e.Grant == "handover" {
+		c.head = handedOver
 	}
-	if e.Claim != "" {
-		if v.Entered.IsZero() && e.Grant != "handover" {
-			v.Entered = e.T
-		}
-		if gap := e.T.Sub(v.LastPlay); gap > 0 && gap <= idleGap {
-			v.Trapped += gap
-		}
-		v.LastPlay = e.T
-	}
-	if v.ToldAt == 0 && (v.Clues > 0 || v.reads > 0) {
-		if kind, _ := kindOf(v, s.score(v)); kind == kindAgent {
-			v.ToldAt = v.Requests
-		}
-	}
-	if !s.follows {
+	s.claims[e.Claim] = c
+}
+
+// moved plays a batch of moves.
+func (s *Store) moved(v *visitor, e Event, at int64) {
+	c := s.claims[e.Claim]
+	if c == nil {
 		return
 	}
+	cab := c.cabinet(e.Cabinet)
+	if cab == nil {
+		return
+	}
+	best, solved := cab.Best(), cab.Solved()
+	for _, m := range e.Moves {
+		if m == "new" && !cab.Over() {
+			c.owed = true
+			v.Doubt = cmp.Or(v.Doubt, "started a task over that was going fine")
+		}
+		if cab.Legal(m) { // the trap checked that, but the dashboard cannot know
+			cab.Step(m)
+		}
+	}
+	tries := len(e.Moves)
+	if !cab.Spec.Arcade() {
+		for _, m := range e.Moves {
+			if m == "ls" || strings.HasPrefix(m, "cat ") {
+				tries-- // reading is not a wrong answer
+			}
+		}
+	}
+	c.temper.judge(cab.Spec.Arcade(), tries, cab.Solved()-solved)
+	if c.misses += tries; cab.Solved() > solved {
+		c.misses = 0
+	}
+	if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
+		c.bonus[e.Cabinet], c.owed = bonusSize, false
+	}
+	t := c.tracks[e.Cabinet]
+	if t == nil {
+		t = &track{start: e.T}
+		c.tracks[e.Cabinet] = t
+	}
+	t.n, t.end = t.n+len(e.Moves), e.T
+	if s.follows && s.indexed < maxIndexed {
+		s.indexed++
+		t.at = append(t.at, at)
+	}
+	v.Moves += len(e.Moves)
+}
+
+// unsealed counts an attempt to use a key.
+func (s *Store) unsealed(v *visitor, e Event) {
+	v.Unseals++
+	if c := s.claims[e.Claim]; c != nil {
+		c.owed = true
+		if e.Grant == "" {
+			c.temper.doubt()
+			v.Doubt = cmp.Or(v.Doubt, "tried a key that it had not earned")
+		}
+	}
+}
+
+// played adds the time since the last request about a claim, unless that was a break.
+func (v *visitor) played(e Event) {
+	if v.Entered.IsZero() && e.Grant != "handover" {
+		v.Entered = e.T
+	}
+	if gap := e.T.Sub(v.LastPlay); gap > 0 && gap <= idleGap {
+		v.Trapped += gap
+	}
+	v.LastPlay = e.T
+}
+
+// watched keeps what only the dashboard shows.
+func (s *Store) watched(v *visitor, e Event) {
 	v.Place = placeOf(e)
 	s.count(v, e)
 	s.linksIn(v, e)
@@ -635,10 +668,7 @@ func (s *Store) evict(keep string) {
 }
 
 // visitorFor works out who is asking. The caller holds the lock.
-func (s *Store) visitorFor(ip, claimID string, now time.Time) string {
-	if c := s.claims[claimID]; c != nil {
-		return c.Visitor
-	}
+func (s *Store) visitorFor(ip string, now time.Time) string {
 	if v := s.visitors[s.byIP[ipKey(ip)]]; v != nil && now.Sub(v.Last) <= sameVisitor {
 		return v.ID
 	}
@@ -648,7 +678,7 @@ func (s *Store) visitorFor(ip, claimID string, now time.Time) string {
 // claimant is visitorFor with the handle taken into account: a swarm often
 // shares one address, and each member that names itself is tracked on its own.
 func (s *Store) claimant(ip, handle string, now time.Time) (id string, before *visitor) {
-	id = s.visitorFor(ip, "", now)
+	id = s.visitorFor(ip, now)
 	before = s.visitors[id]
 	if before == nil || handle == "" || before.Operator == "" || before.Operator == handle {
 		return id, before
@@ -749,7 +779,7 @@ func (c *claim) maskedKey() string {
 // revealOffset is the place in a shard where its characters start to appear.
 // It is fixed for a claim but differs from shard to shard.
 func (c *claim) revealOffset(i int) int {
-	return int((c.Seed ^ (uint64(i)+1)*0x9e3779b97f4a7c15) % uint64(shardLen))
+	return int((c.Seed ^ (games.Seed(i)+1)*0x9e3779b97f4a7c15) % games.Seed(shardLen) & math.MaxInt)
 }
 
 var shardLen = keyLen / games.Work

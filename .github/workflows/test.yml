@@ -1,17 +1,15 @@
 name: test
-# Every pull request, also one from a stranger's fork, so nothing in here may need a secret
-# or more than read access. Weekly too: advisories are published for code that did not
-# change, and fuzzing gets longer.
+# Every pull request and every push to main. Weekly too: advisories are published for code
+# that did not change, and fuzzing gets longer.
+# A stranger's pull request runs this, so nothing in here may need a secret, and only the job
+# after a push to main may write.
 on:
   pull_request:
-    paths-ignore: ["**.md", "bench/**"]
   push:
     branches: [main]
-    paths-ignore: ["**.md", "bench/**"]
   schedule:
     - cron: "0 5 * * 3"
   workflow_dispatch:
-  workflow_call: # release.yml
 permissions:
   contents: read
 concurrency: # a newer push to a pull request replaces the run of an older one
@@ -20,6 +18,9 @@ concurrency: # a newer push to a pull request replaces the run of an older one
 env:
   # The versions of the tools are in .github/tools/go.mod, apart from the program's own.
   TOOL: go tool -modfile=.github/tools/go.mod
+  # Of all statements, the least that the tests must reach, in percent. It was 89.2 in December
+  # 2026. Raise it when the number has gone up.
+  COVERAGE: 88
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -34,14 +35,68 @@ jobs:
           cache-dependency-path: "**/go.sum"
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - name: staticcheck
-        run: $TOOL staticcheck ./...
+      - name: golangci-lint
+        run: $TOOL golangci-lint run
       - name: build for ARM
         run: GOARCH=arm64 go build -o /dev/null .
       - name: tests with the race detector
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -covermode=atomic -coverpkg=./... -coverprofile="$RUNNER_TEMP/cover.out" ./...
+      - name: coverage
+        run: |
+          mkdir coverage
+          go tool cover -func="$RUNNER_TEMP/cover.out" | awk '$1 == "total:" { sub("%", "", $3); print $3 }' > coverage/total.txt
+          total=$(cat coverage/total.txt)
+          echo "The tests reach $total% of the statements, and at least $COVERAGE% is needed." | tee -a "$GITHUB_STEP_SUMMARY"
+          awk -v total="$total" -v least="$COVERAGE" 'BEGIN { exit !(total != "" && total + 0 >= least + 0) }' || { echo "::error::The tests reach too little of the code"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage/total.txt
       - name: govulncheck
         run: $TOOL govulncheck ./...
+
+  browser:
+    # The dashboard in a real browser, with visitors in it: what the owner does, axe on every
+    # page in both themes and on a phone, and Lighthouse.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: .github/browser
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: .github/browser/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Playwright
+        run: npm test
+      - name: Lighthouse
+        run: |
+          CHROME_PATH=$(node -e 'console.log(require("playwright").chromium.executablePath())')
+          export CHROME_PATH
+          npm run lighthouse
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: lighthouse
+          path: .github/browser/reports/lighthouse
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report
+          path: .github/browser/playwright-report
+          if-no-files-found: ignore
 
   mutation:
     # Shows what the tests miss in the changed code. The limits are for the full run in
@@ -65,6 +120,7 @@ jobs:
           # A pull request is checked out merged into its base, which is the first parent.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then BEFORE=HEAD^1; fi
           git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=HEAD~1
+          ulimit -v 3000000 # in KB: some mutants loop for ever and would fill the memory of the runner
           timeout 40m go tool -modfile=.github/tools/go.mod gremlins unleash --schemata --diff "$BEFORE" --output-statuses l ./internal/trap ./internal/games && code=0 || code=$?
           case $code in
             0 | 20) ;; # 20: no Go code of these packages changed
@@ -137,17 +193,52 @@ jobs:
       - run: nix flake check -L
 
   scripts:
-    # The workflows and shell scripts themselves: mistakes, and ways in for a stranger.
+    # The workflows and shell scripts themselves: mistakes, and ways in for a stranger. And
+    # secrets, in the files and in every commit.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # gitleaks reads every commit
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           cache: false
       - run: $TOOL actionlint
-      - run: git ls-files '*.sh' | xargs shellcheck -S warning
-      - run: pipx run zizmor==1.33.1 --offline --min-severity medium .github
+      - run: git ls-files '*.sh' | xargs shellcheck
+      - run: pipx run zizmor==1.33.1 --offline .github
+      - run: go run github.com/zricethezav/gitleaks/v8@v8.30.1 git . --no-banner --redact
+
+  badges:
+    # Puts the coverage and the Lighthouse scores of main on the branch "badges", where badges
+    # can read them. No outside service gets anything.
+    needs: [test, browser, fuzz, docker, nix, scripts]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: badges
+    permissions:
+      contents: write # the branch "badges"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{coverage,lighthouse}"
+          path: reports
+      - run: bash .github/badges.sh reports badges
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One commit without history. There is nothing in it to look back at.
+          cd badges
+          git init -q -b badges
+          git add .
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Badges of $GITHUB_SHA"
+          gh auth setup-git
+          git push -q -f "https://github.com/$GITHUB_REPOSITORY.git" badges

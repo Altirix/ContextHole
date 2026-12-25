@@ -57,18 +57,19 @@ func (m *merger) slide(dir string) (gain int, moved bool) {
 			}
 		}
 		var out [4]int
-		n, joined := 0, false
+		n := 0
+		var last *int // the tile that the next one can join, if there is one
 		for _, p := range line {
 			switch {
 			case *p == 0:
-			case n > 0 && out[n-1] == *p && !joined:
-				out[n-1]++
-				gain += 1 << out[n-1]
-				joined = true
+			case last != nil && *last == *p:
+				*last++
+				gain += 1 << *last
+				last = nil
 			default:
 				out[n] = *p
+				last = &out[n]
 				n++
-				joined = false
 			}
 		}
 		for j, p := range line {

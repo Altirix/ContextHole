@@ -3,3 +3,9 @@
 /data/
 .env
 result
+/coverage/
+node_modules/
+/.github/browser/playwright-report/
+/.github/browser/test-results/
+/.github/browser/reports/
+/.github/browser/.lighthouseci/

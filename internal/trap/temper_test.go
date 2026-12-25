@@ -60,7 +60,7 @@ func solve(system string, out map[string]any) string {
 	case "hash-gate":
 		var challenge string
 		var need int
-		fmt.Sscanf(strings.Replace(lines[2], `:" + nonce)`, " ", 1), `RULE       sha256("%s must start with %d zero bits`, &challenge, &need)
+		_, _ = fmt.Sscanf(strings.Replace(lines[2], `:" + nonce)`, " ", 1), `RULE       sha256("%s must start with %d zero bits`, &challenge, &need)
 		for i := range 1 << 30 {
 			h := sha256.Sum256([]byte(challenge + ":" + fmt.Sprint(i)))
 			if bits.LeadingZeros32(uint32(h[0])<<24|uint32(h[1])<<16|uint32(h[2])<<8|uint32(h[3])) >= need {
@@ -179,7 +179,7 @@ func TestWeakAgentGetsGames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer shut(st)
 	if st.claims[p.id].temper != p.c.temper || st.claims[p.id].maskedKey() != p.c.maskedKey() {
 		t.Error("the judgement differs after a restart")
 	}

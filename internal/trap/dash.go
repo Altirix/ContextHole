@@ -86,6 +86,14 @@ func (d *Dashboard) session() string {
 
 func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
+// setCookie sets the cookie of the sign-in, for TLS only if the browser came over it, here or
+// at a proxy in front.
+func setCookie(w http.ResponseWriter, r *http.Request, value string, seconds int) {
+	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
+	//nolint:gosec // Always secure would lock out a dashboard without TLS on 127.0.0.1
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: seconds})
+}
+
 func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -97,16 +105,15 @@ func (d *Dashboard) login(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]any{"error": "wrong token"})
 		return
 	}
-	secure := r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: d.session(), Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: 30 * 86400})
+	setCookie(w, r, d.session(), 30*86400)
 	reply(w, 200, map[string]any{"ok": true})
 }
 
-func (d *Dashboard) logout(w http.ResponseWriter, _ *http.Request) {
+func (d *Dashboard) logout(w http.ResponseWriter, r *http.Request) {
 	b := make([]byte, 32)
 	rand.Read(b)
 	d.sess.Store(&b) // every existing cookie stops verifying
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	setCookie(w, r, "", -1)
 	reply(w, 200, map[string]any{"ok": true})
 }
 

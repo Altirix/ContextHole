@@ -75,7 +75,7 @@ h1{font-size:26px;line-height:34px;font-weight:700;letter-spacing:-.02em;display
 .drop{display:flex;flex-direction:column;align-items:center;height:233px;border-left:1px solid var(--equip-line)}
 li:last-child>.shaft .drop{border-right:1px solid var(--equip-line)}
 .drop i{flex:none;width:10px;background:linear-gradient(transparent,currentColor);mask:repeating-linear-gradient(#000 0 6px,transparent 6px 9px)}
-.drop b{flex:none;font-size:18px;line-height:24px}
+.drop b{flex:none;font-size:18px;line-height:24px}.drop b::before{content:attr(data-mark)}
 .shaft .who{display:block;margin-top:10px;padding:0 6px;font-size:12px;line-height:16px;color:var(--muted);text-align:center;overflow-wrap:anywhere}.shaft:hover .who{color:var(--on-equip)}
 .many .who{display:none}
 .shaft.key,.legend .key b{color:var(--danger)}.shaft.out,.legend .out b{color:var(--muted)}.legend .in b{color:var(--accent)}
