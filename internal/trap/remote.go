@@ -205,14 +205,15 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, from E
 				var cmd struct{ Line string }
 				_ = ssh.Unmarshal(r.Payload, &cmd) // a broken request is an empty command
 				s.typed(from, user, cmd.Line)
+				var errs strings.Builder
 				if !pty {
-					sh.stderr = ch.Stderr()
+					sh.stderr = io.MultiWriter(&errs, ch.Stderr())
 				}
 				if !s.limiter.allow(ipKey(ip), time.Now()) {
 					time.Sleep(2 * time.Second)
 				}
 				out, _ := sh.run(cmd.Line)
-				s.answered("SSH", ip, out)
+				s.answered("SSH", ip, errs.String()+out)
 				io.WriteString(ch, out)
 			} else {
 				s.talk(ch, sh, from, user, pty)
