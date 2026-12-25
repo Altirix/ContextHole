@@ -100,28 +100,45 @@ func httpStart(b []byte) bool {
 }
 
 // names takes the header names of the request that begins with line, in the order and the
-// spelling they came in. It returns nothing if they are not all there.
-func (w *webConn) names(line string) []string {
+// spelling they came in. It returns nothing if they are not all there. A body can hold the
+// same line, with other headers than the server read.
+func (w *webConn) names(line string, read http.Header) []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	at := bytes.LastIndex(w.last, []byte(line))
-	if at < 0 {
-		return nil
-	}
-	head, rest, whole := bytes.Cut(w.last[at:], []byte("\r\n\r\n"))
-	if !whole {
-		if head, rest, whole = bytes.Cut(w.last[at:], []byte("\n\n")); !whole {
+	at := len(w.last)
+	for range 5 { // a body full of such lines is not worth more work
+		if at = bytes.LastIndex(w.last[:at], []byte(line)); at < 0 {
 			return nil
 		}
+		names, rest := namesAt(w.last[at:], line)
+		if names != nil && !slices.ContainsFunc(names, func(n string) bool { return !wasRead(n, read) }) {
+			w.last = slices.Clone(rest) // of the next request, some may be here already
+			return names
+		}
 	}
-	names := []string{}
+	return nil
+}
+
+// wasRead reports whether the server read a header of that name. It keeps some elsewhere.
+func wasRead(name string, read http.Header) bool {
+	key := http.CanonicalHeaderKey(strings.TrimSpace(name))
+	return read[key] != nil || key == "Host" || key == "Transfer-Encoding" || key == "Trailer"
+}
+
+func namesAt(b []byte, line string) (names []string, rest []byte) {
+	head, rest, whole := bytes.Cut(b, []byte("\r\n\r\n"))
+	if !whole {
+		if head, rest, whole = bytes.Cut(b, []byte("\n\n")); !whole {
+			return nil, nil
+		}
+	}
+	names = []string{}
 	for l := range bytes.Lines(head) {
 		if name, _, ok := bytes.Cut(l, []byte(":")); ok && !bytes.HasPrefix(l, []byte(line)) {
 			names = append(names, string(name))
 		}
 	}
-	w.last = slices.Clone(rest) // of the next request, some may be here already
-	return names
+	return names, rest
 }
 
 type wireKey struct{}
@@ -179,7 +196,7 @@ func holds(re *regexp.Regexp, words []string, s string) bool {
 func headersOf(r *http.Request, w *webConn) []string {
 	var names []string
 	if w != nil {
-		names = w.names(r.Method + " " + r.RequestURI + " HTTP/")
+		names = w.names(r.Method+" "+r.RequestURI+" HTTP/", r.Header)
 	}
 	if names == nil {
 		names = []string{"Host"}
