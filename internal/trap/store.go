@@ -343,11 +343,15 @@ func (s *Store) take(e Event, at int64) {
 	}
 	s.apply(e, at)
 	s.raise(before, *s.visitors[e.Visitor], e)
-	if !s.warned && s.filled() > s.maxSize/5*4 {
+	if s.link == nil && !s.warned && s.nearlyFull() { // with a link, watch looks at this
 		s.warned = true
-		s.alert("trap", "The event log is 80% full. New games stop when it is full", Event{T: e.T})
+		s.alert("trap", logNearlyFull, Event{T: e.T})
 	}
 }
+
+const logNearlyFull = "The event log is 80% full. New games stop when it is full"
+
+func (s *Store) nearlyFull() bool { return s.filled() > s.maxSize/5*4 }
 
 // filled is the size of the trap's own log. A copy of it may hold more.
 func (s *Store) filled() int64 {
@@ -622,6 +626,11 @@ func (s *Store) evict(keep string) {
 	})
 	for _, v := range idle[:min(len(idle), max(1, len(idle)/4))] {
 		for _, id := range v.Claims {
+			if c := s.claims[id]; c != nil {
+				for _, t := range c.tracks {
+					s.indexed -= len(t.at)
+				}
+			}
 			delete(s.claims, id)
 		}
 		s.indexed -= len(v.at)
