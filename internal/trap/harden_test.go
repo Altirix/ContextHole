@@ -63,7 +63,7 @@ func TestDashboardLoginIsRateLimited(t *testing.T) {
 
 // slowReader is a client that does not take the answer.
 type slowReader struct {
-	*httptest.ResponseRecorder
+	http.ResponseWriter // not the recorder itself, whose WriteString would go around Write
 	reached, release chan bool
 }
 
