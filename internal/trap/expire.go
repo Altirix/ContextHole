@@ -57,44 +57,8 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 			os.Remove(tmp.Name())
 		}
 	}()
-	w, size, spent, gone := bufio.NewWriterSize(tmp, 1<<20), int64(0), map[string]int64{}, map[string]bool{}
-	r, d := bufio.NewReaderSize(io.NewSectionReader(old, 0, end), 1<<20), decoder{}
-	oldest, began, unpaid := time.Time{}, time.Now(), 0
-	var e Event
-	for {
-		line, err := nextLine(r)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return 0, err
-		}
-		if unpaid += len(line); unpaid > 1<<20 { // there is no hurry, and visitors need the only core
-			time.Sleep(time.Since(began))
-			began, unpaid = time.Now(), 0
-		}
-		e = Event{}
-		if err := d.event(line, &e); err != nil {
-			return 0, err
-		}
-		if e.T.Before(before) && !stay[e.Visitor] {
-			gone[e.Visitor] = true
-			deleted++
-			continue
-		}
-		if _, err := w.Write(line); err != nil {
-			return 0, err
-		}
-		if oldest.IsZero() || e.T.Before(oldest) {
-			oldest = e.T
-		}
-		size += int64(len(line))
-		spent[budgetKey(e.IP)] += int64(len(line))
-	}
-	if deleted == 0 {
-		return 0, nil
-	}
-	if err := w.Flush(); err != nil {
+	kept, err := shorten(tmp, io.NewSectionReader(old, 0, end), before, stay)
+	if err != nil || kept.deleted == 0 {
 		return 0, err
 	}
 	if err := tmp.Chmod(sharedMode(s.dir)); err != nil {
@@ -107,7 +71,7 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, v := range s.visitors {
-		if gone[id] && !stay[id] && (len(v.Claims) > 0 || v.Scenario != "") && !v.Last.Before(before) {
+		if kept.gone[id] && !stay[id] && (len(v.Claims) > 0 || v.Scenario != "") && !v.Last.Before(before) {
 			return 0, fmt.Errorf("%s came back meanwhile, so the next day has to do it", v.Name)
 		}
 	}
@@ -119,10 +83,67 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 		return 0, err
 	}
 	old.Close()
-	s.log, s.size, s.spent, s.warned = tmp, size+more, spent, s.warned && size+more > s.maxSize/5*4
-	if s.oldest = s.since; !oldest.IsZero() {
-		s.dated(oldest)
+	s.log, s.size, s.spent, s.warned = tmp, kept.size+more, kept.spent, s.warned && kept.size+more > s.maxSize/5*4
+	if s.oldest = s.since; !kept.oldest.IsZero() {
+		s.dated(kept.oldest)
 	}
+	s.forget(before)
+	return kept.deleted, nil
+}
+
+// shortened is what is known of a log after the old events were left out.
+type shortened struct {
+	size    int64
+	spent   map[string]int64
+	oldest  time.Time
+	deleted int
+	gone    map[string]bool // visitors that lost events
+}
+
+// shorten writes the lines of a log that are not from before a day, or belong to a visitor in stay.
+func shorten(to io.Writer, from io.Reader, before time.Time, stay map[string]bool) (shortened, error) {
+	kept := shortened{spent: map[string]int64{}, gone: map[string]bool{}}
+	w, r, d := bufio.NewWriterSize(to, 1<<20), bufio.NewReaderSize(from, 1<<20), decoder{}
+	began, unpaid := time.Now(), 0
+	var e Event
+	for {
+		line, err := nextLine(r)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return kept, err
+		}
+		if unpaid += len(line); unpaid > 1<<20 { // there is no hurry, and visitors need the only core
+			time.Sleep(time.Since(began))
+			began, unpaid = time.Now(), 0
+		}
+		e = Event{}
+		if err := d.event(line, &e); err != nil {
+			return kept, err
+		}
+		if e.T.Before(before) && !stay[e.Visitor] {
+			kept.gone[e.Visitor] = true
+			kept.deleted++
+			continue
+		}
+		if _, err := w.Write(line); err != nil {
+			return kept, err
+		}
+		if kept.oldest.IsZero() || e.T.Before(kept.oldest) {
+			kept.oldest = e.T
+		}
+		kept.size += int64(len(line))
+		kept.spent[budgetKey(e.IP)] += int64(len(line))
+	}
+	if kept.deleted == 0 {
+		return kept, nil // nobody needs the copy
+	}
+	return kept, w.Flush()
+}
+
+// forget drops the visitors that were last there before a day. The caller holds the lock.
+func (s *Store) forget(before time.Time) {
 	for id, v := range s.visitors {
 		if v.Last.Before(before) {
 			for _, c := range v.Claims {
@@ -136,5 +157,4 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 			delete(s.byIP, key)
 		}
 	}
-	return deleted, nil
 }

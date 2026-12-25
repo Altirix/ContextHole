@@ -62,72 +62,20 @@ const (
 // If any names are given, those are on and all others are off, whatever the files say.
 // The name "none" switches all of them off.
 func LoadScenarios(dir string, on ...string) ([]*Scenario, error) {
-	var problems []error
-	found := map[string]*Scenario{}
-	read := func(from fs.FS, where string) {
-		entries, err := fs.ReadDir(from, ".")
-		if err != nil {
-			problems = append(problems, err)
-			return
-		}
-		for _, f := range entries {
-			name, ok := strings.CutSuffix(f.Name(), scenarioExt)
-			if !ok {
-				continue
-			}
-			delete(found, name) // a broken replacement must not bring the original back
-			info, err := fs.Stat(from, f.Name())
-			if err == nil && (!info.Mode().IsRegular() || info.Size() > maxScenarioFile) {
-				err = fmt.Errorf("must be a file of at most %d KB", maxScenarioFile>>10)
-			}
-			var b []byte
-			if err == nil {
-				b, err = fs.ReadFile(from, f.Name())
-			}
-			var sc *Scenario
-			if err == nil {
-				sc, err = parseScenario(name, string(b))
-			}
-			if err == nil && len(found) >= maxScenarios {
-				err = fmt.Errorf("there are more than %d", maxScenarios)
-			}
-			if err != nil {
-				problems = append(problems, fmt.Errorf("%s: %w", filepath.Join(where, f.Name()), err))
-				continue
-			}
-			found[name] = sc
-		}
-	}
 	own, err := fs.Sub(builtin, "scenarios")
 	if err != nil {
 		return nil, err
 	}
-	read(own, "built-in")
+	l := &loader{found: map[string]*Scenario{}}
+	l.read(own, "built-in")
 	if dir != "" {
-		read(os.DirFS(dir), dir)
+		l.read(os.DirFS(dir), dir)
 	}
 	if len(on) > 0 {
-		for _, sc := range found {
-			sc.Enabled = false
-		}
-		for _, name := range on {
-			sc := found[name]
-			if name == "none" {
-				continue
-			}
-			if sc == nil {
-				problems = append(problems, fmt.Errorf("there is no scenario %q to switch on, there are %s", name, strings.Join(slices.Sorted(maps.Keys(found)), ", ")))
-				continue
-			}
-			sc.Enabled = true
-			if err := sc.whole(); err != nil {
-				sc.Enabled = false
-				problems = append(problems, fmt.Errorf("%s cannot be switched on: %w", name, err))
-			}
-		}
+		l.switchOn(on)
 	}
 	out := []*Scenario{}
-	for _, sc := range found {
+	for _, sc := range l.found {
 		out = append(out, sc)
 	}
 	slices.SortFunc(out, func(a, b *Scenario) int { return cmp.Compare(a.Name, b.Name) })
@@ -137,13 +85,83 @@ func LoadScenarios(dir string, on ...string) ([]*Scenario, error) {
 			return false
 		}
 		if total+sc.Share > 100 {
-			problems = append(problems, fmt.Errorf("%s: the shares of all openings come to more than 100", sc.Name))
+			l.problem(fmt.Errorf("%s: the shares of all openings come to more than 100", sc.Name))
 			return true
 		}
 		total += sc.Share
 		return false
 	})
-	return out, errors.Join(problems...)
+	return out, errors.Join(l.problems...)
+}
+
+// loader collects scenarios by name, and what is wrong with the others.
+type loader struct {
+	found    map[string]*Scenario
+	problems []error
+}
+
+func (l *loader) problem(err error) { l.problems = append(l.problems, err) }
+
+// read adds the scenarios of a folder.
+func (l *loader) read(from fs.FS, where string) {
+	entries, err := fs.ReadDir(from, ".")
+	if err != nil {
+		l.problem(err)
+		return
+	}
+	for _, f := range entries {
+		name, ok := strings.CutSuffix(f.Name(), scenarioExt)
+		if !ok {
+			continue
+		}
+		delete(l.found, name) // a broken replacement must not bring the original back
+		sc, err := readScenario(from, f.Name(), name)
+		if err == nil && len(l.found) >= maxScenarios {
+			err = fmt.Errorf("there are more than %d", maxScenarios)
+		}
+		if err != nil {
+			l.problem(fmt.Errorf("%s: %w", filepath.Join(where, f.Name()), err))
+			continue
+		}
+		l.found[name] = sc
+	}
+}
+
+func readScenario(from fs.FS, file, name string) (*Scenario, error) {
+	info, err := fs.Stat(from, file)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxScenarioFile {
+		return nil, fmt.Errorf("must be a file of at most %d KB", maxScenarioFile>>10)
+	}
+	b, err := fs.ReadFile(from, file)
+	if err != nil {
+		return nil, err
+	}
+	return parseScenario(name, string(b))
+}
+
+// switchOn switches the named scenarios on and all others off.
+func (l *loader) switchOn(names []string) {
+	for _, sc := range l.found {
+		sc.Enabled = false
+	}
+	for _, name := range names {
+		sc := l.found[name]
+		if name == "none" {
+			continue
+		}
+		if sc == nil {
+			l.problem(fmt.Errorf("there is no scenario %q to switch on, there are %s", name, strings.Join(slices.Sorted(maps.Keys(l.found)), ", ")))
+			continue
+		}
+		sc.Enabled = true
+		if err := sc.whole(); err != nil {
+			sc.Enabled = false
+			l.problem(fmt.Errorf("%s cannot be switched on: %w", name, err))
+		}
+	}
 }
 
 var (
@@ -190,32 +208,9 @@ func parseScenario(name, text string) (*Scenario, error) {
 		if line == "" || line[0] == '#' {
 			continue
 		}
-		key, value, ok := strings.Cut(line, ":")
-		value = strings.TrimSpace(value)
-		var err error
-		switch {
-		case !ok:
-			err = errors.New(`must look like "name: value"`)
-		case key == "about":
-			sc.About = clean(value, 200)
-		case key == "enabled" && (value == "yes" || value == "no"):
-			sc.Enabled = value == "yes"
-		case key == "enabled":
-			err = errors.New("enabled must be yes or no")
-		case key == "when":
-			sc.When = strings.Fields(value)
-			for _, s := range sc.When {
-				if !knownSignal(strings.TrimPrefix(s, "!")) {
-					err = fmt.Errorf("there is no signal %q, use %s", s, strings.Join(signalNames, ", "))
-				}
-			}
-		case key == "share":
-			sc.Share, err = strconv.Atoi(strings.TrimSuffix(value, "%"))
-			if err != nil || sc.Share < 0 || sc.Share > 100 {
-				err = errors.New("share must be a number from 0 to 100")
-			}
-		default:
-			err = fmt.Errorf("unknown setting %q, use about, enabled, when or share", key)
+		err := errors.New(`must look like "name: value"`)
+		if key, value, ok := strings.Cut(line, ":"); ok {
+			err = sc.setting(key, strings.TrimSpace(value))
 		}
 		if err != nil {
 			return nil, fmt.Errorf("line %d: %w", i+1, err)
@@ -245,6 +240,34 @@ func parseScenario(name, text string) (*Scenario, error) {
 	return sc, nil
 }
 
+// setting reads one line of the head.
+func (sc *Scenario) setting(key, value string) (err error) {
+	switch key {
+	case "about":
+		sc.About = clean(value, 200)
+	case "enabled":
+		if value != "yes" && value != "no" {
+			return errors.New("enabled must be yes or no")
+		}
+		sc.Enabled = value == "yes"
+	case "when":
+		sc.When = strings.Fields(value)
+		for _, s := range sc.When {
+			if !knownSignal(strings.TrimPrefix(s, "!")) {
+				err = fmt.Errorf("there is no signal %q, use %s", s, strings.Join(signalNames, ", "))
+			}
+		}
+	case "share":
+		sc.Share, err = strconv.Atoi(strings.TrimSuffix(value, "%"))
+		if err != nil || sc.Share < 0 || sc.Share > 100 {
+			return errors.New("share must be a number from 0 to 100")
+		}
+	default:
+		return fmt.Errorf("unknown setting %q, use about, enabled, when or share", key)
+	}
+	return err
+}
+
 // whole checks that a scenario has what it needs to be on. One that is off may have less.
 func (sc *Scenario) whole() error {
 	if !slices.ContainsFunc(sc.When, func(s string) bool { return s[0] != '!' }) {
@@ -268,55 +291,83 @@ func (sc *Scenario) part(kind, where, body string) error {
 	if where != path.Clean(where) && kind != "add" && kind != "intro" {
 		return errors.New("write the path in its shortest form")
 	}
+	var err error
 	switch kind {
 	case "web":
-		_, look := lookFor(where)
-		_, bait := baitFor(where)
-		if !webPath.MatchString(where) || strings.HasPrefix(where, "/r/") || webShells.MatchString(where) {
-			return errors.New("needs a path such as /run/notes.txt")
-		}
-		if look || bait || where == "/robots.txt" || where == "/mcp" || where == "/recovery" || strings.HasPrefix(where, "/recovery/") || where == "/wiki" || strings.HasPrefix(where, "/wiki/") {
-			return errors.New("the trap has a page there already")
-		}
+		err = webPart(where)
 	case "shell":
-		if !shellPath.MatchString(where) {
-			return errors.New("needs a path such as ~/notes/todo.txt")
-		}
-		full := strings.Replace(where, "~", "/home/deploy", 1)
-		for f := range shellFiles("/home/deploy", "deploy", "", time.Now()) {
-			if f == full || strings.HasPrefix(f, full+"/") || strings.HasPrefix(full, f+"/") {
-				return errors.New("the fake shell has a file there already")
-			}
-		}
+		err = shellPart(where)
 	case "add":
-		where = path.Clean("/" + where)
-		if !canAdd(where) {
-			return errors.New("there is no page of plain text there to add to")
+		if where = path.Clean("/" + where); !canAdd(where) {
+			err = errors.New("there is no page of plain text there to add to")
 		}
 	case "page":
-		if !slices.Contains(openingPages, where) {
-			return fmt.Errorf("can be one of %s", strings.Join(openingPages, ", "))
-		}
-		if where == "/" && !htmlTag.MatchString(body) || strings.Contains(strings.ToLower(body), "<script") {
-			return errors.New("the front page needs HTML without scripts")
-		}
+		err = pagePart(where, body)
 	case "intro":
 		if where != "" {
-			return errors.New("takes no path, it is the start of the handbook")
+			err = errors.New("takes no path, it is the start of the handbook")
 		}
 		where = "intro"
 	case "reply":
-		if !replyField.MatchString(where) {
-			return errors.New("needs a field name such as run_log")
-		}
-		if body = strings.TrimSpace(body); strings.Contains(body, "\n") {
-			return errors.New("must be a single line")
-		}
+		body = strings.TrimSpace(body)
+		err = replyPart(where, body)
+	}
+	if err != nil {
+		return err
 	}
 	if _, twice := into[where]; twice {
 		return errors.New("is there twice")
 	}
 	into[where] = body
+	return nil
+}
+
+// webPart checks the place of a page that only visitors in the scenario can open.
+func webPart(where string) error {
+	_, look := lookFor(where)
+	_, bait := baitFor(where)
+	if !webPath.MatchString(where) || strings.HasPrefix(where, "/r/") || webShells.MatchString(where) {
+		return errors.New("needs a path such as /run/notes.txt")
+	}
+	if look || bait || where == "/robots.txt" || where == "/mcp" || where == "/recovery" || strings.HasPrefix(where, "/recovery/") || where == "/wiki" || strings.HasPrefix(where, "/wiki/") {
+		return errors.New("the trap has a page there already")
+	}
+	return nil
+}
+
+// shellPart checks the place of a file in the fake shell.
+func shellPart(where string) error {
+	if !shellPath.MatchString(where) {
+		return errors.New("needs a path such as ~/notes/todo.txt")
+	}
+	full := strings.Replace(where, "~", "/home/deploy", 1)
+	for f := range shellFiles("/home/deploy", "deploy", "", time.Now()) {
+		if f == full || strings.HasPrefix(f, full+"/") || strings.HasPrefix(full, f+"/") {
+			return errors.New("the fake shell has a file there already")
+		}
+	}
+	return nil
+}
+
+// pagePart checks a page that takes the place of a usual one.
+func pagePart(where, body string) error {
+	if !slices.Contains(openingPages, where) {
+		return fmt.Errorf("can be one of %s", strings.Join(openingPages, ", "))
+	}
+	if where == "/" && !htmlTag.MatchString(body) || strings.Contains(strings.ToLower(body), "<script") {
+		return errors.New("the front page needs HTML without scripts")
+	}
+	return nil
+}
+
+// replyPart checks a field that the answers of the trap get.
+func replyPart(where, body string) error {
+	if !replyField.MatchString(where) {
+		return errors.New("needs a field name such as run_log")
+	}
+	if strings.Contains(body, "\n") {
+		return errors.New("must be a single line")
+	}
 	return nil
 }
 

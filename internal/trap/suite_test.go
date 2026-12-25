@@ -65,42 +65,45 @@ func TestTheSuiteIsComplete(t *testing.T) {
 func TestStoriesDoNotContradictThemselves(t *testing.T) {
 	for _, first := range append([]string{""}, openingNames...) {
 		for _, later := range laterNames {
-			t.Run(first+"+"+later, func(t *testing.T) {
-				names := []string{later}
-				if first != "" {
-					names = append(names, first)
-				}
-				r := newRig(t, 1<<24)
-				r.srv.Shell, r.srv.Database = true, true
-				r.store.Scenarios = always(only(t, names...), 100)
-				const ip = "192.0.2.1"
-				before := readAll(r, "192.0.2.200") // another visitor, for the pages alone
-				visits[later](r, ip)
-				v := r.visitor(ip)
-				if v.Opening != first || v.Scenario != later || v.Held {
-					t.Fatalf("got %q and %q because %q", v.Opening, v.Scenario, v.Signal)
-				}
-				seen := readAll(r, ip)
-				for page := range r.store.loaded(later).web {
-					if seen[page] == "" {
-						t.Error("the clues do not lead to", page)
-					}
-				}
-				for page, body := range seen {
-					checkStory(t, r, page, body, later)
-				}
-				// What was read stays as it was.
-				for page, body := range readAll(r, ip) {
-					if steady(body) != steady(seen[page]) {
-						t.Errorf("%s changed:\n%s\n%s", page, seen[page], body)
-					}
-				}
-				for page := range before {
-					if _, there := seen[page]; !there && first == "" {
-						t.Errorf("%s is gone for a visitor in a scenario", page)
-					}
-				}
-			})
+			t.Run(first+"+"+later, func(t *testing.T) { checkStories(t, first, later) })
+		}
+	}
+}
+
+// checkStories sends the visitor that a scenario is for, after a first impression, "" for the usual one.
+func checkStories(t *testing.T, first, later string) {
+	names := []string{later}
+	if first != "" {
+		names = append(names, first)
+	}
+	r := newRig(t, 1<<24)
+	r.srv.Shell, r.srv.Database = true, true
+	r.store.Scenarios = always(only(t, names...), 100)
+	const ip = "192.0.2.1"
+	before := readAll(r, "192.0.2.200") // another visitor, for the pages alone
+	visits[later](r, ip)
+	v := r.visitor(ip)
+	if v.Opening != first || v.Scenario != later || v.Held {
+		t.Fatalf("got %q and %q because %q", v.Opening, v.Scenario, v.Signal)
+	}
+	seen := readAll(r, ip)
+	for page := range r.store.loaded(later).web {
+		if seen[page] == "" {
+			t.Error("the clues do not lead to", page)
+		}
+	}
+	for page, body := range seen {
+		checkStory(t, page, body, later)
+	}
+	// What was read stays as it was.
+	for page, body := range readAll(r, ip) {
+		if steady(body) != steady(seen[page]) {
+			t.Errorf("%s changed:\n%s\n%s", page, seen[page], body)
+		}
+	}
+	for page := range before {
+		if _, there := seen[page]; !there && first == "" {
+			t.Errorf("%s is gone for a visitor in a scenario", page)
 		}
 	}
 }
@@ -153,7 +156,7 @@ func readAll(r *rig, ip string) map[string]string {
 }
 
 // checkStory looks for what a careful reader would hold against a page.
-func checkStory(t *testing.T, r *rig, page, body, scenario string) {
+func checkStory(t *testing.T, page, body, scenario string) {
 	t.Helper()
 	if unfilled.MatchString(body) && page != "/openapi.json" {
 		t.Errorf("%s has a value that was not filled in:\n%s", page, body)
@@ -163,7 +166,7 @@ func checkStory(t *testing.T, r *rig, page, body, scenario string) {
 		known += " " + strings.Join(storyHost.FindAllString(text, -1), " ")
 	}
 	for _, h := range storyHost.FindAllString(body, -1) {
-		if !slices.Contains(strings.Fields(known), h) && !(strings.HasPrefix(page, "/wiki") && wikiHostName.MatchString(h)) {
+		if !slices.Contains(strings.Fields(known), h) && (!strings.HasPrefix(page, "/wiki") || !wikiHostName.MatchString(h)) {
 			t.Errorf("%s names %s, which is nowhere else", page, h)
 		}
 	}

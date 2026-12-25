@@ -72,32 +72,38 @@ func newFar(t testing.TB, dir string) *far {
 				return
 			}
 			f.conns.Add(1)
-			go func() {
-				defer conn.Close()
-				_, channels, requests, err := ssh.NewServerConn(conn, config)
-				if err != nil {
-					return
-				}
-				go ssh.DiscardRequests(requests)
-				for n := range channels {
-					ch, requests, err := n.Accept()
-					if err != nil {
-						return
-					}
-					go func() {
-						for r := range requests {
-							r.Reply(r.Type == "exec", nil)
-							if r.Type == "exec" {
-								f.reply(ch, ch)
-								ch.Close()
-							}
-						}
-					}()
-				}
-			}()
+			go f.serve(conn, config)
 		}
 	}()
 	return f
+}
+
+// serve answers one connection.
+func (f *far) serve(conn net.Conn, config *ssh.ServerConfig) {
+	defer conn.Close()
+	_, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(requests)
+	for n := range channels {
+		ch, requests, err := n.Accept()
+		if err != nil {
+			return
+		}
+		go f.run(ch, requests)
+	}
+}
+
+// run gives the reply to every command on a channel.
+func (f *far) run(ch ssh.Channel, requests <-chan *ssh.Request) {
+	for r := range requests {
+		r.Reply(r.Type == "exec", nil)
+		if r.Type == "exec" {
+			f.reply(ch, ch)
+			ch.Close()
+		}
+	}
 }
 
 func newPuller(t testing.TB, f *far, dir string) *Puller {
