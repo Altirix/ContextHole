@@ -355,3 +355,21 @@ func TestFirewallGoesOn(t *testing.T) {
 		t.Fatalf("%s, %d late, %d rules", f.Status(), late, len(f.rules(NewRNG(f.table), nil)))
 	}
 }
+
+func TestExtraBallOnlyWhenThereIsRoom(t *testing.T) {
+	for lives, want := range map[int]int{4: 5, 5: 5} {
+		b := newBreaker(&RNG{state: 1})
+		b.lives, b.left = lives, 1
+		if note := b.smash(0, 0); strings.Contains(note, "Extra ball") != (want > lives) || b.lives != want {
+			t.Errorf("%q with %d balls before and %d after", note, lives, b.lives)
+		}
+	}
+}
+
+func TestNewIsANonce(t *testing.T) {
+	spec, _ := Find("hash-gate")
+	c := NewCabinet(spec, 1)
+	if c.Step("new"); !strings.Contains(c.Note, "zero bits") || c.Runs != 1 {
+		t.Errorf("run %d: %s", c.Runs, c.Note)
+	}
+}

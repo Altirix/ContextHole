@@ -359,3 +359,104 @@ func TestTemperThresholds(t *testing.T) {
 		t.Errorf("%+v", m)
 	}
 }
+
+func TestPlacesOfForgottenMovesAreGivenBack(t *testing.T) {
+	p := newPanel(t, t.TempDir(), os.DevNull)
+	p.take(Event{T: start, Type: "claim", Claim: "c", Seed: 1, Visitor: "player", IP: "192.0.2.1"}, 0)
+	for range 50 {
+		p.take(Event{T: start, Type: "moves", Claim: "c", Cabinet: "pin-store", Moves: []string{"1234"}, Visitor: "player", IP: "192.0.2.1"}, 0)
+	}
+	for i := range maxVisitors { // everybody has a claim, so the player goes too
+		id := fmt.Sprint("x", i)
+		p.take(Event{T: start.Add(time.Minute), Type: "claim", Claim: id, Seed: 1, Visitor: id, IP: "192.0.2.2"}, 0)
+	}
+	have := 0
+	for _, v := range p.visitors {
+		have += len(v.at)
+	}
+	for _, c := range p.claims {
+		for _, x := range c.tracks {
+			have += len(x.at)
+		}
+	}
+	if p.visitors["player"] != nil || p.indexed != have {
+		t.Errorf("player still there: %v, %d places are counted and %d are kept", p.visitors["player"] != nil, p.indexed, have)
+	}
+}
+
+func TestExpireKeepsEditionAndOpening(t *testing.T) {
+	r := newRig(t, 1<<22)
+	now := time.Now().UTC()
+	write := func(days int) {
+		t.Helper()
+		must(t, r.store.record(Event{T: now.AddDate(0, 0, days), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x"}))
+	}
+	write(-100)
+	write(-1)
+	r.store.visitors["v"].Opening = "open-runbook"
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	write(0)
+	write(0)
+	told := 0
+	for _, e := range r.logged() {
+		if e.Edition != 0 {
+			told++
+		}
+	}
+	p := newPanel(t, r.dir, filepath.Join(t.TempDir(), "mark"))
+	p.catchUp()
+	if v := p.visitors["v"]; v.Edition != Edition || v.Opening != "open-runbook" || told != 1 {
+		t.Errorf("the dashboard says edition %d and %q, and %d events tell it", v.Edition, v.Opening, told)
+	}
+}
+
+func TestExpiredHeadersAreLoggedAgain(t *testing.T) {
+	r := newRig(t, 1<<22)
+	now := time.Now().UTC()
+	write := func(at time.Time) {
+		if err := r.store.record(Event{T: at, Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/x", Headers: []string{"Accept: a"}, Print: "ja4 x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.log(Event{T: now.AddDate(0, 0, -101), Type: "probe", Visitor: "v", IP: "192.0.2.1", Path: "/first"})
+	write(now.AddDate(0, 0, -100))
+	write(now.AddDate(0, 0, -1))
+	if n, err := r.store.Expire(now.AddDate(0, 0, -90)); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	write(now)
+	if log := r.logged(); !slices.ContainsFunc(log, func(e Event) bool { return e.Headers != nil && e.Print != "" }) {
+		t.Errorf("no line of the log has the headers or the fingerprint: %+v", log)
+	}
+}
+
+func TestExpireChargesWhatCameMeanwhile(t *testing.T) {
+	r := newRig(t, 1<<26)
+	now := time.Now().UTC()
+	for i := range 6000 {
+		_ = r.store.record(Event{T: now.AddDate(0, 0, -100), Type: "probe", Visitor: fmt.Sprint("old", i%50), IP: fmt.Sprintf("198.51.100.%d", i%50), Path: "/" + strings.Repeat("o", 400)})
+	}
+	stop, done := make(chan bool), make(chan bool)
+	go func() {
+		defer close(done)
+		for range 1500 {
+			select {
+			case <-stop:
+				return
+			default:
+				r.srv.note(Event{T: time.Now().UTC(), Type: "probe", IP: "192.0.2.1", Path: "/new"})
+			}
+		}
+	}()
+	_, err := r.store.Expire(now.AddDate(0, 0, -90))
+	close(stop)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.store.spent["192.0.2.1"]; got != r.store.size {
+		t.Errorf("the log has %d bytes of the only address in it, and %d are charged", r.store.size, got)
+	}
+}

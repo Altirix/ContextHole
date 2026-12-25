@@ -313,3 +313,130 @@ func FuzzLog(f *testing.F) {
 		}
 	})
 }
+
+func writeLink(t *testing.T, dir string, l Link) {
+	t.Helper()
+	b, _ := json.Marshal(l)
+	if err := os.WriteFile(linkFile(dir), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClockThatIsAheadRepeatsNoAlerts(t *testing.T) {
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "mark")
+	p := newPanel(t, dir, mark)
+	now := time.Now()
+	hostileLog(t, dir, Event{T: now.Add(-100 * 24 * time.Hour), Type: "probe", Visitor: "old", IP: "192.0.2.9"})
+	for i := 1; i <= 3; i++ { // each is read 2 s after the trap logged it
+		at := now.Add(time.Duration(i) * time.Hour)
+		hostileLog(t, dir, Event{T: at.Add(30 * time.Second), Type: "lure", Placement: fmt.Sprint("web-", i), Visitor: "v", IP: "192.0.2.1"})
+		if err := p.CatchUp(at.Add(2 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lures := func(p *panel) (n int) {
+		for _, a := range p.alerts {
+			if strings.HasPrefix(a, "lure: ") {
+				n++
+			}
+		}
+		return n
+	}
+	if lures(p) != 3 {
+		t.Fatalf("setup: %q", p.alerts)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("a restart now repeats them too, nothing remembers that they were seen: %v", err)
+	}
+	if err := ExpireCopy(dir, 90*24*time.Hour, now.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	must(t, p.CatchUp(now.Add(4*time.Hour)))
+	if n := lures(p); n != 3 {
+		t.Errorf("deleting old events raised %d lure alerts again", n-3)
+	}
+}
+
+func TestFullLogOfAnotherMachineIsTold(t *testing.T) {
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "mark")
+	now := time.Now()
+	b, _ := json.Marshal(Pulse{T: now, MaxLog: 1000})
+	must(t, os.WriteFile(pulseFile(dir), b, 0o600))
+	// The dashboard saw everything up to 30 minutes ago. Then it was away, and the log filled up.
+	must(t, os.WriteFile(mark, []byte(now.Add(-30*time.Minute).Format(time.RFC3339Nano)), 0o600))
+	hostileLog(t, dir, Event{T: now.Add(-time.Hour), Type: "probe", Visitor: "a"}, Event{T: now.Add(-10 * time.Minute), Type: "probe", Visitor: "b"})
+	writeLink(t, dir, Link{T: now, Size: 900})
+	p := newPanel(t, dir, mark)
+	p.catchUp()
+	hostileLog(t, dir, Event{T: time.Now(), Type: "probe", Visitor: "c"})
+	p.catchUp()
+	if len(p.alerts) != 1 {
+		t.Errorf("a log at 90%% raised no alert after a restart: %q, warned %v", p.alerts, p.warned)
+	}
+}
+
+func TestLossDuringARestartIsTold(t *testing.T) {
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "mark")
+	now := time.Now()
+	b, _ := json.Marshal(Pulse{T: now})
+	must(t, os.WriteFile(pulseFile(dir), b, 0o600))
+	writeLink(t, dir, Link{T: now})
+	p := newPanel(t, dir, mark)
+	hostileLog(t, dir, Event{T: now.Add(-time.Second), Type: "probe", Visitor: "a"})
+	p.catchUp()
+	writeLink(t, dir, Link{T: now, Replaced: now.Add(time.Second)}) // while the dashboard is away
+	p = newPanel(t, dir, mark)
+	p.catchUp()
+	p.catchUp()
+	if len(p.alerts) != 1 {
+		t.Errorf("the server lost events while the dashboard was away: %q", p.alerts)
+	}
+}
+
+func TestLossIsToldOnce(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	b, _ := json.Marshal(Pulse{T: now})
+	must(t, os.WriteFile(pulseFile(dir), b, 0o600))
+	writeLink(t, dir, Link{T: now})
+	p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
+	p.catchUp()
+	good := Link{T: now, Replaced: time.Now()}
+	writeLink(t, dir, good)
+	p.catchUp()
+	must(t, os.WriteFile(linkFile(dir), []byte("x"), 0o600)) // unreadable for one second
+	p.catchUp()
+	writeLink(t, dir, good)
+	p.catchUp()
+	if len(p.alerts) != 1 {
+		t.Errorf("one loss raised %d alerts", len(p.alerts))
+	}
+}
+
+func TestQuietFirstRunIsRemembered(t *testing.T) {
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "mark")
+	newPanel(t, dir, mark).catchUp() // a new trap, nobody came yet
+	hostileLog(t, dir, Event{T: time.Now(), Type: "lure", Placement: "web-01", Visitor: "v", IP: "192.0.2.1"})
+	time.Sleep(5 * time.Millisecond)
+	p := newPanel(t, dir, mark)
+	p.catchUp()
+	if len(p.alerts) != 1 {
+		t.Errorf("a lure followed during the restart raised no alert: %q", p.alerts)
+	}
+}
+
+func TestClockThatIsAheadRepeatsNoAlertsAfterARestart(t *testing.T) {
+	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "mark")
+	hostileLog(t, dir)
+	p := newPanel(t, dir, mark)
+	hostileLog(t, dir, Event{T: time.Now().Add(30 * time.Second), Type: "lure", Placement: "web-01", Visitor: "v", IP: "192.0.2.1"})
+	p.catchUp()
+	if len(p.alerts) != 1 {
+		t.Fatalf("setup: %q", p.alerts)
+	}
+	p = newPanel(t, dir, mark)
+	p.catchUp()
+	if len(p.alerts) != 0 {
+		t.Errorf("a restart repeated them: %q", p.alerts)
+	}
+}

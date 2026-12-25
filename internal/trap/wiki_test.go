@@ -274,3 +274,116 @@ func BenchmarkWikiSearch(b *testing.B) {
 		(&wikiView{srv: &Server{}, now: wikiDay}).results("aws password ledger", i%1000000)
 	}
 }
+
+func TestWikiSameCredentialsAreTheSame(t *testing.T) {
+	wrong, n, example := 0, 0, ""
+	for svc := range wikiServices {
+		p := wikiPage{wikiAccess, svc, 0}
+		body := wikiAt(&Server{}, wikiDay, func(w *wikiView) { w.page(p) })
+		_, same, _ := strings.Cut(body, "<h2>Same credentials</h2>")
+		same, _, _ = strings.Cut(same, "</ul>")
+		for _, l := range linksOf(same) {
+			to, _ := wikiPageOf(strings.TrimPrefix(l, "/wiki/pages/"))
+			if n++; serviceOf(to.svc).prize.ID != serviceOf(svc).prize.ID {
+				wrong++
+				example = fmt.Sprintf("%s uses %s, %s uses %s", p.title(), serviceOf(svc).prize.Resource, to.title(), serviceOf(to.svc).prize.Resource)
+			}
+		}
+	}
+	if wrong > 0 {
+		t.Errorf("%d of %d links under \"Same credentials\" go to a page with other ones: %s", wrong, n, example)
+	}
+}
+
+// A record from before the rotation cannot know of it, but may have a note from after it.
+func TestWikiRecordsKnowNothingOfTheFuture(t *testing.T) {
+	early, late := 0, 0
+	for n := range wikiRecords {
+		p := wikiPage{wikiIncident, n % wikiServices, n}
+		if p.date().After(wikiDay) {
+			break
+		}
+		for l := range strings.Lines(wikiAt(&Server{}, wikiDay, func(w *wikiView) { w.page(p) })) {
+			if !strings.Contains(l, "/recovery/") {
+				continue
+			}
+			_, note, ok := strings.Cut(l, "Note of ")
+			if ok != p.date().Before(rotation) {
+				t.Fatalf("%s of %s says %s", p.title(), p.date().Format(time.DateOnly), l)
+			}
+			if ok {
+				early++
+				if note[:10] <= rotation.Format(time.DateOnly) || note[:10] > wikiDay.Format(time.DateOnly) {
+					t.Fatalf("a note of %s", note[:10])
+				}
+			} else {
+				late++
+			}
+		}
+	}
+	if early < 100 || late < 5 {
+		t.Errorf("%d older records and %d newer ones name a secret", early, late)
+	}
+	body := wikiAt(&Server{}, wikiDay, func(w *wikiView) { w.page(wikiPage{wikiAccess, 5, 0}) })
+	if _, edited, _ := strings.Cut(body, "<p>Edited "); edited[:10] < rotation.Format(time.DateOnly) {
+		t.Errorf("an access page was edited on %s, before the rotation it speaks of", edited[:10])
+	}
+}
+
+func TestWikiSearchByNameOfASecret(t *testing.T) {
+	w := &wikiView{srv: &Server{}, now: wikiDay}
+	for _, p := range prizes {
+		for _, q := range []string{p.Resource, p.ID + " password"} { // the second is the link in the standby notes
+			found, _ := w.results(q, 0)
+			right := 0
+			for _, x := range found {
+				if serviceOf(x.svc).prize.ID == p.ID {
+					right++
+				}
+			}
+			if right < len(found) || len(found) == 0 {
+				t.Errorf("%q: %d of %d pages are about a service that uses %s", q, right, len(found), p.Resource)
+			}
+		}
+	}
+}
+
+func TestWikiSearchRepeatsNothing(t *testing.T) {
+	w := &wikiView{srv: &Server{}, now: wikiDay}
+	seen, from, again := map[wikiPage]bool{}, 0, 0
+	for range 10 {
+		found, next := w.results("password login", from)
+		for _, p := range found {
+			if seen[p] {
+				again++
+			}
+			seen[p] = true
+		}
+		if from = next; next == 0 {
+			break
+		}
+	}
+	if again > 0 {
+		t.Errorf("%d results came twice in 10 pages", again)
+	}
+}
+
+func TestWikiSearchListsEveryHandover(t *testing.T) {
+	w := &wikiView{srv: &Server{}, now: wikiDay}
+	team := wikiTeams[0]
+	seen, from := map[wikiPage]bool{}, 0
+	for {
+		found, next := w.results(team+" handover runbook", from)
+		for _, p := range found {
+			seen[p] = true
+		}
+		if from = next; next == 0 || len(seen) > 100 {
+			break
+		}
+	}
+	for _, p := range w.handovers(0, 5) {
+		if !seen[p] {
+			t.Errorf("the search leaves out %s", p.link())
+		}
+	}
+}

@@ -160,7 +160,9 @@ func findLinks(text, own string) []string {
 		}
 	}
 	for _, m := range linkRE.FindAllString(text, linksEach*3) {
-		m = strings.TrimRight(m, ".:&?!]")
+		if m = strings.TrimRight(m, ".:&?!"); !strings.Contains(m, "[") { // which an IPv6 address has
+			m = strings.TrimRight(m, ".:&?!]")
+		}
 		if u, err := url.Parse(m); err == nil && u.Host != "" {
 			u.User = nil
 			add(clean(u.String(), 300), u.Hostname())
@@ -169,7 +171,7 @@ func findLinks(text, own string) []string {
 	for _, m := range devRE.FindAllStringSubmatch(text, linksEach) {
 		add(m[1]+":"+m[2], m[1])
 	}
-	for _, m := range bareRE.FindAllStringSubmatch(text, linksEach) {
+	for _, m := range bareRE.FindAllStringSubmatch(linkRE.ReplaceAllString(text, ""), linksEach) {
 		link := m[1]
 		if m[2] != "" {
 			link += ":" + m[2]

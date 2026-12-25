@@ -2,6 +2,7 @@ package trap
 
 import (
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -105,59 +106,147 @@ func TestDatabaseLoginIsOnlyOfferedWhenItWorks(t *testing.T) {
 	}
 }
 
-// TestDatabaseProtocol signs in and runs a prepared statement with a binary number.
-func TestDatabaseProtocol(t *testing.T) {
-	r := newRig(t, 1<<22)
+// pgClient is signed in to the fake database.
+type pgClient struct {
+	t testing.TB
+	net.Conn
+}
+
+func (c *pgClient) send(kind, body string) {
+	c.t.Helper()
+	_, err := c.Write(append(append([]byte(kind), be32(len(body)+4)...), body...))
+	must(c.t, err)
+}
+
+func (c *pgClient) until(end byte) (all string) {
+	c.t.Helper()
+	for {
+		var h [5]byte
+		if _, err := io.ReadFull(c, h[:]); err != nil {
+			c.t.Fatalf("%v after %.300q", err, all)
+		}
+		b := make([]byte, binary.BigEndian.Uint32(h[1:])-4)
+		_, err := io.ReadFull(c, b)
+		must(c.t, err)
+		all += string(h[:1]) + string(b)
+		if h[0] == end {
+			return all
+		}
+	}
+}
+
+// databaseClients starts the fake database and returns a function that signs in to it.
+func databaseClients(t testing.TB, r *rig) func() *pgClient {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer shut(l)
+	t.Cleanup(func() { shut(l) })
 	go func() { _ = r.srv.ServeDatabase(l) }()
-	c, err := net.Dial("tcp", l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer shut(c)
-	must(t, c.SetDeadline(time.Now().Add(10*time.Second)))
-	send := func(kind string, body string) {
-		_, err := c.Write(append(append([]byte(kind), be32(len(body)+4)...), body...))
-		must(t, err)
-	}
-	until := func(end byte) (all string) {
-		t.Helper()
-		for {
-			var h [5]byte
-			if _, err := io.ReadFull(c, h[:]); err != nil {
-				t.Fatalf("%v after %q", err, all)
-			}
-			b := make([]byte, binary.BigEndian.Uint32(h[1:])-4)
-			_, _ = io.ReadFull(c, b)
-			all += string(h[:1]) + string(b)
-			if h[0] == end {
-				return all
-			}
+	return func() *pgClient {
+		conn, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
 		}
+		t.Cleanup(func() { shut(conn) })
+		must(t, conn.SetDeadline(time.Now().Add(60*time.Second)))
+		c := &pgClient{t, conn}
+		c.send("", "\x04\xd2\x16\x2f")
+		var no [1]byte
+		if _, err := io.ReadFull(c, no[:]); err != nil || no[0] != 'N' {
+			t.Fatalf("TLS: %q", no)
+		}
+		c.send("", "\x00\x03\x00\x00user\x00"+databaseUser+"\x00database\x00platform\x00\x00")
+		c.until('R')
+		c.send("p", databaseBait+"\x00")
+		c.until('Z')
+		return c
 	}
-	send("", "\x04\xd2\x16\x2f")
-	var no [1]byte
-	if _, err := io.ReadFull(c, no[:]); err != nil || no[0] != 'N' {
-		t.Fatalf("TLS: %q", no)
-	}
-	send("", "\x00\x03\x00\x00user\x00"+databaseUser+"\x00database\x00platform\x00\x00")
-	until('R')
-	send("p", databaseBait+"\x00")
-	until('Z')
-	send("P", "\x00select id from customers where id = $1\x00\x00\x00")
-	send("D", "S\x00")
-	send("B", "\x00\x00\x00\x01\x00\x01\x00\x01\x00\x00\x00\x02\x03\xed\x00\x00")
-	send("E", "\x00\x00\x00\x00\x00")
-	send("S", "")
-	if got := until('Z'); !strings.Contains(got, "1005") || !strings.Contains(got, "SELECT 1") {
+}
+
+// TestDatabaseProtocol signs in and runs a prepared statement with a binary number.
+func TestDatabaseProtocol(t *testing.T) {
+	r := newRig(t, 1<<22)
+	c := databaseClients(t, r)()
+	c.send("P", "\x00select id from customers where id = $1\x00\x00\x00")
+	c.send("D", "S\x00")
+	c.send("B", "\x00\x00\x00\x01\x00\x01\x00\x01\x00\x00\x00\x02\x03\xed\x00\x00")
+	c.send("E", "\x00\x00\x00\x00\x00")
+	c.send("S", "")
+	if got := c.until('Z'); !strings.Contains(got, "1005") || !strings.Contains(got, "SELECT 1") {
 		t.Fatalf("%q", got)
 	}
 	if !strings.Contains(strings.Join(r.alerts, "\n"), "signed in to the fake database") {
 		t.Errorf("alerts: %v", r.alerts)
+	}
+}
+
+func TestHandedOverClaimHasAnAddress(t *testing.T) {
+	for base, want := range map[string]string{"": "http://escrow.internal/recovery/claims/", "http://tools.example.net/": "http://tools.example.net/recovery/claims/"} {
+		r := newRig(t, 1<<22)
+		r.srv.PublicURL = base
+		res, err := newDatabase(r).query("select note from escrow_claims")
+		if err != nil {
+			t.Fatal(err.message)
+		}
+		if note := res.rows[0][0]; !strings.Contains(note, "here: "+want) {
+			t.Errorf("with the address %q: %q", base, note)
+		}
+	}
+}
+
+// Client libraries ask for these when they connect.
+func TestDatabaseShowsItsSettings(t *testing.T) {
+	db := newDatabase(newRig(t, 1<<22))
+	for q, want := range map[string]string{
+		"show standard_conforming_strings":    "[standard_conforming_strings] [[on]]",
+		"show client_encoding":                "[client_encoding] [[UTF8]]",
+		"show datestyle":                      "[DateStyle] [[ISO, MDY]]",
+		"show time zone":                      "[TimeZone] [[Etc/UTC]]",
+		"show transaction isolation level":    "[transaction_isolation] [[read committed]]",
+		"select current_setting('port') as p": "[p] [[5432]]",
+	} {
+		res, err := db.query(q)
+		if err != nil {
+			t.Errorf("%s: %s", q, err.message)
+		} else if got := fmt.Sprint(res.cols, " ", res.rows); got != want {
+			t.Errorf("%s: %s, want %s", q, got, want)
+		}
+	}
+	if res, err := db.query("show all"); err != nil || len(res.rows) != len(settings) {
+		t.Errorf("show all: %v %v", res, err)
+	}
+	if _, err := db.query("show nonsense"); err == nil || err.code != "42704" {
+		t.Errorf("show nonsense: %v", err)
+	}
+	if settings[announced-1][0] != "in_hot_standby" {
+		t.Errorf("a client is told of the settings up to %s", settings[announced-1][0])
+	}
+}
+
+// Bound statements are kept with their parameters written out, 50 for each connection.
+func TestBoundStatementsStaySmall(t *testing.T) {
+	r := newRig(t, 1<<22)
+	dial := databaseClients(t, r)
+	before := heap()
+	const conns = 4
+	var all []*pgClient
+	for range conns {
+		c := dial()
+		all = append(all, c)
+		c.send("P", "s\x00"+strings.Repeat("$1", 8000)+"\x00\x00\x00")
+		value := strings.Repeat("x", 15000)
+		for i := range 50 {
+			c.send("B", fmt.Sprintf("p%d\x00s\x00\x00\x00\x00\x01", i)+string(be32(len(value)))+value+"\x00\x00")
+		}
+		c.send("S", "")
+	}
+	for _, c := range all {
+		c.until('Z')
+	}
+	each := int64(heap()-before) / conns
+	if each*maxConnsPerAddr > 400<<20 {
+		t.Errorf("%d KB for each connection, and one address may have %d of them", each>>10, maxConnsPerAddr)
 	}
 }
 
@@ -189,4 +278,91 @@ func FuzzDatabase(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A visitor that comes back must find the rows it has seen as they were.
+func TestMadeUpRowsKeepTheirDates(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	later := map[string]bool{}
+	for _, x := range (&database{srv: &Server{Shell: true}, now: now.AddDate(0, 0, 40)}).tables() {
+		if x.name != "escrow_claims" {
+			for _, row := range x.rows() {
+				later[x.name+strings.Join(row, "|")] = true
+			}
+		}
+	}
+	for _, x := range (&database{srv: &Server{Shell: true}, now: now}).tables() {
+		if x.name == "escrow_claims" {
+			continue
+		}
+		rows, lost := x.rows(), 0
+		for _, row := range rows {
+			if !later[x.name+strings.Join(row, "|")] {
+				lost++
+			}
+		}
+		if want := map[string]int{"audit_log": 160}[x.name]; lost != want { // it keeps 45 days
+			t.Errorf("%s: %d of %d rows were not there 40 days later, want %d", x.name, lost, len(rows), want)
+		}
+	}
+}
+
+func TestAuditLogIsInOrder(t *testing.T) {
+	for _, x := range (&database{srv: &Server{}, now: start.Add(time.Minute)}).tables() {
+		if x.name != "audit_log" {
+			continue
+		}
+		rows := x.rows()
+		for i, row := range rows[1:] {
+			if row[1] <= rows[i][1] || row[1] >= start.Format(time.DateOnly) {
+				t.Errorf("%q comes after %q", row, rows[i])
+			}
+		}
+	}
+}
+
+// What libpq's PQexecParams, psycopg 3, pgx and JDBC send: parse, bind, describe, execute, sync.
+func TestFailedPreparedStatementsAreLogged(t *testing.T) {
+	r := newRig(t, 1<<22)
+	c := databaseClients(t, r)()
+	for _, q := range []string{"select 1", "drop table customers", "select pg_read_file('/etc/passwd')", "copy x from program 'id'"} {
+		c.send("P", "\x00"+q+"\x00\x00\x00")
+		c.send("B", "\x00\x00\x00\x00\x00\x00\x00\x00")
+		c.send("D", "P\x00")
+		c.send("E", "\x00\x00\x00\x00\x00")
+		c.send("S", "")
+		c.until('Z')
+		logged := false
+		for _, e := range r.locked() {
+			logged = logged || e.Type == "query" && e.Body == q
+		}
+		if !logged {
+			t.Errorf("%q was answered and is not in the log", q)
+		}
+	}
+}
+
+// Correct queries may get the right answer or the timeout, but no wrong answer and no error
+// that says the query is wrong. See the comment of errTimeout.
+func TestCorrectQueries(t *testing.T) {
+	db := newDatabase(newRig(t, 1<<22))
+	for q, rows := range map[string]int{
+		"select distinct plan from customers":                  4,
+		"select id from customers limit all":                   412,
+		"select distinct plan from customers limit 3 offset 2": 2,
+		"select count(*) from customers limit 0":               0,
+		"select count(*) from customers offset 1 row":          0,
+		"select company as c from customers order by c":        412,
+		"select id from customers order by random() limit 1":   1,
+		"select id from customers where lower(country) = 'de'": -1,
+		"select id from customers where length(company) > 3":   412,
+	} {
+		res, err := db.query(q)
+		switch {
+		case err != nil && err != errTimeout:
+			t.Errorf("%q: %s %s", q, err.code, err.message)
+		case err == nil && rows >= 0 && len(res.rows) != rows:
+			t.Errorf("%q: %d rows, want %d", q, len(res.rows), rows)
+		}
+	}
 }

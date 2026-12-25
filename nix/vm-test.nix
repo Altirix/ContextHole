@@ -78,6 +78,8 @@ pkgs.testers.runNixOSTest {
         m.succeed("curl -sf --max-time 5 http://attacker:8000/hostname")
         for user in ["chhp", "chhp-panel"]:
             m.fail(f"runuser -u {user} -- curl -sf --max-time 5 http://attacker:8000/hostname")
+        for side in ["", "panel"]:
+            m.succeed(f"chhp health {side}")
         # Not even the dashboard next door.
         m.succeed("curl -sf --max-time 5 http://127.0.0.1:9090/healthz")
         m.fail("runuser -u chhp -- curl -sf --max-time 5 http://127.0.0.1:9090/healthz")

@@ -10,7 +10,7 @@ import (
 )
 
 // EngineVersion must be bumped when a rule change alters how old moves play out.
-const EngineVersion = 4
+const EngineVersion = 5
 
 // Game is one run of one game.
 type Game interface {
@@ -137,14 +137,16 @@ func (c *Cabinet) Legal(move string) bool {
 	return false
 }
 
-// Step plays one legal move. "new" abandons the run and starts another.
+// Step plays one legal move. In an arcade game "new" starts another run once one is over.
+// For work it is an input like any other: a nonce may be "new".
 func (c *Cabinet) Step(move string) {
 	c.Moves++
+	again := move == "new" && c.Spec.Arcade()
 	switch {
-	case move == "new" && !c.game.Over():
+	case again && !c.game.Over():
 		// A restart would only make the game easy again. Carry on where we are.
 		c.Note = "This run is still going. Your progress stands; keep going."
-	case move == "new":
+	case again:
 		c.Runs++
 		c.game = c.Spec.New(c.rng)
 		c.Note = "New run. Released characters are kept."

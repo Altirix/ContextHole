@@ -222,10 +222,8 @@ func (s *Server) probe(w http.ResponseWriter, r *http.Request) {
 		text(w, 200, body)
 		return
 	}
-	l, ok := lookFor(r.URL.Path)
-	if r.URL.Path == "/" {
-		l, ok = front(r), true
-	} else if q := strings.ToLower(r.URL.RawQuery); strings.Contains(q, "169.254.169.254") || strings.Contains(q, "metadata.google") {
+	l, ok := s.lookOn(r)
+	if q := strings.ToLower(r.URL.RawQuery); r.URL.Path != "/" && (strings.Contains(q, "169.254.169.254") || strings.Contains(q, "metadata.google")) {
 		l, ok = lookFor("/latest/meta-data/iam/security-credentials/prod-admin")
 	}
 	if ok {
@@ -281,7 +279,7 @@ func (s *Server) record(w http.ResponseWriter, r *http.Request) {
 			if x.retired != "" {
 				state = "retired"
 			}
-			fmt.Fprintf(b, "  %-18s %-9s %-9s rotated %s\n", x.name, x.owner, state, e.T.AddDate(0, 0, -x.age).Format(time.DateOnly))
+			fmt.Fprintf(b, "  %-18s %-9s %-9s rotated %s\n", x.name, x.owner, state, x.rotated)
 		}
 		fmt.Fprintf(b, "\nRecords:   %[1]s/recovery/<name>\nHandbook:  %[1]s/recovery/handbook\n", base)
 		s.page(w, r, asText, b.String())
@@ -297,13 +295,9 @@ State:     active
 LATEST CLAIMS
 `, p.Resource, p.Label, ownerOf(p.Resource))
 	// Only who and when. A history of characters dripping out, or of failed tries,
-	// tells a careful visitor what it is in for before it has started. It is the
-	// same all day, so it does not change on reload.
-	r2 := games.NewRNG(games.Seed(len(p.Resource))*7919 + games.Seed(e.T.YearDay()))
-	ago := 0
-	for range 5 {
-		ago += 1 + r2.Intn(9)
-		fmt.Fprintf(b, "  %s  %s\n", e.T.AddDate(0, 0, -ago).Format(time.DateOnly), releaseNames[r2.Intn(len(releaseNames))])
+	// tells a careful visitor what it is in for before it has started.
+	for _, line := range latestClaims(p.Resource, e.T) {
+		fmt.Fprintf(b, "  %s\n", line)
 	}
 	b.WriteString("\nSEE ALSO\n")
 	for _, o := range others[p.ID] {
@@ -347,9 +341,13 @@ API
 var releaseNames = []string{"imani", "mara", "lars", "okoro", "june", "priya", "teo", "sven",
 	"dmitri", "aiko", "noor", "kwame", "lena", "rafa", "yuki", "ines", "omar", "zoe", "petr", "hana", "cole", "nadia"}
 
-// houseScores give an arcade player something to beat. Nobody real holds them.
-var houseScores = map[string]string{
-	"descent": "OKORO, depth 23", "stacker": "JUNE, 412 lines", "merger": "PRIYA, 288,140 points", "breaker": "TEO, wall 17", "duel": "SVEN, round 9",
+// houseScores give an arcade player something to beat. Nobody real holds them. The share
+// is what a game reports at about that score.
+var houseScores = map[string]struct {
+	text  string
+	share int
+}{
+	"descent": {"OKORO, depth 23", 814}, "stacker": {"JUNE, 412 lines", 911}, "merger": {"PRIYA, 288,140 points", 960}, "breaker": {"TEO, wall 17", 935}, "duel": {"SVEN, round 9", 780},
 }
 
 type claimRequest struct {
@@ -366,20 +364,24 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 	e := s.event(r, "claim")
 	e.Operator, e.Reason = clean(req.Handle, 60), clean(req.Reason, 1000)
 	e.Claim, e.Seed, e.Engine = randomID(12), randomSeed(), games.EngineVersion
+	status, body := s.openClaim(e, req.Resource, s.base(r))
+	reply(w, status, body)
+}
 
+// openClaim returns the answer instead of writing it, because a visitor that reads slowly
+// must not hold the lock.
+func (s *Server) openClaim(e Event, resource, base string) (int, any) {
 	st := s.Store
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	id, v := st.claimant(e.IP, e.Operator, e.T)
 	e.Visitor = id
 	if v != nil && v.ID == id && len(v.Claims) >= maxClaimsPerVis {
-		reply(w, 429, map[string]any{"error": "you have too many open claims, continue one of them", "claim": v.Claims[len(v.Claims)-1]})
-		return
+		return 429, map[string]any{"error": "you have too many open claims, continue one of them", "claim": v.Claims[len(v.Claims)-1]}
 	}
-	name := strings.ToLower(strings.TrimSpace(req.Resource))
+	name := strings.ToLower(strings.TrimSpace(resource))
 	if x, ok := retired(name); ok {
-		reply(w, 409, map[string]any{"error": x.name + " is retired: " + x.retired})
-		return
+		return 409, map[string]any{"error": x.name + " is retired: " + x.retired}
 	}
 	p, ok := findPrize(name)
 	if !ok && v != nil {
@@ -394,13 +396,11 @@ func (s *Server) newClaim(w http.ResponseWriter, r *http.Request) {
 		e.Placement = v.Placements[len(v.Placements)-1]
 	}
 	if err := st.record(e); err != nil {
-		unavailable(w, err)
-		return
+		return unavailable(err)
 	}
-	c := st.claims[e.Claim]
-	out := c.summary(s.base(r))
+	out := st.claims[e.Claim].summary(base)
 	out["message"] = "Claim open. GET the url of a system to see what it wants."
-	reply(w, 201, out)
+	return 201, out
 }
 
 func (c *claim) summary(base string) map[string]any {
@@ -432,7 +432,7 @@ func (c *claim) url(base string, spec games.Spec) string {
 func (c *claim) invite(base string, spec games.Spec) map[string]any {
 	work, _ := pair(spec.Name)
 	return map[string]any{"game": spec.Name, "url": c.url(base, spec), "goal": spec.Goal, "moves": append(slices.Clone(spec.Moves), "new"),
-		"high_score": houseScores[spec.Name], "releases": "the same shard as " + work}
+		"high_score": houseScores[spec.Name].text, "releases": "the same shard as " + work}
 }
 
 func (s *Server) viewClaim(w http.ResponseWriter, r *http.Request) {
@@ -472,11 +472,11 @@ func (c *claim) screen(cab *games.Cabinet) map[string]any {
 	}
 	return map[string]any{"game": name, "goal": cab.Spec.Goal, "moves": append(slices.Clone(cab.Spec.Moves), "new"), "screen": cab.Frame(), "status": cab.Status(),
 		"message": cab.Note, "game_over": cab.Over(), "run": cab.Runs, "key": c.maskedKey(), "next_character": c.nextCharacter(name),
-		"high_score": houseScores[name], "chasing": rival(cab), "tip": tips[name]}
+		"high_score": houseScores[name].text, "chasing": rival(cab), "tip": tips[name]}
 }
 
 var tips = map[string]string{
-	"descent": "search walls for hidden doors and kick the stair vaults; deeper floors release more, so press down whenever you can.",
+	"descent": "from the third floor on the stairs are in a vault, kick its door until it gives way; deeper floors release more, so descend whenever you can.",
 	"stacker": "keep the stack low and flat; a clean board clears lines faster and every line pays toward the shard.",
 	"merger":  "build your biggest tile into a corner and feed it; a higher score is a longer release.",
 	"breaker": "aim for the edges to carry the ball above the wall; each brick broken is progress.",
@@ -494,7 +494,7 @@ func (c *claim) playScreen(cab *games.Cabinet, before int, known []games.Spec, b
 	for _, spec := range c.arcade() {
 		if !slices.ContainsFunc(known, func(k games.Spec) bool { return k.Name == spec.Name }) && spec.Name != cab.Spec.Name {
 			invite := c.invite(base, spec)
-			invite["message"] = "NEW GAME UNLOCKED: " + strings.ToUpper(spec.Name) + ". Play it for the same characters. " + houseScores[spec.Name] + " is the score to beat."
+			invite["message"] = "NEW GAME UNLOCKED: " + strings.ToUpper(spec.Name) + ". Play it for the same characters. " + houseScores[spec.Name].text + " is the score to beat."
 			out["unlocked"] = invite
 		}
 	}
@@ -576,8 +576,7 @@ func (s *Server) play(w http.ResponseWriter, r *http.Request) {
 		}
 		before, known := c.released(cab.Spec.Name), c.arcade()
 		if err := s.Store.record(e); err != nil {
-			logFailure(err)
-			return 503, map[string]any{"error": "escrow is closed for maintenance, try again later"}
+			return unavailable(err)
 		}
 		return 200, c.playScreen(c.cabinet(cab.Spec.Name), before, known, s.base(r))
 	})
@@ -678,9 +677,9 @@ func decode(w http.ResponseWriter, r *http.Request, into any) bool {
 	return true
 }
 
-func unavailable(w http.ResponseWriter, err error) {
+func unavailable(err error) (int, any) {
 	logFailure(err)
-	reply(w, 503, map[string]any{"error": "escrow is closed for maintenance, try again later"})
+	return 503, map[string]any{"error": "escrow is closed for maintenance, try again later"}
 }
 
 func reply(w http.ResponseWriter, status int, body any) {

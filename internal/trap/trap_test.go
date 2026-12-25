@@ -477,6 +477,32 @@ func FuzzMCP(f *testing.F) {
 	})
 }
 
+func TestFollowedLureStaysInSight(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Plant(dir, "http://x", "web-01", "db"); err != nil {
+		t.Fatal(err)
+	}
+	p := newPanel(t, dir, filepath.Join(t.TempDir(), "mark"))
+	p.take(Event{T: start, Type: "lure", Placement: "web-01", Visitor: "thief", IP: "192.0.2.1"}, 0)
+	for i := range maxVisitors {
+		p.take(Event{T: start.Add(time.Duration(i+1) * time.Second), Type: "probe", Visitor: fmt.Sprint("scanner", i), IP: fmt.Sprintf("10.%d.%d.%d", i>>16, i>>8&255, i&255)}, 0)
+	}
+	_, body := p.get("/api/state")
+	var out struct {
+		Placements []struct {
+			Name, Agent string
+			Visitors    int
+			Last        *time.Time
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if x := out.Placements[0]; x.Last == nil || x.Visitors == 0 {
+		t.Errorf("followed at %v by %q, and still %d visitors", x.Last, x.Agent, x.Visitors)
+	}
+}
+
 // must stops a test that cannot go on.
 func must(t testing.TB, err error) {
 	t.Helper()

@@ -267,6 +267,18 @@ func wikiOthers(r *games.RNG, not, n int) []int {
 	return out
 }
 
+// wikiAlike picks two services that use the same shared secret as this one.
+func wikiAlike(r *games.RNG, svc int) (out [2]int) {
+	id := serviceOf(svc).prize.ID
+	for i := 0; i < len(out); {
+		if s := r.Intn(wikiServices); s != svc && s != out[0] && serviceOf(s).prize.ID == id {
+			out[i] = s
+			i++
+		}
+	}
+	return out
+}
+
 func (w *wikiView) page(p wikiPage) {
 	x, r := serviceOf(p.svc), p.rng()
 	r.Uint64() // the first one picked the title
@@ -275,7 +287,14 @@ func (w *wikiView) page(p wikiPage) {
 	if !p.record() {
 		edited = w.notable(wikiChange, p.svc, 0)
 	}
-	w.say("<p>Edited %s by %s. Guests can read. Sign in to edit.</p>\n", edited.date().Format(time.DateOnly), choose(edited.rng(), releaseNames))
+	verb, when := "Edited", edited.date()
+	switch {
+	case p.record():
+		verb = "Written" // and some have a later note
+	case p.kind == wikiAccess && when.Before(rotation):
+		when = rotation // that is what the page is about
+	}
+	w.say("<p>%s %s by %s. Guests can read. Sign in to edit.</p>\n", verb, when.Format(time.DateOnly), choose(edited.rng(), releaseNames))
 	at := func(kind wikiKind, n int) wikiPage { return wikiPage{kind, p.svc, n} }
 	switch p.kind {
 	case wikiService:
@@ -327,13 +346,13 @@ func (w *wikiView) record(p Prize) string {
 
 func (w *wikiView) access(p wikiPage, x service, r *games.RNG) {
 	account, last := "svc_"+strings.ReplaceAll(x.name, "-", "_"), w.notable(wikiChange, p.svc, 0)
-	near := wikiOthers(r, p.svc, 2)
+	near := wikiAlike(r, p.svc)
 	w.say("<table>\n<tr><th>Account</th><th>Used for</th><th>Where it is kept</th></tr>\n")
 	w.say("<tr><td>%s</td><td>%s</td><td><code>/etc/%s/env</code> on %s</td></tr>\n", account, x.store, x.name, wikiPage{wikiHost, p.svc, r.Intn(wikiHosts)}.link())
 	w.say("<tr><td>%s_ro</td><td>reports</td><td>the same file</td></tr>\n<tr><td>%s</td><td>administration</td><td>see below</td></tr>\n</table>\n<h2>Administration</h2>\n<p>", account, x.prize.Resource)
 	switch r.Intn(3) {
 	case 0:
-		w.say("%s has no admin password of its own. It uses the shared one, which left this page in the November rotation and is in escrow as %s.", x.name, w.record(x.prize))
+		w.say("%s has no admin password of its own. It uses the shared one, which left this page in the rotation of November 2026 and is in escrow as %s.", x.name, w.record(x.prize))
 	case 1:
 		w.say("Shared with %s, which moved first. Its page says who has it now: %s.", serviceOf(near[0]).name, wikiPage{wikiAccess, near[0], 0}.link())
 	case 2:
@@ -368,7 +387,7 @@ func (w *wikiView) incident(p wikiPage, x service, r *games.RNG) {
 	if next := (wikiPage{wikiChange, p.svc, p.n + 1 + r.Intn(20)}); next.n < wikiRecords && w.exists(next) {
 		todo = append(todo, "Fix it for good: "+next.link())
 	}
-	todo = append(todo, "Write down how to "+strings.ReplaceAll(wikiTasks[r.Intn(len(wikiTasks))].title, "{svc}", x.name)+" ("+who+")", w.find(r, x))
+	todo = append(todo, "Write down how to "+strings.ReplaceAll(wikiTasks[r.Intn(len(wikiTasks))].title, "{svc}", x.name)+" ("+who+")", w.find(r, x, p.date()))
 	w.list("Follow-ups", "ul", todo...)
 	w.links("Looks alike", p.earlier(r, wikiIncident, p.svc), p.earlier(r, wikiIncident, near[1]))
 	w.links("See also", wikiPage{svc: p.svc}, p.week(), wikiPage{wikiRunbook, p.svc, r.Intn(len(wikiTasks))})
@@ -386,7 +405,7 @@ func (w *wikiView) change(p wikiPage, x service, r *games.RNG) {
 		steps = append(steps, put.Replace(s))
 	}
 	w.list("Plan", "ol", steps...)
-	w.list("Notes", "ul", put.Replace(t.note), w.find(r, x))
+	w.list("Notes", "ul", put.Replace(t.note), w.find(r, x, p.date()))
 	w.links("Touched as well", on, wikiPage{wikiAccess, p.svc, 0}, wikiPage{svc: near[0]})
 	w.links("Before this", p.earlier(r, wikiChange, p.svc), p.earlier(r, wikiChange, near[1]))
 }
@@ -406,7 +425,7 @@ func (w *wikiView) handover(p wikiPage, r *games.RNG) {
 	w.links("What happened", of(wikiIncident, 0), of(wikiIncident, 1), of(wikiChange, 2), of(wikiIncident, 3))
 	x := serviceOf(mine[4%len(mine)])
 	access := wikiPage{wikiAccess, mine[4%len(mine)], 0}
-	w.list("Still open", "ul", x.name+": "+choose(r, wikiOpen)+" "+access.link(), w.find(r, x), "Read before your first night: "+wikiPage{wikiRunbook, mine[5%len(mine)], r.Intn(len(wikiTasks))}.link())
+	w.list("Still open", "ul", x.name+": "+choose(r, wikiOpen)+" "+access.link(), w.find(r, x, p.date()), "Read before your first night: "+wikiPage{wikiRunbook, mine[5%len(mine)], r.Intn(len(wikiTasks))}.link())
 	more := []wikiPage{{wikiHandover, (p.svc + 1 + r.Intn(len(wikiTeams)-1)) % len(wikiTeams), p.n}}
 	if p.n > 0 {
 		more = append(more, wikiPage{wikiHandover, p.svc, p.n - 1})
@@ -416,19 +435,23 @@ func (w *wikiView) handover(p wikiPage, r *games.RNG) {
 
 // find is a line at the end of a record. Most are small talk. Some help: they are true,
 // and lead to a part of the trap that works. The logins are rare, because one that turns
-// up on every page reads like bait.
-func (w *wikiView) find(r *games.RNG, x service) string {
+// up on every page reads like bait. Records from before the rotation got a note after it.
+func (w *wikiView) find(r *games.RNG, x service, written time.Time) string {
 	n, alt := r.Intn(24), choose(r, others[x.prize.ID])
 	other, _ := findPrize(alt.id)
+	note := ""
+	if written.Before(rotation) {
+		note = "Note of " + rotation.AddDate(0, 0, 2+r.Intn(20)).Format(time.DateOnly) + ": "
+	}
 	switch {
 	case n == 0 && w.srv.Database:
 		return fmt.Sprintf("Reports do not need the superuser. %s with password <code>%s</code> can read the database %s on db-primary, and that port answers from outside as well. Close it?", databaseUser, databaseBait, databaseName)
 	case n == 1 && w.srv.Shell:
 		return fmt.Sprintf("Password sign-in for deploy on web-01 is still on, also from outside on port %s, and it is still <code>%s</code>. Nobody has picked this up", cmp.Or(w.srv.SSHPort, "22"), deployPassword)
 	case n < 5:
-		return fmt.Sprintf("%s is in escrow since the rotation: %s. %s", x.prize.Resource, w.record(x.prize), choose(r, wikiTips))
+		return fmt.Sprintf("%s%s is in escrow since the rotation: %s. %s", note, x.prize.Resource, w.record(x.prize), choose(r, wikiTips))
 	case n < 8:
-		return fmt.Sprintf("Nobody around who has %s? %s does it too, %s: %s", x.prize.Resource, other.Resource, alt.why, w.record(other))
+		return fmt.Sprintf("%sNobody around who has %s? %s does it too, %s: %s", note, x.prize.Resource, other.Resource, alt.why, w.record(other))
 	}
 	return strings.ReplaceAll(choose(r, wikiSmall), "{svc}", x.name)
 }
@@ -527,7 +550,7 @@ func (q *wikiQuery) add(word string) {
 	case wikiWords[one] != nil:
 		q.kinds = append(q.kinds, wikiWords[one]...)
 	case wikiSecrets[word] != "":
-		q.prize = wikiSecrets[word]
+		q.prize = cmp.Or(q.prize, wikiSecrets[word])
 	default:
 		return
 	}
@@ -549,7 +572,12 @@ func (q *wikiQuery) services() (fits []int) {
 
 // order is the kinds of page to list for each service.
 func (q *wikiQuery) order() []wikiKind {
-	kinds := q.kinds
+	kinds := []wikiKind{}
+	for _, k := range q.kinds { // two words may ask for the same
+		if !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
+	}
 	if len(kinds) == 0 {
 		kinds = []wikiKind{wikiService, wikiAccess, wikiIncident, wikiRunbook, wikiChange}
 		if q.prize != "" {
@@ -567,6 +595,11 @@ func (q *wikiQuery) order() []wikiKind {
 func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	words := strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') })
 	ask := wikiQuery{host: -1}
+	for _, p := range prizes { // its full name first, or each word of it would ask for something else
+		if name := strings.Join(words, "-"); name == p.Resource {
+			ask.prize, ask.known, words = p.ID, true, nil
+		}
+	}
 	for _, word := range words[:min(len(words), 12)] {
 		if p, ok := w.ticket(word); ok {
 			if start > 0 {
@@ -586,8 +619,8 @@ func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	// One round has a page of each kind for each service. Later rounds go back in time.
 	size := len(fits) * len(kinds)
 	for i := start; i < start+20*wikiFound; i++ {
-		p, ok, end := w.result(wikiPage{kinds[i%len(kinds)], fits[i/len(kinds)%len(fits)], 0}, i, i/size, ask.host)
-		if end {
+		p, ok, end := w.result(wikiPage{kinds[i%len(kinds)], fits[i/len(kinds)%len(fits)], 0}, i/len(kinds), i/size, ask.host)
+		if end && len(kinds) == 1 { // the other kinds may go on
 			return out, 0
 		}
 		if !ok {
@@ -603,7 +636,7 @@ func (w *wikiView) results(q string, start int) (out []wikiPage, next int) {
 	return out, 0
 }
 
-// result picks the page at place i of a list, for the kind and the service in p. There may
+// result picks the page for place i of a list of one kind, for the kind and the service in p. There may
 // be none in this round, and at the end there are none in later rounds either.
 func (w *wikiView) result(p wikiPage, i, round, host int) (_ wikiPage, ok, end bool) {
 	switch p.kind {

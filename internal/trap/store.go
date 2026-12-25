@@ -166,6 +166,7 @@ type visitor struct {
 	Prints    []string // of its TLS and SSH clients
 	SSHKeys   []string // offered for signing in
 	sent      []uint32 // sets of headers that are logged
+	untold    bool     // the event with its edition was deleted, so the next one has it again
 	headersAt int64    // where the last of them is in the log, plus 1
 	words     []uint64 // passwords it tried, as hashes
 }
@@ -285,8 +286,10 @@ func (s *Store) Close() error { return s.log.Close() }
 
 // record logs and applies an event. The caller holds the lock.
 func (s *Store) record(e Event) error {
-	if s.visitors[e.Visitor] == nil {
+	if v := s.visitors[e.Visitor]; v == nil {
 		e.Edition, e.Opening = Edition, s.open(e)
+	} else if v.untold {
+		e.Edition, e.Opening = v.Edition, v.Opening
 	}
 	if sc := s.scene(s.visitors[e.Visitor]); sc != nil && e.Type != "scenario" && sc.finds(e) {
 		e.Scenario = sc.Name
@@ -320,6 +323,7 @@ func (s *Store) record(e Event) error {
 	s.size += int64(n)
 	s.dated(e.T)
 	s.take(e, at)
+	s.visitors[e.Visitor].untold = false
 	s.cast(s.visitors[e.Visitor], e)
 	return nil
 }
@@ -344,11 +348,15 @@ func (s *Store) take(e Event, at int64) {
 	}
 	s.apply(e, at)
 	s.raise(before, *s.visitors[e.Visitor], e)
-	if !s.warned && s.filled() > s.maxSize/5*4 {
+	if s.link == nil && !s.warned && s.nearlyFull() { // with a link, watch looks at this
 		s.warned = true
-		s.alert("trap", "The event log is 80% full. New games stop when it is full", Event{T: e.T})
+		s.alert("trap", logNearlyFull, Event{T: e.T})
 	}
 }
+
+const logNearlyFull = "The event log is 80% full. New games stop when it is full"
+
+func (s *Store) nearlyFull() bool { return s.filled() > s.maxSize/5*4 }
 
 // filled is the size of the trap's own log. A copy of it may hold more.
 func (s *Store) filled() int64 {
@@ -438,6 +446,9 @@ func (s *Store) apply(e Event, at int64) {
 		v = &visitor{ID: e.Visitor, Name: alias(e.Visitor), First: e.T, Last: e.T, Edition: e.Edition, Opening: e.Opening}
 		s.visitors[e.Visitor] = v
 	}
+	if v.Edition == 0 { // its first event may be deleted, and then a later one tells this
+		v.Edition, v.Opening = e.Edition, e.Opening
+	}
 	if s.follows && s.indexed < maxIndexed {
 		s.indexed++
 		v.at = append(v.at, at)
@@ -470,7 +481,7 @@ func (s *Store) apply(e Event, at int64) {
 		s.unsealed(v, e)
 	case "lure", "probe":
 		// A player that goes back to the records is checking whether anyone ever finishes.
-		if len(v.Claims) > 0 && v.Moves > 0 && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
+		if len(v.Claims) > 0 && v.Moves > 0 && route(e) == "records" && strings.HasPrefix(e.Path, "/recovery/") && e.Path != "/recovery/handbook" {
 			s.doubted(v, "went back to the records during a task")
 		}
 	}
@@ -544,7 +555,7 @@ func (s *Store) moved(v *visitor, e Event, at int64) {
 	}
 	best, solved := cab.Best(), cab.Solved()
 	for _, m := range e.Moves {
-		if m == "new" && !cab.Over() {
+		if m == "new" && cab.Spec.Arcade() && !cab.Over() {
 			c.owed = true
 			v.Doubt = cmp.Or(v.Doubt, "started a task over that was going fine")
 		}
@@ -561,8 +572,10 @@ func (s *Store) moved(v *visitor, e Event, at int64) {
 		}
 	}
 	c.temper.judge(cab.Spec.Arcade(), tries, cab.Solved()-solved)
-	if c.misses += tries; cab.Solved() > solved {
+	if cab.Solved() > solved {
 		c.misses = 0
+	} else if !cab.Spec.Arcade() {
+		c.misses += tries
 	}
 	if c.owed && cab.Best() > best && c.bonus[e.Cabinet] == 0 && len(c.bonus) < maxBonuses {
 		c.bonus[e.Cabinet], c.owed = bonusSize, false
@@ -655,6 +668,11 @@ func (s *Store) evict(keep string) {
 	})
 	for _, v := range idle[:min(len(idle), max(1, len(idle)/4))] {
 		for _, id := range v.Claims {
+			if c := s.claims[id]; c != nil {
+				for _, t := range c.tracks {
+					s.indexed -= len(t.at)
+				}
+			}
 			delete(s.claims, id)
 		}
 		s.indexed -= len(v.at)
@@ -816,8 +834,12 @@ func (c *claim) released(name string) int {
 	return min(most, c.head+firstReveal+most*c.progress(name)/1000+c.bonus[work]+c.bonus[arcade])
 }
 
-// nextCharacter turns progress into a reward that always looks close.
+// nextCharacter turns progress into a reward that always looks close. A shard that got a
+// head start gives out its last character early. After that it only gets closer.
 func (c *claim) nextCharacter(name string) string {
+	if c.released(name) == shardLen-withheldPerShard {
+		return fmt.Sprintf("%d%% of the way to the next character", c.progress(name)/10)
+	}
 	return fmt.Sprintf("%d%% of the way to the next character", (shardLen-withheldPerShard)*c.progress(name)%1000/10)
 }
 
@@ -902,16 +924,19 @@ func (c *claim) knows(name string) bool {
 
 // rival is a name just ahead on the board, so there is always someone to beat.
 func rival(cab *games.Cabinet) string {
-	who, _, _ := strings.Cut(houseScores[cab.Spec.Name], ",")
+	house := houseScores[cab.Spec.Name]
+	who, _, _ := strings.Cut(house.text, ",")
 	switch b := cab.Best(); {
 	case b == 0:
 		return who + " is ahead here."
-	case b < 700:
+	case b < house.share*3/4:
 		return "Closing on " + who + "."
-	case b < 950:
+	case b < house.share*19/20:
 		return "Almost level with " + who + "."
+	case b <= house.share:
+		return "You are about to pass " + who + "."
 	}
-	return "You are about to pass " + who + "."
+	return "You have passed " + who + "."
 }
 
 const maxListed = 20

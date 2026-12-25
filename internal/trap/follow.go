@@ -171,7 +171,7 @@ type Follower struct {
 	starts []time.Time // of the trap, in the last hour
 	told   time.Time   // when an alert last said that it starts too often
 	blind  bool        // the log could not be read
-	linked bool        // the link was read before
+	lost   time.Time   // when the server last lost events, as far as an alert said so
 	bad    int
 	skip   bool // in the middle of a line that is too long
 }
@@ -180,13 +180,19 @@ type Follower struct {
 // has seen, so that a restart does not repeat an alert, and what happened in between
 // still raises one. Alerts that waited to be posted when it stopped are only in the journal.
 func Follow(dir, mark string, alert func(kind, text string, e Event)) *Follower {
-	f := &Follower{dir: dir, mark: mark, alert: alert, first: time.Now(), since: time.Now()}
-	if b, err := os.ReadFile(filepath.Clean(mark)); err == nil {
-		if t, err := time.Parse(time.RFC3339Nano, string(bytes.TrimSpace(b))); err == nil && t.Before(f.since) {
+	now := time.Now()
+	f := &Follower{dir: dir, mark: filepath.Clean(mark), alert: alert, first: now, since: now}
+	b, err := os.ReadFile(f.mark)
+	if err == nil {
+		if t, err := time.Parse(time.RFC3339Nano, string(bytes.TrimSpace(b))); err == nil && t.Before(f.since.Add(pulseLate)) {
 			f.since = t
 		}
+	} else if errors.Is(err, fs.ErrNotExist) { // or the next start would not know that this one was here
+		if err := os.WriteFile(filepath.Clean(mark), []byte(now.Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
+			slog.Error("could not write down what was seen", "err", err)
+		}
 	}
-	f.saved = f.since
+	f.saved, f.lost = f.since, f.since
 	f.Store = f.empty()
 	return f
 }
@@ -273,7 +279,7 @@ func (f *Follower) reset() {
 	f.since = f.saved // or a log that is replaced again and again would repeat its alerts
 	n := f.empty()
 	s := f.Store
-	s.log, s.size, s.visitors, s.byIP, s.claims, s.hits, s.spent, s.days, s.warned = nil, 0, n.visitors, n.byIP, n.claims, n.hits, n.spent, n.days, false
+	s.log, s.size, s.visitors, s.byIP, s.claims, s.hits, s.spent, s.days, s.warned = nil, 0, n.visitors, n.byIP, n.claims, n.hits, n.spent, n.days, s.warned && s.link != nil
 	s.latest, s.links, s.indexed, f.skip = nil, nil, 0, false
 }
 
@@ -305,7 +311,7 @@ func (f *Follower) read(now time.Time, most int64) error {
 			}
 			continue
 		}
-		if e.T.After(latest) && !e.T.After(now) {
+		if e.T.After(latest) && !e.T.After(now.Add(pulseLate)) { // the trap's clock may be a little ahead
 			latest = e.T
 		}
 	}
@@ -373,15 +379,18 @@ func (f *Follower) watch(now time.Time) {
 		f.countStarts(p.Started, now)
 		f.maxSize = cmp.Or(max(p.MaxLog, 0), f.maxSize)
 	}
-	replaced := time.Time{}
-	if f.link != nil {
-		replaced = f.link.Replaced
-	}
 	if f.link = readLink(f.dir, now); f.link != nil {
-		if f.linked && f.link.Replaced.After(replaced) {
+		if f.link.Replaced.After(f.lost) {
+			f.lost = f.link.Replaced
 			f.alert("trap", "The log on the trap's server lost events that were copied before. The copy still has them", Event{})
 		}
-		f.linked = true
+		if err == nil && f.link.Size > 0 { // the size is that of now, so no event of the copy tells when it got there
+			full := f.nearlyFull()
+			if full && !f.warned {
+				f.alert("trap", logNearlyFull, Event{})
+			}
+			f.warned = full
+		}
 	}
 	last := f.pulse
 	if last.Before(f.first) {

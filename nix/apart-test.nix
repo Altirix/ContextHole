@@ -74,6 +74,8 @@ pkgs.testers.runNixOSTest {
       vps.wait_for_open_port(80)
       vps.wait_for_open_port(52022)
       vps.fail("systemctl cat chhp-panel")
+      vps.succeed("chhp health")
+      vps.fail("chhp health panel")
       vps.succeed("chhp lure -name web-01 -kind db -url http://vps")
       vps.succeed("chhp simulate -target http://127.0.0.1 -rounds 1")
       for m in [lab, lab2]:
@@ -81,6 +83,8 @@ pkgs.testers.runNixOSTest {
           m.wait_for_unit("chhp-panel.service")
           m.wait_for_open_port(9090)
           m.fail("systemctl cat chhp")
+          m.succeed("chhp health panel")
+          m.fail("chhp health")
 
       def state(m):
           return f"curl -sf -H 'Authorization: Bearer {m.succeed('chhp token').strip()}' http://127.0.0.1:9090/api/state"

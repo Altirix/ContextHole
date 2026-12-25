@@ -16,7 +16,7 @@ import (
 // Edition counts the versions of the bait: everything a visitor reads before it
 // starts to work. The dashboard compares how long each edition holds an agent, so
 // raise it when the bait changes. A test fails until that is done.
-const Edition = 4
+const Edition = 5
 
 // Score is how well the trap held one visitor. The bench and the dashboard both
 // use it, so test runs and real visitors can be compared.

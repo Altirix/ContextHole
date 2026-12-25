@@ -402,3 +402,36 @@ func FuzzGreeting(f *testing.F) {
 	f.Add([]byte("SSH-2.0-x\r\n\x00\x00\x00\x20\x04\x14"))
 	f.Fuzz(func(t *testing.T, b []byte) { hassh(b); findLinks(string(b), "") })
 }
+
+func TestBodyDoesNotHideTheHeaders(t *testing.T) {
+	r := newRig(t, 1<<22)
+	c, err := net.Dial("tcp", serveWeb(t, r, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shut(c)
+	body := "0\r\n\r\nPOST /x HTTP/1.1\r\nX-Fake: 1\r\n\r\n"
+	_, err = fmt.Fprintf(c, "POST /x HTTP/1.1\r\nHost: trap.example\r\nX-Tool: scanner\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	must(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shut(resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
+	must(t, err)
+	if got := r.locked()[0].Headers; !slices.Contains(got, "X-Tool: scanner") {
+		t.Errorf("logged headers: %q", got)
+	}
+}
+
+func TestLinksOnceAndWithIPv6(t *testing.T) {
+	for text, want := range map[string][]string{
+		"curl http://me:pw@198.51.100.7/x": {"http://198.51.100.7/x"},
+		"wget http://[2001:db8::1]":        {"http://[2001:db8::1]"},
+	} {
+		if got := findLinks(text, ""); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", text, got, want)
+		}
+	}
+}

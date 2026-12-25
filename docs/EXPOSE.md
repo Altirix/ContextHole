@@ -200,7 +200,7 @@ sudo -u chhp curl --max-time 5 http://127.0.0.1:9090
 
 Scanners find an open port by themselves. To get AI agents
 rather than scripts, give them a trail: a certificate with an inviting name such as
-`vault` or `escrow`, and [planted lures](../README.md#lead-agents-to-it) in places an
+`vault` or `escrow`, and [planted lures](LURES.md) in places an
 intruder would read.
 
 The log holds addresses of real people and machines. Keep it private. Events are deleted after

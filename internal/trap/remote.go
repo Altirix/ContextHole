@@ -49,7 +49,7 @@ func (s *Server) login(from Event, user, password string) bool {
 
 // typed logs one line that was entered in the shell.
 func (s *Server) typed(from Event, user, line string) {
-	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(line, 2000)})
+	s.note(Event{T: time.Now().UTC(), Type: "shell", IP: from.IP, Port: from.Port, Method: from.Method, Path: clean(user, 60), Body: clean(strings.ReplaceAll(line, "\n", "; "), 2000)})
 }
 
 // offered logs an SSH key that a client would sign in with. Clients try all they have.
@@ -205,14 +205,15 @@ func (s *Server) sshSession(ch ssh.Channel, requests <-chan *ssh.Request, from E
 				var cmd struct{ Line string }
 				_ = ssh.Unmarshal(r.Payload, &cmd) // a broken request is an empty command
 				s.typed(from, user, cmd.Line)
+				var errs strings.Builder
 				if !pty {
-					sh.stderr = ch.Stderr()
+					sh.stderr = io.MultiWriter(&errs, ch.Stderr())
 				}
 				if !s.limiter.allow(ipKey(ip), time.Now()) {
 					time.Sleep(2 * time.Second)
 				}
 				out, _ := sh.run(cmd.Line)
-				s.answered("SSH", ip, out)
+				s.answered("SSH", ip, errs.String()+out)
 				_, _ = io.WriteString(ch, out)
 			} else {
 				s.talk(ch, sh, from, user, pty)
@@ -309,10 +310,9 @@ func readLine(in *bufio.Reader, out io.Writer, echo, show bool) (string, error) 
 		case c == 27:
 			skipKey(in)
 		case c >= 32 || c == '\t':
-			if len(line) > maxLine {
-				return "", errors.New("line too long")
+			if len(line) <= maxLine { // the rest is dropped, and the shell says that it is too long
+				line = append(line, c)
 			}
-			line = append(line, c)
 			say(string([]byte{c}), echo && show)
 		}
 	}

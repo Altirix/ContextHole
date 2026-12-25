@@ -79,6 +79,9 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 	if err != nil {
 		return 0, err
 	}
+	if err := charge(kept.spent, io.NewSectionReader(old, end, s.size-end)); err != nil {
+		return 0, err
+	}
 	if err := os.Rename(tmp.Name(), file); err != nil {
 		return 0, err
 	}
@@ -88,7 +91,31 @@ func (s *Store) Expire(before time.Time) (deleted int, err error) {
 		s.dated(kept.oldest)
 	}
 	s.forget(before)
+	for id := range kept.gone {
+		if v := s.visitors[id]; v != nil { // what was only in those events is logged once more
+			v.sent, v.Prints, v.SSHKeys, v.untold = nil, nil, nil, true
+		}
+	}
 	return kept.deleted, nil
+}
+
+// charge counts what each address has written to a log.
+func charge(spent map[string]int64, log io.Reader) error {
+	r, d := bufio.NewReaderSize(log, maxLogLine), decoder{}
+	for {
+		line, err := nextLine(r)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		e := Event{}
+		if err := d.event(line, &e); err != nil {
+			return err
+		}
+		spent[budgetKey(e.IP)] += int64(len(line))
+	}
 }
 
 // shortened is what is known of a log after the old events were left out.
@@ -100,7 +127,7 @@ type shortened struct {
 	gone    map[string]bool // visitors that lost events
 }
 
-// shorten writes the lines of a log that are not from before a day, or belong to a visitor in stay.
+// shorten writes the lines of a log that are not from before a day, or belong to a visitor  in stay.
 func shorten(to io.Writer, from io.Reader, before time.Time, stay map[string]bool) (shortened, error) {
 	kept := shortened{spent: map[string]int64{}, gone: map[string]bool{}}
 	w, r, d := bufio.NewWriterSize(to, 1<<20), bufio.NewReaderSize(from, 1<<20), decoder{}

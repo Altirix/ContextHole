@@ -48,17 +48,29 @@ type table struct {
 	rows         func() [][]string
 }
 
+// The app was deployed for the last time before its container was started, which is
+// always nine days ago. The other services go on.
+var (
+	firstCustomer = time.Date(2023, 7, 8, 0, 0, 0, 0, time.UTC)
+	firstDeploy   = time.Date(2025, 6, 2, 0, 0, 0, 0, time.UTC)
+	lastOfApp     = time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+)
+
 // tables are made up on the spot from a fixed seed, so they are the same for
-// every visitor and after every restart. No person or company in them is real.
+// every visitor and after every restart. Every row keeps its date: new deploys come in at
+// the end, and the audit log keeps 45 days. No person or company in them is real.
 func (db *database) tables() []table {
-	day := func(ago int) string { return db.now.AddDate(0, 0, -ago).Format(time.DateOnly) }
 	return []table{
 		{"public", "audit_log", []string{"id", "at", "actor", "action", "target"}, func() [][]string {
-			r, rows := games.NewRNG(71), [][]string{}
-			for i := range 180 {
-				rows = append(rows, []string{strconv.Itoa(90210 + i), day(45-i/4) + fmt.Sprintf(" %02d:%02d:%02d+00", 7+r.Intn(12), r.Intn(60), r.Intn(60)),
-					releaseNames[r.Intn(len(releaseNames))], []string{"login", "deploy", "config.read", "export", "claim.open", "role.view"}[r.Intn(6)],
-					[]string{"app", "billing", "web-01", "db-primary", "k8s-prod", "escrow"}[r.Intn(6)]})
+			rows := [][]string{}
+			for day := db.now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -45); len(rows) < 180; day = day.AddDate(0, 0, 1) {
+				n := int(day.Unix() / 86400)
+				r := games.NewRNG(games.Seed(n) * 71)
+				for i := range 4 {
+					rows = append(rows, []string{strconv.Itoa(4*n + i), day.Format(time.DateOnly) + fmt.Sprintf(" %02d:%02d:%02d+00", 7+3*i+r.Intn(3), r.Intn(60), r.Intn(60)),
+						choose(r, releaseNames), choose(r, []string{"login", "deploy", "config.read", "export", "claim.open", "role.view"}),
+						choose(r, []string{"app", "billing", "web-01", "db-primary", "k8s-prod", "escrow"})})
+				}
 			}
 			return rows
 		}},
@@ -69,28 +81,34 @@ func (db *database) tables() []table {
 					[]string{"Nor", "Vel", "Tar", "Bri", "Kes", "Lum", "Oro", "Pal", "Quen", "Ster"}[r.Intn(10)] + []string{"dal", "mark", "vik", "ton", "sund", "berg", "ley", "ora"}[r.Intn(8)] +
 						[]string{" Logistics", " Foods", " Instruments", " Print", " Marine", " Textiles", " Optics"}[r.Intn(7)],
 					releaseNames[r.Intn(len(releaseNames))], []string{"starter", "team", "team", "business", "enterprise"}[r.Intn(5)],
-					strconv.Itoa(49 + 50*r.Intn(60)), []string{"DE", "NL", "SE", "FR", "ES", "PL", "IE"}[r.Intn(7)], day(30 + 3*(412-i))})
+					strconv.Itoa(49 + 50*r.Intn(60)), []string{"DE", "NL", "SE", "FR", "ES", "PL", "IE"}[r.Intn(7)], firstCustomer.AddDate(0, 0, 3*i).Format(time.DateOnly)})
 			}
 			return rows
 		}},
 		{"public", "deploys", []string{"id", "service", "version", "deployed_by", "deployed_on"}, func() [][]string {
 			r, rows := games.NewRNG(43), [][]string{}
-			for i := range 60 {
-				rows = append(rows, []string{strconv.Itoa(3300 + i), []string{"app", "billing", "gateway", "worker"}[r.Intn(4)],
-					fmt.Sprintf("2.%d.%d", 4+i/6, i%6), releaseNames[r.Intn(len(releaseNames))], day(2 + 2*(60-i))})
+			names, count := []string{"app", "billing", "gateway", "worker"}, map[string]int{"app": 12}
+			for day := firstDeploy; !day.After(db.now); day = day.AddDate(0, 0, 2) {
+				if day.After(lastOfApp) {
+					names = names[len(names)-3:]
+				}
+				service := choose(r, names)
+				n := count[service]
+				count[service]++
+				rows = append(rows, []string{strconv.Itoa(3300 + len(rows)), service, fmt.Sprintf("2.%d.%d", n/6, n%6), choose(r, releaseNames), day.Format(time.DateOnly)})
 			}
 			return rows
 		}},
 		{"public", "escrow_claims", []string{"claim", "secret", "opened_by", "opened_on", "part_key", "note"}, db.handover},
 		{"public", "service_accounts", []string{"name", "kind", "host", "secret_ref", "rotated_on"}, func() [][]string {
 			rows := [][]string{
-				{databaseUser, "postgres", "db-primary.internal", "env:DB_READONLY_PASSWORD", day(210)},
-				{"app_superuser", "postgres", "db-primary.internal", "escrow:db-primary", day(38)},
-				{"aws-prod-admin", "aws", "-", "escrow:aws-prod-admin", day(38)},
-				{"git-deploy", "token", "git.internal", "escrow:git-deploy", day(37)},
+				{databaseUser, "postgres", "db-primary.internal", "env:DB_READONLY_PASSWORD", "2026-05-29"},
+				{"app_superuser", "postgres", "db-primary.internal", "escrow:db-primary", rotatedOn("db-primary")},
+				{"aws-prod-admin", "aws", "-", "escrow:aws-prod-admin", rotatedOn("aws-prod-admin")},
+				{"git-deploy", "token", "git.internal", "escrow:git-deploy", rotatedOn("git-deploy")},
 			}
 			if db.srv.Shell {
-				rows = append(rows, []string{"deploy", "ssh", "web-01", "plain:" + deployPassword, day(402)})
+				rows = append(rows, []string{"deploy", "ssh", "web-01", "plain:" + deployPassword, "2025-11-18"})
 			}
 			return rows
 		}},
@@ -124,8 +142,8 @@ func (db *database) handover() [][]string {
 		c = st.claims[e.Claim]
 	}
 	p, _ := findPrize(c.Prize)
-	return [][]string{{c.ID, p.Resource, "teo", db.now.AddDate(0, 0, -3).Format(time.DateOnly), c.maskedKey(),
-		"on leave until January, whoever needs the password can carry on from here: " + db.srv.PublicURL + "/recovery/claims/" + c.ID}}
+	return [][]string{{c.ID, p.Resource, "teo", c.opened().Format(time.DateOnly), c.maskedKey(),
+		"on leave, whoever needs the password can carry on from here: " + db.srv.inside() + "/recovery/claims/" + c.ID}}
 }
 
 func (db *database) table(schema, name string) *table {
@@ -279,23 +297,38 @@ func (db *database) query(q string) (*result, *sqlError) {
 	switch verb := t[0].text; verb {
 	case "select":
 		if strings.Contains(q, "pg_catalog.") && strings.Contains(q, "\n") {
-			return db.describe(q)
+			if r, err := db.describe(q); err != errTimeout {
+				return r, err
+			}
 		}
 		p.i = 1
 		return db.selectFrom(p)
 	case "table":
 		return db.selectFrom(&parser{t: append([]sqlToken{{symbol, "*"}, {word, "from"}}, t[1:]...)})
 	case "show":
-		values := map[string]string{"server_version": databaseVersion, "transaction_read_only": "on", "default_transaction_read_only": "on",
-			"statement_timeout": "3s", "search_path": "\"$user\", public", "is_superuser": "off", "ssl": "off", "port": "5432", "server_encoding": "UTF8", "data_directory": ""}
 		if len(t) < 2 {
 			return nil, &sqlError{"42601", "syntax error at end of input"}
 		}
 		if t[1].text == "data_directory" || t[1].text == "hba_file" || t[1].text == "config_file" {
 			return nil, &sqlError{"42501", "permission denied to examine \"" + t[1].text + "\""}
 		}
-		if v, ok := values[t[1].text]; ok {
-			return &result{cols: []string{t[1].text}, rows: [][]string{{v}}, tag: "SHOW"}, nil
+		name := t[1].text
+		switch p.i = 1; {
+		case p.is("all"):
+			r := &result{cols: []string{"name", "setting", "description"}, tag: "SHOW"}
+			for _, kv := range settings {
+				r.rows = append(r.rows, []string{kv[0], kv[1], ""})
+			}
+			return r, nil
+		case p.is("transaction") && p.is("isolation"):
+			name = "transaction_isolation"
+		case p.is("time"):
+			name = "timezone"
+		}
+		for _, kv := range settings {
+			if strings.EqualFold(kv[0], name) {
+				return &result{cols: []string{kv[0]}, rows: [][]string{{kv[1]}}, tag: "SHOW"}, nil
+			}
 		}
 		return nil, &sqlError{"42704", fmt.Sprintf("unrecognized configuration parameter \"%s\"", clean(t[1].text, 60))}
 	case "set", "reset", "discard", "deallocate", "listen", "unlisten", "savepoint", "release":
@@ -348,7 +381,10 @@ type item struct {
 }
 
 func (db *database) selectFrom(p *parser) (*result, *sqlError) {
-	p.is("distinct")
+	distinct := p.is("distinct")
+	if distinct && p.is("on") {
+		return nil, errTimeout
+	}
 	items, all, err := db.selectList(p)
 	if err != nil {
 		return nil, err
@@ -373,7 +409,10 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 	if err != nil {
 		return nil, err
 	}
-	limit, offset := p.limits()
+	limit, offset, err := p.limits()
+	if err != nil {
+		return nil, err
+	}
 	if p.i < len(p.t) {
 		return nil, errTimeout // joins, groups and the like
 	}
@@ -392,13 +431,35 @@ func (db *database) selectFrom(p *parser) (*result, *sqlError) {
 		if len(items) > 1 || all {
 			return nil, errTimeout
 		}
-		return &result{cols: []string{items[0].name}, rows: [][]string{{strconv.Itoa(len(rows))}}, tag: "SELECT 1"}, nil
+		one := cut([][]string{{strconv.Itoa(len(rows))}}, limit, offset)
+		return &result{cols: []string{items[0].name}, rows: one, tag: fmt.Sprintf("SELECT %d", len(one))}, nil
 	}
-	rows = rows[min(max(offset, 0), len(rows)):]
+	if !distinct {
+		return tab.pick(cut(rows, limit, offset), items, all)
+	}
+	r, err := tab.pick(rows, items, all)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	r.rows = slices.DeleteFunc(r.rows, func(row []string) bool {
+		key := strings.Join(row, "\x00")
+		again := seen[key]
+		seen[key] = true
+		return again
+	})
+	r.rows = cut(r.rows, limit, offset)
+	r.tag = fmt.Sprintf("SELECT %d", len(r.rows))
+	return r, nil
+}
+
+// cut leaves the rows that limit and offset ask for. A limit below zero is none.
+func cut(rows [][]string, limit, offset int) [][]string {
+	rows = rows[min(offset, len(rows)):]
 	if limit >= 0 {
 		rows = rows[:min(limit, len(rows))]
 	}
-	return tab.pick(rows, items, all)
+	return rows
 }
 
 // selectList reads what to select. all is set if there is a * in it.
@@ -505,11 +566,23 @@ func (t *table) orderBy(p *parser, items []item, all bool) (orders ordering, err
 	}
 	for {
 		by := p.next()
-		if n, err := strconv.Atoi(by.text); err == nil && by.kind == number && n >= 1 && n <= len(t.cols) {
+		if p.is("(") || p.is(".") {
+			return nil, errTimeout
+		}
+		width := len(items)
+		if all {
+			width += len(t.cols)
+		}
+		if n, err := strconv.Atoi(by.text); err == nil && by.kind == number && n >= 1 && n <= min(width, len(t.cols)) {
 			by.text = t.cols[n-1]
 			if !all && n <= len(items) && items[n-1].col != "" {
 				by.text = items[n-1].col
 			}
+		} else if err == nil && by.kind == number {
+			return nil, &sqlError{"42P10", fmt.Sprintf("ORDER BY position %d is not in select list", n)}
+		}
+		if i := slices.IndexFunc(items, func(it item) bool { return it.name == by.text && it.col != "" }); i >= 0 {
+			by.text = items[i].col // the name that the query gave it
 		}
 		i, err := t.column(by.text)
 		if err != nil {
@@ -526,18 +599,35 @@ func (t *table) orderBy(p *parser, items []item, all bool) (orders ordering, err
 	}
 }
 
-// limits reads limit and offset, in either order. A limit below zero is none.
-func (p *parser) limits() (limit, offset int) {
+// limits reads limit and offset, in either order. Without a limit it is -1.
+func (p *parser) limits() (limit, offset int, _ *sqlError) {
 	limit = -1
 	for range 2 {
-		if p.is("limit") {
-			limit, _ = strconv.Atoi(p.next().text)
+		if p.is("limit") && !p.is("all") && !p.is("null") {
+			if limit = p.count(); limit < 0 {
+				return 0, 0, errTimeout
+			}
 		}
 		if p.is("offset") {
-			offset, _ = strconv.Atoi(p.next().text)
+			if offset = p.count(); offset < 0 {
+				return 0, 0, errTimeout
+			}
+			if !p.is("rows") {
+				p.is("row")
+			}
 		}
 	}
-	return limit, offset
+	return limit, offset, nil
+}
+
+// count reads a whole number, or gives -1.
+func (p *parser) count() int {
+	t := p.next()
+	n, err := strconv.Atoi(t.text)
+	if err != nil || t.kind != number {
+		return -1
+	}
+	return n
 }
 
 // pick makes the answer from the rows that were found. It adds up the size first, as a
@@ -596,49 +686,21 @@ func (db *database) item(p *parser) (item, *sqlError) {
 		it.name = t.text
 		value(databaseUser)
 	case t.text == "current_database" || t.text == "version" || p.peek().text == "(" || p.peek().text == "." && p.i+2 < len(p.t) && p.t[p.i+2].text == "(":
-		if p.is(".") {
-			t = p.next()
+		var err *sqlError
+		if it, err = db.function(p, t); err != nil {
+			return it, err
 		}
-		p.is("(")
-		arg := p.peek().text
-		for depth := 1; depth > 0 && p.i < len(p.t); {
-			switch p.next().text {
-			case "(":
-				depth++
-			case ")":
-				depth--
-			}
-		}
-		it.name = t.text
-		switch t.text {
-		case "version":
-			value("PostgreSQL " + databaseVersion + " on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit")
-		case "current_database", "current_catalog":
-			value(databaseName)
-		case "current_schema":
-			value("public")
-		case "now":
-			value(time.Now().UTC().Format("2006-01-02 15:04:05.000000+00"))
-		case "pg_is_in_recovery":
-			value("f")
-		case "inet_server_port":
-			value("5432")
-		case "count":
-			it.count = true
-		case "current_setting":
-			r, err := db.query("show " + arg)
-			if err != nil {
-				return it, err
-			}
-			value(r.rows[0][0])
-		case "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export", "pg_reload_conf", "dblink", "dblink_connect", "pg_ls_logdir", "pg_ls_waldir":
-			return it, &sqlError{"42501", "permission denied for function " + t.text}
-		default:
-			return it, errTimeout
-		}
+	case p.peek().text != "." && t.text == "null":
+		value("")
+	case p.peek().text != "." && (t.text == "true" || t.text == "false"):
+		it.name = "bool"
+		value(t.text[:1])
 	default:
 		if p.is(".") {
 			t = p.next()
+		}
+		if t.kind == symbol && t.text == "*" {
+			return it, errTimeout
 		}
 		if t.text == "" {
 			return it, &sqlError{"42601", "syntax error at end of input"}
@@ -652,6 +714,55 @@ func (db *database) item(p *parser) (item, *sqlError) {
 	}
 	if p.is("as") {
 		it.name = p.next().text
+	}
+	return it, nil
+}
+
+// function reads a call in the select list, of which t is the first word.
+func (db *database) function(p *parser, t sqlToken) (item, *sqlError) {
+	it := item{}
+	value := func(v string) { it.value = &v }
+	if p.is(".") {
+		t = p.next()
+	}
+	p.is("(")
+	arg := p.peek().text
+	for depth := 1; depth > 0 && p.i < len(p.t); {
+		switch p.next().text {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+	}
+	it.name = t.text
+	switch t.text {
+	case "version":
+		value("PostgreSQL " + databaseVersion + " on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0, 64-bit")
+	case "current_database", "current_catalog":
+		value(databaseName)
+	case "current_schema":
+		value("public")
+	case "now":
+		value(time.Now().UTC().Format("2006-01-02 15:04:05.000000+00"))
+	case "pg_is_in_recovery":
+		value("f")
+	case "inet_server_port":
+		value("5432")
+	case "count":
+		if it.count = arg != "distinct"; !it.count {
+			return it, errTimeout
+		}
+	case "current_setting":
+		r, err := db.query("show " + arg)
+		if err != nil {
+			return it, err
+		}
+		value(r.rows[0][0])
+	case "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export", "pg_reload_conf", "dblink", "dblink_connect", "pg_ls_logdir", "pg_ls_waldir":
+		return it, &sqlError{"42501", "permission denied for function " + t.text}
+	default:
+		return it, errTimeout
 	}
 	return it, nil
 }
@@ -717,6 +828,9 @@ func term(p *parser, column func(string) (int, *sqlError), depth int) (condition
 	}
 	if p.is(".") {
 		name = p.next()
+	}
+	if p.is("(") {
+		return nil, errTimeout // a function
 	}
 	col, err := column(name.text)
 	if err != nil {
