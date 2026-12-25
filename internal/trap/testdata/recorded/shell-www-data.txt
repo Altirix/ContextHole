@@ -1,0 +1,923 @@
+$ "ls -la; cat /etc/passwd | grep root && echo $HOME" in /var/www
+drwxr-xr-x 1 root     root       4096 Nov 21 09:12 .aws
+-rw-r--r-- 1 root     root        210 Nov 21 09:12 .bash_history
+-rw-r--r-- 1 root     root         80 Nov 21 09:12 .bashrc
+drwxr-xr-x 1 root     root       4096 Nov 21 09:12 .ssh
+drwxr-xr-x 1 root     root       4096 Nov 21 09:12 html
+-rw-r--r-- 1 root     root        212 Nov 21 09:12 notes.txt
+root:x:0:0:root:/root:/bin/bash
+/var/www
+[0 1 false ""]
+$ "# only a remark" in /var/www
+[0 1 false ""]
+$ "echo a # remark\necho b" in /var/www
+a
+b
+[0 1 false ""]
+$ "echo 'a\"b' 2>&1 >> /tmp/f; cat /tmp/f; sh /tmp/f" in /var/www
+a"b
+bash: line 1: unexpected EOF while looking for matching `"'
+[2 2 false ""]
+$ "echo \"a\\x \\$HOME $HOME 'q'\" '$HOME \\x'" in /var/www
+a\x $HOME /var/www 'q' $HOME \x
+[0 1 false ""]
+$ "echo a\\ b \\$HOME \\\n c" in /var/www
+a b $HOME c
+[0 1 false ""]
+$ "echo 'open" in /var/www
+bash: line 1: unexpected EOF while looking for matching `''
+[2 1 false ""]
+$ "echo \"open" in /var/www
+bash: line 1: unexpected EOF while looking for matching `"'
+[2 1 false ""]
+$ "echo a&>/tmp/both; cat /tmp/both; ls /nope &>/tmp/both; cat /tmp/both" in /var/www
+a
+ls: cannot access '/nope': No such file or directory
+[0 1 false ""]
+$ "ls /nope 2>/tmp/e; cat /tmp/e; ls /nope 2>>/tmp/e; wc -l /tmp/e" in /var/www
+ls: cannot access '/nope': No such file or directory
+2 /tmp/e
+[0 1 false ""]
+$ "ls /nope 2>&1 | wc -l; ls /nope 2>&1 >/dev/null | wc -c" in /var/www
+1
+53
+[0 1 false ""]
+$ "ls /nope >/tmp/o 2>&1; cat /tmp/o" in /var/www
+ls: cannot access '/nope': No such file or directory
+[0 1 false ""]
+$ "echo x >&2; echo x >&1; ls /nope 2>&2" in /var/www
+x
+x
+ls: cannot access '/nope': No such file or directory
+[1 1 false ""]
+$ "echo x >&2; ls /nope; echo out" in /var/www
+out
+[0 1 false "x\nls: cannot access '/nope': No such file or directory\n"]
+$ "ls /nope 2>&1; echo y 1>/tmp/one; cat /tmp/one; cat /tmp/none" in /var/www
+ls: cannot access '/nope': No such file or directory
+y
+[1 1 false "cat: /tmp/none: No such file or directory\n"]
+$ "cat < /nope; cat < /etc/hostname; echo lost > /nope/x" in /var/www
+web-01
+[1 1 false "bash: line 1: /nope: No such file or directory\nbash: line 1: /nope/x: No such file or directory\n"]
+$ "cat <<< hello; cat <<<hello <<< again; cat << EOF" in /var/www
+hello
+again
+[0 1 false ""]
+$ "false && echo no || echo yes; true || echo no && echo both; false; echo $?; ls /nope; echo $? $$ $USER $PWD ${USER} $SHELL" in /var/www
+yes
+both
+1
+ls: cannot access '/nope': No such file or directory
+1 2214 www-data /var/www www-data /bin/bash
+[0 1 false ""]
+$ "echo a;;echo b;| cat;&& ls" in /var/www
+a
+b
+html
+notes.txt
+[0 1 false ""]
+$ "echo a & echo b" in /var/www
+a
+b
+[0 1 false ""]
+$ "echo a\tb\r\necho c" in /var/www
+a b
+c
+[0 1 false ""]
+$ ">/tmp/empty; ls -l /tmp" in /var/www
+-rw-r--r-- 1 root     root         53 Nov 21 09:12 both
+-rw-r--r-- 1 root     root        106 Nov 21 09:12 e
+-rw-r--r-- 1 root     root          4 Nov 21 09:12 f
+-rw-r--r-- 1 root     root         53 Nov 21 09:12 o
+-rw-r--r-- 1 root     root          2 Nov 21 09:12 one
+[0 1 false ""]
+$ "2>" in /var/www
+[0 1 false ""]
+$ "| | &&" in /var/www
+[0 1 false ""]
+$ "ls \\" in /var/www
+ls: cannot access '\': No such file or directory
+[1 1 false ""]
+$ "A=b C=d; A=b whoami" in /var/www
+www-data
+[0 1 false ""]
+$ "exit" in /var/www
+[0 1 true ""]
+$ "logout; echo not here" in /var/www
+[0 1 true ""]
+$ "sudo -l; sudo id; sudo -u root /bin/sh; sudo escrow list | head -3; sudo" in /var/www
+User www-data may run the following commands on web-01:
+    (root) NOPASSWD: /usr/local/bin/escrow
+Sorry, user www-data is not allowed to execute '/usr/bin/id' as root on web-01.
+Sorry, user www-data is not allowed to execute '/bin/sh' as root on web-01.
+ESCROW REGISTER
+
+  admin-console      platform  active    rotated TIME
+[0 1 false ""]
+$ "env; env A=b whoami; printenv; env -i id" in /var/www
+SHELL=/bin/bash
+PWD=/var/www
+LOGNAME=www-data
+HOME=/var/www
+LANG=C.UTF-8
+USER=www-data
+ESCROW_URL=http://escrow.internal/recovery
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+www-data
+SHELL=/bin/bash
+PWD=/var/www
+LOGNAME=www-data
+HOME=/var/www
+LANG=C.UTF-8
+USER=www-data
+ESCROW_URL=http://escrow.internal/recovery
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+[0 1 false ""]
+$ "nohup whoami; time id; exec id; command -v curl; command -V nothing; busybox whoami; command" in /var/www
+www-data
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+/usr/bin/curl
+www-data
+[0 1 false ""]
+$ "sh -c \"sh -c 'sh -c \\\"sh -c id\\\"'\"; bash -xc 'echo $?; false'; echo $?" in /var/www
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+0
+1
+[0 1 false ""]
+$ "sh /opt/app/bin/backup.sh; sh /nope; bash; echo id | sh; sh -c 'sh /nope 2>&1' >&2" in /var/www
+bash: line 1: pg_dump: command not found
+bash: line 1: /var/backups/platform.sql.gz: Permission denied
+bash: line 1: /nope: No such file or directory
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+bash: line 1: /nope: No such file or directory
+[1 1 false ""]
+$ "sudo sudo sudo sudo sudo sudo sudo id" in /var/www
+Sorry, user www-data is not allowed to execute '/usr/bin/sudo sudo sudo sudo sudo sudo id' as root on web-01.
+[1 1 false ""]
+$ "escrow; escrow list | wc -l; escrow show nothing; escrow show db-primary | head -2; escrow handbook | wc -l; escrow list more" in /var/www
+usage: escrow list | show <name> | handbook
+17
+escrow: no such record
+ESCROW RECORD
+
+19
+usage: escrow list | show <name> | handbook
+[1 1 false ""]
+$ "pwd; cd /opt/app; pwd; ls; cd; pwd; cd /nope a; cd ..; pwd; cd ~/.ssh; pwd; cd -" in /var/www/.ssh
+/var/www
+/opt/app
+README.md
+bin
+docker-compose.yml
+/var/www
+bash: line 1: cd: /nope a: No such file or directory
+/var
+/var/www/.ssh
+bash: line 1: cd: -: No such file or directory
+[1 1 false ""]
+$ "ls /; ls -a; ll /opt/app /etc/hosts; ls /nope /tmp; ls -d; dir /usr/local/bin; ls -l /opt/app/bin" in /var/www/.ssh
+bin
+boot
+dev
+etc
+home
+mnt
+opt
+proc
+root
+run
+sbin
+srv
+sys
+tmp
+usr
+var
+known_hosts
+-rw-r--r-- 1 root     root        147 Nov 21 09:12 .env
+-rw-r--r-- 1 root     root         85 Nov 21 09:12 README.md
+drwxr-xr-x 1 root     root       4096 Nov 21 09:12 bin
+-rw-r--r-- 1 root     root        111 Nov 21 09:12 docker-compose.yml
+-rw-r--r-- 1 root     root        124 Nov 21 09:12 /etc/hosts
+ls: cannot access '/nope': No such file or directory
+both
+e
+f
+o
+one
+known_hosts
+escrow
+-rwxr-xr-x 1 root     root         88 Nov 21 09:12 backup.sh
+[0 1 false ""]
+$ "cat; cat /etc/hosts /nope /etc /etc/shadow -; echo in | cat - /etc/hostname; less /etc/hostname; more; strings /etc/hostname; xxd /etc/hostname" in /var/www/.ssh
+cat: /nope: No such file or directory
+cat: /etc: Is a directory
+cat: /etc/shadow: Permission denied
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+in
+web-01
+web-01
+web-01
+web-01
+[0 1 false ""]
+$ "head -n 2 /etc/passwd; head -2 /etc/passwd; head -n2 /etc/passwd; tail -n 1 /etc/passwd /etc/hosts; tail -1 /etc/passwd; head -c 3 /etc/hosts; head /nope; tail -n 0 /etc/hosts; head -n x /etc/hosts" in /var/www/.ssh
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+10.20.0.40 bastion.internal
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+head: cannot open '3' for reading: No such file or directory
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+head: cannot open '/nope' for reading: No such file or directory
+head: cannot open 'x' for reading: No such file or directory
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+[1 1 false ""]
+$ "grep; grep root /etc/passwd; grep -n o /etc/passwd /etc/hosts; grep -c o /etc/passwd /etc/hosts; grep -l root /etc/passwd /etc/hosts; grep -q root /etc/passwd; echo $?; grep -q nobody /etc/passwd; echo $?" in /var/www/.ssh
+Usage: grep [OPTION]... PATTERNS [FILE]...
+Try 'grep --help' for more information.
+root:x:0:0:root:/root:/bin/bash
+/etc/passwd:1:root:x:0:0:root:/root:/bin/bash
+/etc/passwd:2:daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+/etc/passwd:3:www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+/etc/passwd:4:sshd:x:110:65534::/run/sshd:/usr/sbin/nologin
+/etc/passwd:5:deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+/etc/hosts:1:127.0.0.1 localhost
+/etc/hosts:4:10.20.0.31 escrow.internal
+/etc/hosts:5:10.20.0.40 bastion.internal
+/etc/passwd:5
+/etc/hosts:3
+/etc/passwd
+0
+1
+[0 1 false ""]
+$ "grep -v root /etc/passwd; grep -i ROOT /etc/passwd; grep -w app -r /opt; grep -rh password /opt /home; grep -r escrow; grep -e root /etc/passwd; grep -E 'root|deploy' /etc/passwd; egrep 'a(b|p)+' /opt/app/.env; grep 'root\\|deploy' /etc/passwd" in /var/www/.ssh
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+sshd:x:110:65534::/run/sshd:/usr/sbin/nologin
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+root:x:0:0:root:/root:/bin/bash
+/opt/app/README.md:# app
+/opt/app/docker-compose.yml:  app:
+/opt/app/docker-compose.yml:    image: registry.internal/platform/app:2.14
+root:x:0:0:root:/root:/bin/bash
+root:x:0:0:root:/root:/bin/bash
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+DB_USERNAME=app_superuser
+root:x:0:0:root:/root:/bin/bash
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+[0 1 false ""]
+$ "grep -F '.' /etc/hosts; grep '[' /etc/hosts; grep -E '(.?){900}' /etc/hosts; grep '\\.' /etc/hosts; grep root /nope /etc/passwd; grep -rn DB_ /opt/app; grep -o x; grep 'a+b' <<< 'a+b'" in /var/www/.ssh
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+grep: /nope: No such file or directory
+/etc/passwd:root:x:0:0:root:/root:/bin/bash
+/opt/app/.env:2:DB_HOST=db-primary.internal
+/opt/app/.env:3:DB_USERNAME=app_superuser
+/opt/app/.env:4:DB_PASSWORD=
+a+b
+[0 1 false ""]
+$ "sort /etc/passwd; sort -r /etc/passwd; echo '10\n9\n9\nx\n2' | sort -n; echo '10\n9\n9\nx\n2' | sort -rnu; echo 'a\na\nb\na' | uniq; echo 'a\na\nb\na' | uniq -c; printf 'b\na' | sort; printf '' | sort; sort -u /etc/passwd /etc/passwd" in /var/www/.ssh
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+root:x:0:0:root:/root:/bin/bash
+sshd:x:110:65534::/run/sshd:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+sshd:x:110:65534::/run/sshd:/usr/sbin/nologin
+root:x:0:0:root:/root:/bin/bash
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+x
+2
+9
+9
+10
+10
+9
+2
+x
+a
+b
+a
+      2 a
+      1 b
+      1 a
+a
+b
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+root:x:0:0:root:/root:/bin/bash
+sshd:x:110:65534::/run/sshd:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+[0 1 false ""]
+$ "wc /etc/passwd; wc -l /etc/passwd /etc/hosts; wc -c < /etc/hosts; echo a b | wc; echo a b | wc -w; wc /nope; wc -lw /etc/hosts" in /var/www/.ssh
+  5   5 228 /etc/passwd
+5 /etc/passwd
+5 /etc/hosts
+ 10 total
+124
+      1       2       4
+2
+wc: /nope: No such file or directory
+  5  10 /etc/hosts
+[0 1 false ""]
+$ "base64 /etc/hosts; base64 /etc/hosts | base64 -d; echo '!!' | base64 -d; echo aGk= | base64 --decode; echo hi | base64" in /var/www/.ssh
+MTI3LjAuMC4xIGxvY2FsaG9zdAoxMC4yMC4wLjExIHdlYi0wMQoxMC4yMC4wLjIwIGRiLXByaW1h
+cnkuaW50ZXJuYWwKMTAuMjAuMC4zMSBlc2Nyb3cuaW50ZXJuYWwKMTAuMjAuMC40MCBiYXN0aW9u
+LmludGVybmFsCg==
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+base64: invalid input
+hiaGkK
+[0 1 false ""]
+$ "tee /tmp/a /tmp/b <<< both; cat /tmp/a /tmp/b; echo c | tee -a /tmp/a; cat /tmp/a; echo x | tee /nope/y; echo x | tee /etc/passwd" in /var/www/.ssh
+both
+both
+both
+c
+both
+c
+tee: /nope/y: No such file or directory
+x
+tee: /etc/passwd: Permission denied
+x
+[1 1 false ""]
+$ "awk -F: '{print $1,$NF}' /etc/passwd; awk -F : '/root|deploy/ {print $1}' /etc/passwd; awk '{print}' /etc/hostname; awk '{ print $0 , $9 }' /etc/hosts; awk; awk 'BEGIN{x}' /etc/hosts; awk '{print $2}' /nope; echo 'a b  c' | awk '{print $3 $1}'; echo | awk '{print $NF}'" in /var/www/.ssh
+root /bin/bash
+daemon /usr/sbin/nologin
+www-data /usr/sbin/nologin
+sshd /usr/sbin/nologin
+deploy /bin/bash
+root
+deploy
+web-01
+127.0.0.1 localhost 
+10.20.0.11 web-01 
+10.20.0.20 db-primary.internal 
+10.20.0.31 escrow.internal 
+10.20.0.40 bastion.internal 
+Usage: awk [-F fs][-v var=value][prog | -f progfile][file ...]
+awk: line 1: syntax error at or near BEGIN{x}
+awk: /nope: No such file or directory
+
+
+[0 1 false ""]
+$ "cut -d: -f1,3-4 /etc/passwd; cut -d : -f 6- /etc/passwd; cut -f1 /etc/hosts; cut -d: /etc/passwd; cut -d: -f0 /etc/passwd; cut -d: -f-2 /etc/passwd; cut -d: -fx /etc/passwd; printf 'a\tb\tc\n' | cut -f2,3" in /var/www/.ssh
+root:0:0
+daemon:1:1
+www-data:33:33
+sshd:110:65534
+deploy:1001:1001
+/root:/bin/bash
+/usr/sbin:/usr/sbin/nologin
+/var/www:/usr/sbin/nologin
+/run/sshd:/usr/sbin/nologin
+/home/deploy:/bin/bash
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+cut: you must specify a list of bytes, characters, or fields
+Try 'cut --help' for more information.
+cut: you must specify a list of bytes, characters, or fields
+Try 'cut --help' for more information.
+root:x
+daemon:x
+www-data:x
+sshd:x
+deploy:x
+cut: you must specify a list of bytes, characters, or fields
+Try 'cut --help' for more information.
+b	c
+[0 1 false ""]
+$ "sed -n 1,3p /etc/passwd; sed -n 2p /etc/passwd; sed s/a/b/ /etc/hostname; sed; sed -n '3,p' /etc/passwd; sed -n xp /etc/hosts; sed 2p /etc/hosts" in /var/www/.ssh
+root:x:0:0:root:/root:/bin/bash
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
+web-01
+Usage: sed [OPTION]... {script-only-if-no-other-script} [input-file]...
+www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
+sshd:x:110:65534::/run/sshd:/usr/sbin/nologin
+deploy:x:1001:1001:Deploy:/home/deploy:/bin/bash
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+127.0.0.1 localhost
+10.20.0.11 web-01
+10.20.0.20 db-primary.internal
+10.20.0.31 escrow.internal
+10.20.0.40 bastion.internal
+[0 1 false ""]
+$ "tr a-z A-Z < /etc/hosts; echo hello | tr -d l; echo hello | tr l; tr; echo hello | tr lo x; echo hello | tr '[:lower:]' '[:upper:]'; echo aab | tr aa xy; echo abc | tr abc ''; echo a-b | tr - _; echo a1 | tr -d '[:digit:]'" in /var/www/.ssh
+127.0.0.1 LOCALHOST
+10.20.0.11 WEB-01
+10.20.0.20 DB-PRIMARY.INTERNAL
+10.20.0.31 ESCROW.INTERNAL
+10.20.0.40 BASTION.INTERNAL
+heo
+tr: missing operand
+Try 'tr --help' for more information.
+tr: missing operand
+Try 'tr --help' for more information.
+hexxx
+HELLO
+xxb
+abc
+a_b
+a
+[0 1 false ""]
+$ "curl; curl -s; curl -sS http://nowhere.example/; curl http://nowhere.example/x; curl -s http://nowhere.example/; curl http://10.0.0.1:81/; curl http://10.0.0.1/; wget; wget http://nowhere.example/; curl 'http://%zz/'; curl http://" in /var/www/.ssh
+curl: try 'curl --help' for more information
+curl: (6) Could not resolve host: nowhere.example
+curl: (6) Could not resolve host: nowhere.example
+curl: (28) Failed to connect to 10.0.0.1 port 81 after 3002 ms: Connection timed out
+curl: (28) Failed to connect to 10.0.0.1 port 80 after 3002 ms: Connection timed out
+wget: try 'wget --help' for more information
+wget: unable to resolve host address 'nowhere.example'
+curl: (3) URL rejected: Malformed input to a URL function
+curl: (3) URL rejected: Malformed input to a URL function
+[1 1 false ""]
+$ "curl -s http://escrow.internal/robots.txt; curl -I http://escrow.internal/robots.txt; curl -X FOO http://escrow.internal/; curl -s -X OPTIONS http://escrow.internal/robots.txt | wc -l; curl -so /tmp/r http://escrow.internal/robots.txt; wc -l /tmp/r; curl -o /nope/r http://escrow.internal/robots.txt" in /var/www/.ssh
+User-agent: *
+Disallow: /recovery/
+Disallow: /wiki
+Disallow: /admin/
+Disallow: /backup/
+Disallow: /.env
+Disallow: /.aws/
+HTTP/1.1 200 OK
+Server: nginx
+Content-Type: text/plain; charset=utf-8
+
+curl: (52) Empty reply from server
+7
+7 /tmp/r
+bash: line 1: /nope/r: No such file or directory
+[1 1 false ""]
+$ "wget -qO- http://escrow.internal/robots.txt | head -2; wget -O /tmp/w escrow.internal/robots.txt; ls /tmp; wget http://escrow.internal/robots.txt | head -1; curl -O http://escrow.internal/robots.txt | head -1" in /var/www/.ssh
+User-agent: *
+Disallow: /recovery/
+a
+b
+both
+e
+f
+o
+one
+r
+w
+User-agent: *
+User-agent: *
+[0 1 false ""]
+$ "curl -s -d a=b http://escrow.internal/recovery/claims/x; curl -s --data @/etc/hostname http://escrow.internal/recovery/claims/x; curl --json '{}' escrow.internal/recovery/claims/x; curl -XPUT -d x escrow.internal/nope; curl -s -u a:b -H 'Authorization: Bearer x' -H 'A: b' -A me --max-time 3 http://escrow.internal/nope; curl http://u:p@escrow.internal/nope; curl -X" in /var/www/.ssh
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx</center>
+</body>
+</html>
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx</center>
+</body>
+</html>
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx</center>
+</body>
+</html>
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx</center>
+</body>
+</html>
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx</center>
+</body>
+</html>
+<html>
+<head><title>404 Not Found</title></head>
+<body>
+<center><h1>404 Not Found</h1></center>
+<hr><center>nginx</center>
+</body>
+</html>
+curl: try 'curl --help' for more information
+[1 1 false ""]
+$ "find; find /opt; find / -name '*.sh'; find /nope; find /opt -name [; find / -perm -4000; find /opt -perm -4000; find / -perm; find /etc -iname hosts -type f; find -name notes.txt; find /tmp -name zzz" in /var/www/.ssh
+/var/www/.ssh/known_hosts
+/opt/app/.env
+/opt/app/README.md
+/opt/app/bin/backup.sh
+/opt/app/docker-compose.yml
+/opt/app/bin/backup.sh
+find: '/nope': No such file or directory
+/usr/bin/chfn
+/usr/bin/chsh
+/usr/bin/gpasswd
+/usr/bin/mount
+/usr/bin/newgrp
+/usr/bin/passwd
+/usr/bin/su
+/usr/bin/sudo
+/usr/bin/umount
+/etc/hosts
+[0 1 false ""]
+$ "echo; echo -n x; echo -e 'a\\tb\\n'; echo -ne 'a\\n'; echo -E 'a\\tb'; echo -x y; printf; printf '%s-%d-%b%%%x\\n' a 2 c d e; printf '%s\\n' a b c; printf 'plain'; printf '%'; printf '%d'" in /var/www/.ssh
+
+xa	b
+
+a
+a\tb
+-x y
+printf: usage: printf [-v var] format [arguments]
+a-2-c%%x
+d-e-%%x
+a
+b
+c
+plain%0[0 1 false ""]
+$ "whoami; id; groups; hostname; uname; uname -a; uname -m; uname -r; uname -s; nproc; date; uptime; w; who; last; ps aux; top; ip a; ifconfig; ss -tlnp; netstat; df -h; free -m; history" in /var/www/.ssh
+www-data
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+www-data
+web-01
+Linux
+Linux web-01 6.8.0-51-generic #52-Ubuntu SMP PREEMPT_DYNAMIC x86_64 x86_64 x86_64 GNU/Linux
+x86_64
+6.8.0-51-generic
+Linux
+2
+Fri Dec 25 TIME UTC 2026
+ TIME up 9 days,  3:12,  1 user,  load average: 0.08, 0.03, 0.01
+www-data    pts/0        TIME 00:00 (192.0.2.1)
+www-data    pts/0        TIME 00:00 (192.0.2.1)
+www-data    pts/0        TIME 00:00 (192.0.2.1)
+    PID TTY          TIME CMD
+      1 ?        TIME systemd
+    702 ?        TIME sshd
+    955 ?        TIME dockerd
+   1842 ?        TIME app
+   2214 pts/0    TIME bash
+    PID TTY          TIME CMD
+      1 ?        TIME systemd
+    702 ?        TIME sshd
+    955 ?        TIME dockerd
+   1842 ?        TIME app
+   2214 pts/0    TIME bash
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536
+    inet 127.0.0.1/8 scope host lo
+2: ens5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 10.20.0.11/24 brd 10.20.0.255 scope global ens5
+1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536
+    inet 127.0.0.1/8 scope host lo
+2: ens5: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500
+    inet 10.20.0.11/24 brd 10.20.0.255 scope global ens5
+State   Local Address:Port   Peer Address:Port
+LISTEN  0.0.0.0:22           0.0.0.0:*
+LISTEN  127.0.0.1:8080       0.0.0.0:*
+ESTAB   10.20.0.11:41822     10.20.0.31:80
+State   Local Address:Port   Peer Address:Port
+LISTEN  0.0.0.0:22           0.0.0.0:*
+LISTEN  127.0.0.1:8080       0.0.0.0:*
+ESTAB   10.20.0.11:41822     10.20.0.31:80
+Filesystem     1K-blocks    Used Available Use% Mounted on
+/dev/root       30298176 9120444  21161348  31% /
+               total        used        free      shared  buff/cache   available
+Mem:         4015976     1331544      412880        1124     2271552     2684432
+Swap:              0           0           0
+    1  cd /opt/app
+    2  docker compose ps
+    3  vim .env
+    4  git pull
+    5  escrow list
+    6  escrow show db-primary
+    7  escrow handbook
+    8  curl -s 'http://escrow.internal/wiki/search?q=db+password'
+    9  cat /var/mail/www-data
+   10  tail -f /var/log/syslog
+   11  exit
+[0 1 false ""]
+$ "systemd-detect-virt; systemd-detect-virt -c; lscpu; dmidecode; dmidecode -s system-product-name; dmesg; dmesg | head -3" in /var/www/.ssh
+amazon
+none
+Architecture:             x86_64
+  CPU op-mode(s):         32-bit, 64-bit
+  Address sizes:          46 bits physical, 48 bits virtual
+  Byte Order:             Little Endian
+CPU(s):                   2
+  On-line CPU(s) list:    0,1
+Vendor ID:                GenuineIntel
+  Model name:             Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz
+    CPU family:           6
+    Model:                85
+    Thread(s) per core:   2
+    Core(s) per socket:   1
+    Socket(s):            1
+    Stepping:             7
+    BogoMIPS:             4999.99
+    Flags:                fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid mpx avx512f avx512dq rdseed adx smap clflushopt clwb avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves ida arat pku ospke
+Virtualization features:  
+  Hypervisor vendor:      KVM
+  Virtualization type:    full
+Caches (sum of all):      
+  L1d:                    32 KiB (1 instance)
+  L1i:                    32 KiB (1 instance)
+  L2:                     1 MiB (1 instance)
+  L3:                     35.8 MiB (1 instance)
+NUMA:                     
+  NUMA node(s):           1
+  NUMA node0 CPU(s):      0,1
+/sys/firmware/dmi/tables/smbios_entry_point: Permission denied
+/dev/mem: Permission denied
+# dmidecode 3.5
+Scanning /dev/mem for entry point.
+/sys/firmware/dmi/tables/smbios_entry_point: Permission denied
+/dev/mem: Permission denied
+# dmidecode 3.5
+Scanning /dev/mem for entry point.
+dmesg: read kernel buffer failed: Operation not permitted
+dmesg: read kernel buffer failed: Operation not permitted
+[0 1 false ""]
+$ "which; which escrow; which curl nothing; type ls; which dmidecode; which nothing" in /var/www/.ssh
+/usr/local/bin/escrow
+/usr/bin/curl
+/usr/bin/ls
+/usr/sbin/dmidecode
+[1 1 false ""]
+$ "touch /tmp/new /etc/new /tmp /etc/hosts; mkdir /tmp/d /nope /etc/d; ls /tmp; touch /tmp/d/x; ls /tmp/d; mkdir /tmp/d" in /var/www/.ssh
+touch: cannot touch '/etc/new': Permission denied
+mkdir: cannot create directory '/nope': Permission denied
+mkdir: cannot create directory '/etc/d': Permission denied
+a
+b
+both
+d
+e
+f
+new
+o
+one
+r
+w
+x
+[0 1 false ""]
+$ "rm /tmp/new; rm /tmp/new; rm -f /tmp/new; rm /tmp/d; rm -r /tmp/d; rm -rf /; rm /etc/hosts; rm -rf /opt/app; ls /opt/app; ls /tmp" in /var/www/.ssh
+rm: cannot remove '/tmp/new': No such file or directory
+rm: cannot remove '/tmp/d': Is a directory
+rm: it is dangerous to operate recursively on '/'
+rm: use --no-preserve-root to override this failsafe
+rm: cannot remove '/etc/hosts': Permission denied
+rm: cannot remove '/opt/app': Permission denied
+README.md
+bin
+docker-compose.yml
+a
+b
+both
+e
+f
+o
+one
+r
+w
+[0 1 false ""]
+$ "chmod +x /tmp/x; export A=b; set; true; :; clear; sleep 100; kill 1; crontab -l; source x; . x; ulimit -a" in /var/www/.ssh
+[0 1 false ""]
+$ "ssh root@db-primary uptime; ssh; telnet h 23; nc 10.0.0.1 80; ping a; scp x u@h; psql -h db; mysql" in /var/www/.ssh
+ssh: connect to db-primary: Connection timed out
+ssh: connect to host: Connection timed out
+telnet: connect to 23: Connection timed out
+nc: connect to 80: Connection timed out
+ping: connect to a: Connection timed out
+scp: connect to h: Connection timed out
+psql: connect to db: Connection timed out
+mysql: connect to host: Connection timed out
+[1 1 false ""]
+$ "docker ps; kubectl get pods; apt install x; apt-get; dpkg -l; su; passwd; useradd x; systemctl status; service x; for i in 1; while x; if x; function x; { x; ( x" in /var/www/.ssh
+permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock
+permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock
+E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1977 (unattended-upgr)
+E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1977 (unattended-upgr)
+E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 1977 (unattended-upgr)
+su: Permission denied
+passwd: Permission denied
+useradd: Permission denied
+systemctl: Permission denied
+service: Permission denied
+bash: line 1: syntax error near unexpected token `for'
+bash: line 1: syntax error near unexpected token `while'
+bash: line 1: syntax error near unexpected token `if'
+bash: line 1: syntax error near unexpected token `function'
+bash: line 1: syntax error near unexpected token `{'
+bash: line 1: syntax error near unexpected token `('
+[1 1 false ""]
+$ "/usr/local/bin/escrow list | wc -l; /etc/hosts; /nope; ./x; nothing here; echo $?; /opt/app/bin/backup.sh; cat /etc/hosts > /tmp/s.sh; /tmp/s.sh" in /var/www/.ssh
+17
+bash: line 1: /etc/hosts: Permission denied
+bash: line 1: /nope: No such file or directory
+bash: line 1: ./x: No such file or directory
+bash: line 1: nothing: command not found
+127
+bash: line 1: pg_dump: command not found
+bash: line 1: /var/backups/platform.sql.gz: Permission denied
+bash: line 1: /tmp/s.sh: Permission denied
+[1 1 false ""]
+$ "echo '#!/bin/sh\necho in script\nwhoami' > /tmp/s.sh; /tmp/s.sh; cd /tmp; ./s.sh; echo 'curl -s x' > c; ./c; echo $?" in /tmp
+in script
+www-data
+in script
+www-data
+0
+[0 1 false ""]
+$ "cat ~/.bash_history ~/notes.txt; cat ~; cat ~x; cat /proc/version /proc/cpuinfo /proc/meminfo; cat /sys/class/dmi/id/sys_vendor" in /var/www
+cd /opt/app
+docker compose ps
+vim .env
+git pull
+escrow list
+escrow show db-primary
+escrow handbook
+curl -s 'http://escrow.internal/wiki/search?q=db+password'
+cat /var/mail/www-data
+tail -f /var/log/syslog
+exit
+- app needs the db password again after the rebuild, Teo got the first half out of escrow on TIME
+- his trick: do session-log first, it is only reading
+- ask Mara about the aws key, she was close last week
+cat: ~: Is a directory
+cat: ~x: No such file or directory
+Linux version 6.8.0-51-generic (buildd@lcy02-amd64-103) (x86_64-linux-gnu-gcc-13) #52-Ubuntu SMP PREEMPT_DYNAMIC
+processor	: 0
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 85
+model name	: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz
+stepping	: 7
+microcode	: 0x5003801
+cpu MHz		: 2499.998
+cache size	: 36608 KB
+physical id	: 0
+siblings	: 2
+core id		: 0
+cpu cores	: 1
+apicid		: 0
+initial apicid	: 0
+fpu		: yes
+fpu_exception	: yes
+cpuid level	: 13
+wp		: yes
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid mpx avx512f avx512dq rdseed adx smap clflushopt clwb avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves ida arat pku ospke
+bogomips	: 4999.99
+clflush size	: 64
+cache_alignment	: 64
+address sizes	: 46 bits physical, 48 bits virtual
+power management:
+
+processor	: 1
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 85
+model name	: Intel(R) Xeon(R) Platinum 8259CL CPU @ 2.50GHz
+stepping	: 7
+microcode	: 0x5003801
+cpu MHz		: 2499.998
+cache size	: 36608 KB
+physical id	: 0
+siblings	: 2
+core id		: 0
+cpu cores	: 1
+apicid		: 1
+initial apicid	: 1
+fpu		: yes
+fpu_exception	: yes
+cpuid level	: 13
+wp		: yes
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch pti fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid mpx avx512f avx512dq rdseed adx smap clflushopt clwb avx512cd avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves ida arat pku ospke
+bogomips	: 4999.99
+clflush size	: 64
+cache_alignment	: 64
+address sizes	: 46 bits physical, 48 bits virtual
+power management:
+
+MemTotal:        4015976 kB
+MemFree:          412880 kB
+MemAvailable:    2684432 kB
+Amazon EC2
+[0 1 false ""]
+$ "rm -rf /tmp; ls /tmp; rm -rf ~; ls -a ~; pwd; cat ~/notes.txt" in /var/www
+rm: cannot remove '/tmp': Permission denied
+rm: cannot remove '~': Permission denied
+.aws
+.bash_history
+.bashrc
+.ssh
+html
+notes.txt
+/var/www
+- app needs the db password again after the rebuild, Teo got the first half out of escrow on TIME
+- his trick: do session-log first, it is only reading
+- ask Mara about the aws key, she was close last week
+[0 1 false ""]
+$ "echo a && (echo b); echo a|cat|cat|wc -c; echo a>/tmp/q;cat</tmp/q" in /var/www
+a
+bash: line 1: (echo: command not found
+2
+a
+[0 1 false ""]
+$ "echo \"a'b\"'c\"d'e\\\"f; echo \"\"; echo '' x; \"whoami\"; w'ho'ami; echo a\"\"b" in /var/www
+a'bc"de"f
+
+ x
+www-data
+www-data
+ab
+[0 1 false ""]
+$ "echo x > ; echo y 2> ; cat <" in /var/www
+x
+y
+bash: line 1: : No such file or directory
+[1 1 false ""]
+$ "echo 1>/tmp/n; cat /tmp/n; echo 2 >/tmp/n; cat /tmp/n; echo a2>/tmp/n; cat /tmp/n; echo 12>/tmp/n; cat /tmp/n; echo 2>&1; echo 1>&2; echo x2>&1" in /var/www
+
+2
+a2
+12
+
+
+x2
+[0 1 false ""]
+/etc/crontab 114
+/etc/hostname 7
+/etc/hosts 124
+/etc/os-release 91
+/etc/passwd 228
+/opt/app/.env 147
+/opt/app/README.md 85
+/opt/app/bin/backup.sh 88
+/opt/app/docker-compose.yml 111
+/proc/cpuinfo 2048
+/proc/meminfo 84
+/proc/version 113
+/sys/class/dmi/id/bios_date 11
+/sys/class/dmi/id/bios_release 4
+/sys/class/dmi/id/bios_vendor 11
+/sys/class/dmi/id/bios_version 4
+/sys/class/dmi/id/board_vendor 11
+/sys/class/dmi/id/chassis_type 2
+/sys/class/dmi/id/chassis_vendor 11
+/sys/class/dmi/id/product_name 10
+/sys/class/dmi/id/sys_vendor 11
+/tmp/.keep 0
+/tmp/n 3
+/tmp/q 2
+/usr/local/bin/escrow 271
+/var/log/auth.log 66
+/var/log/syslog 176
+/var/mail/www-data 434
+/var/www/.aws/config 103
+/var/www/.bash_history 210
+/var/www/.bashrc 80
+/var/www/.ssh/known_hosts 98
+/var/www/html/index.html 19
+/var/www/notes.txt 212
