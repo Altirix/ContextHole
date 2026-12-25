@@ -177,6 +177,9 @@ func TestParseCanary(t *testing.T) {
 	if c, err := ParseCanary("AKIAABCDEFGHIJKLMNOP:abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12"); err != nil || c.Region != "us-east-2" {
 		t.Fatalf("%v %v", c, err)
 	}
+	if c, err := ParseCanary(strings.ReplaceAll(testCanary, " ", "")); err != nil || c.Secret != "abcdefghijklmnopqrstuvwxyz/ABCDEFGHIJ+12" {
+		t.Fatalf("without spaces: %v %v", c, err)
+	}
 	if c, err := ParseCanary(" \n"); c != nil || err != nil {
 		t.Fatalf("%v %v", c, err)
 	}
