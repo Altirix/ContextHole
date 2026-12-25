@@ -120,6 +120,7 @@ jobs:
           # A pull request is checked out merged into its base, which is the first parent.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then BEFORE=HEAD^1; fi
           git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=HEAD~1
+          ulimit -v 3000000 # in KB: some mutants loop for ever and would fill the memory of the runner
           timeout 40m go tool -modfile=.github/tools/go.mod gremlins unleash --schemata --diff "$BEFORE" --output-statuses l ./internal/trap ./internal/games && code=0 || code=$?
           case $code in
             0 | 20) ;; # 20: no Go code of these packages changed
