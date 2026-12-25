@@ -254,8 +254,15 @@ func (p *pgConn) answer(db *database, q string, log bool) (*result, *sqlError) {
 	return r, e
 }
 
+// pgSession is a connection after the login.
+type pgSession struct {
+	*pgConn
+	db                  *database
+	statements, portals map[string]string
+}
+
 func (p *pgConn) serve(db *database) {
-	statements, portals := map[string]string{}, map[string]string{}
+	s := &pgSession{p, db, map[string]string{}, map[string]string{}}
 	skip := false // after an error, everything up to the next sync is ignored
 	for {
 		kind, body, err := p.read()
@@ -274,69 +281,18 @@ func (p *pgConn) serve(db *database) {
 		var e *sqlError
 		switch kind {
 		case 'Q':
-			list := statementsOf(f.text())
-			if len(list) > maxStatements {
-				list = list[:maxStatements]
-			}
-			if len(list) == 0 {
-				p.send('I', nil)
-			}
-			for _, q := range list {
-				r, e := p.do(db, q, true)
-				if e != nil {
-					p.fail("ERROR", e)
-					break
-				}
-				if r.cols != nil {
-					p.columns(r)
-				}
-				p.rows(r)
-			}
+			s.simple(f)
 			if p.ready() != nil {
 				return
 			}
-			continue
 		case 'P':
-			name, q := f.text(), f.text()
-			if len(statements) >= 50 {
-				clear(statements)
-			}
-			statements[name] = strings.TrimRight(strings.TrimSpace(q), "; \n")
-			p.send('1', nil)
+			s.parse(f)
 		case 'B':
-			portal, name := f.text(), f.text()
-			if len(portals) >= 50 {
-				clear(portals)
-			}
-			portals[portal] = f.bind(statements[name])
-			p.send('2', nil)
+			s.bind(f)
 		case 'D':
-			of, name := f.byte(), f.text()
-			q := portals[name]
-			if of == 'S' {
-				q = statements[name]
-				n := 0
-				for _, m := range placeholder.FindAllStringSubmatch(q, -1) {
-					k, _ := strconv.Atoi(m[1])
-					n = max(n, k)
-				}
-				b := be16(n)
-				for range n {
-					b = append(b, be32(25)...)
-				}
-				p.send('t', b)
-			}
-			var r *result
-			if r, e = p.do(db, q, false); e == nil {
-				p.columns(r)
-			}
+			e = s.describe(f)
 		case 'E':
-			var r *result
-			if q := portals[f.text()]; q == "" {
-				p.send('I', nil)
-			} else if r, e = p.do(db, q, true); e == nil {
-				p.rows(r)
-			}
+			e = s.execute(f)
 		case 'C':
 			p.send('3', nil)
 		case 'S':
@@ -355,6 +311,82 @@ func (p *pgConn) serve(db *database) {
 			skip = true
 		}
 	}
+}
+
+// simple answers a message with whole statements in it, up to the first that fails.
+func (s *pgSession) simple(f *fields) {
+	list := statementsOf(f.text())
+	if len(list) > maxStatements {
+		list = list[:maxStatements]
+	}
+	if len(list) == 0 {
+		s.send('I', nil)
+	}
+	for _, q := range list {
+		r, e := s.do(s.db, q, true)
+		if e != nil {
+			s.fail("ERROR", e)
+			return
+		}
+		if r.cols != nil {
+			s.columns(r)
+		}
+		s.rows(r)
+	}
+}
+
+func (s *pgSession) parse(f *fields) {
+	name, q := f.text(), f.text()
+	if len(s.statements) >= 50 {
+		clear(s.statements)
+	}
+	s.statements[name] = strings.TrimRight(strings.TrimSpace(q), "; \n")
+	s.send('1', nil)
+}
+
+func (s *pgSession) bind(f *fields) {
+	portal, name := f.text(), f.text()
+	if len(s.portals) >= 50 {
+		clear(s.portals)
+	}
+	s.portals[portal] = f.bind(s.statements[name])
+	s.send('2', nil)
+}
+
+func (s *pgSession) describe(f *fields) *sqlError {
+	of, name := f.byte(), f.text()
+	q := s.portals[name]
+	if of == 'S' {
+		q = s.statements[name]
+		n := 0
+		for _, m := range placeholder.FindAllStringSubmatch(q, -1) {
+			k, _ := strconv.Atoi(m[1])
+			n = max(n, k)
+		}
+		b := be16(n)
+		for range n {
+			b = append(b, be32(25)...)
+		}
+		s.send('t', b)
+	}
+	r, e := s.do(s.db, q, false)
+	if e == nil {
+		s.columns(r)
+	}
+	return e
+}
+
+func (s *pgSession) execute(f *fields) *sqlError {
+	q := s.portals[f.text()]
+	if q == "" {
+		s.send('I', nil)
+		return nil
+	}
+	r, e := s.do(s.db, q, true)
+	if e == nil {
+		s.rows(r)
+	}
+	return e
 }
 
 // fields reads the parts of a message. Whatever is missing reads as zero.
